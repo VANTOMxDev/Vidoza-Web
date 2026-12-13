@@ -1,4 +1,4 @@
-# Vidoza Web — موقع Vidoza
+# Vidoza Web
 
 موقع عربي (RTL) لتطبيق **Vidoza**، أداة تنزيل الفيديو والصوت من 8 منصات:
 Instagram وFacebook وX وPinterest وThreads وTikTok وYouTube وSnapchat.

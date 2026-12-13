@@ -543,10 +543,9 @@ export default function App() {
             <div className="relative flex flex-col items-center gap-6 overflow-hidden rounded-[32px] border border-brand/20 bg-gradient-to-br from-card via-[#202126] to-[#261719] p-8 text-center shadow-2xl shadow-black/30 md:flex-row md:p-10 md:text-start">
               <span aria-hidden="true" className="flex h-28 w-28 shrink-0 items-center justify-center rounded-[28px] bg-gradient-to-br from-brandlight to-branddark shadow-glow"><svg viewBox="0 0 24 24" className="h-14 w-14" fill="none"><path d="M7 5.5 17.5 12 7 18.5V5.5Z" fill="white"/></svg></span>
               <div className="flex-1">
-                <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
+                <h2 className="text-3xl font-black">تجربة Vidoza على الويب وAndroid</h2>
                 <p className="mt-2 leading-relaxed text-muted">
-                  الزر العائم، التقاط الحافظة، مدير تنزيلات بيستعيد مهامه، معاينة بصوت،
-                  وتنزيل فعلي من المنصات الثمانية. الموقع بيحلل وبينزّل من المتصفح، والتطبيق بيضيف الزر العائم ومدير التنزيلات ودمج الصوت تلقائيًا.
+                  تحليل روابط المحتوى العام واختيار الوسائط والجودات المتاحة من المتصفح، مع واجهة عربية سهلة ومتجاوبة. التطبيق يضيف تجربة Android وأدوات إدارة التنزيلات.
                 </p>
                 <div className="mt-4 flex flex-wrap gap-3">
                   <a

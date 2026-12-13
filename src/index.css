@@ -73,3 +73,19 @@ body {
   .rise { animation: none; }
   .btn-brand, .chip { transition: none; }
 }
+
+
+/* Refined landing-page surfaces */
+html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
+body { min-width: 320px; }
+button, a, input { -webkit-tap-highlight-color: transparent; }
+button:disabled { cursor: not-allowed; }
+::selection { background: rgba(229, 42, 48, .35); }
+.disc { opacity: .72; filter: blur(.2px); }
+.chip { will-change: transform; }
+@media (max-width: 640px) {
+  .disc { opacity: .42; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}

@@ -8,7 +8,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Cloudflare Pages](https://img.shields.io/badge/Deploy-Cloudflare_F pages-F38020?logo=cloudflare&logoColor=white)](https://pages.cloudflare.com/)
+[![Cloudflare Pages](https://img.shields.io/badge/Deploy-Cloudflare_Pages-F38020?logo=cloudflare&logoColor=white)](https://pages.cloudflare.com/)
 
 [الموقع المباشر](https://vidoza-web.pages.dev) · [المستودع](https://github.com/vantom-404/Vidoza-Web) · [الإبلاغ عن مشكلة](https://github.com/vantom-404/Vidoza-Web/issues)
 
@@ -143,7 +143,7 @@ npm run build
 npm run preview
 ```
 
-يُنتج Vite ملفات الموقع داخل مجلد `dist/`.
+يُنتج Vite ملفات الموقع داخل مجلد `dist/`. أيقونة العلامة المتجهة موجودة في `public/icon.svg` وتُنسخ ضمن الأصول.
 
 ### النشر على Cloudflare Pages
 

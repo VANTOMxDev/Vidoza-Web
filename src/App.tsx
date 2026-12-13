@@ -36,7 +36,7 @@ type Mode = 'video' | 'audio' | 'both'
 function Logo() {
   return (
     <span className="flex items-center gap-3">
-      <img src="/icon.png" alt="أيقونة Vidoza" width={512} height={512} className="aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise" />
+      <span aria-hidden="true" className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-brandlight to-branddark shadow-glow"><svg viewBox="0 0 24 24" className="h-6 w-6" fill="none"><path d="M7 5.5 17.5 12 7 18.5V5.5Z" fill="white"/><path d="M18.5 5v14" stroke="white" strokeWidth="1.8" strokeLinecap="round" opacity=".7"/></svg></span>
       <span dir="ltr" className="text-2xl font-black tracking-tight">
         Vido<span className="text-brandlight">za</span>
       </span>
@@ -508,9 +508,9 @@ export default function App() {
             <div className="mt-8 grid gap-4 md:grid-cols-3">
               {[
                 ['اكتشاف تلقائي', 'الصق أو شارك الرابط، والبرنامج يتعرف على المنصة ويبدأ لوحده من غير ما تختار تبويب.'],
-                ['جودات حقيقية', 'الدقة والحجم والترميز زي ما المصدر بيقدمهم فعلًا، والحجم التقديري مكتوب عليه تقديري.'],
-                ['منشورات متعددة', 'كل الصور والفيديوهات في المنشور الواحد بترتيبها الأصلي، حدد اللي عايزه أو نزّل الكل.'],
-                ['فيديو وصوت', 'نزّل الفيديو بصوته، أو الصوت لوحده M4A، أو الاثنين معًا، حتى من منشور متعدد.'],
+                ['خيارات المصدر', 'اعرض الجودات والمتغيرات التي يعيدها المصدر، مع توضيح الحجم التقديري عندما يتوفر.'],
+                ['منشورات متعددة', 'استعرض عناصر المنشور المتاحة وحدد العناصر التي تريد تنزيلها أو اجمعها في ZIP.'],
+                ['فيديو وصوت', 'اختر الفيديو أو الصوت المنفصل عندما يتيحه المصدر. قد يتم تنزيلهما كملفين منفصلين.'],
                 ['من غير تسجيل دخول', 'المحتوى العام بس، من غير ما تدي البرنامج حسابك أو كلمة سرك أبدًا.'],
                 ['تشخيص واضح', 'لو رابط وقف، هتعرف السبب بالعربي والخطوة الجاية، مش رسالة فشل عامة.'],
               ].map(([title, body]) => (
@@ -541,7 +541,7 @@ export default function App() {
 
           <section id="app" className="pb-20">
             <div className="relative flex flex-col items-center gap-6 overflow-hidden rounded-[32px] border border-brand/20 bg-gradient-to-br from-card via-[#202126] to-[#261719] p-8 text-center shadow-2xl shadow-black/30 md:flex-row md:p-10 md:text-start">
-              <img src="/icon.png" alt="أيقونة تطبيق Vidoza" width={512} height={512} className="aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+              <span aria-hidden="true" className="flex h-28 w-28 shrink-0 items-center justify-center rounded-[28px] bg-gradient-to-br from-brandlight to-branddark shadow-glow"><svg viewBox="0 0 24 24" className="h-14 w-14" fill="none"><path d="M7 5.5 17.5 12 7 18.5V5.5Z" fill="white"/></svg></span>
               <div className="flex-1">
                 <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
                 <p className="mt-2 leading-relaxed text-muted">

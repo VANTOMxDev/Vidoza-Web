@@ -36,7 +36,7 @@ type Mode = 'video' | 'audio' | 'both'
 function Logo({ float = true }: { float?: boolean }) {
   return (
     <span className="flex items-center gap-3">
-      <img src="/icon.png" alt="أيقونة Vidoza" width={512} height={512} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
+      <img src="/icon.svg" alt="أيقونة Vidoza" width={128} height={128} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
       <span dir="ltr" className="text-2xl font-black tracking-tight">
         Vido<span className="text-brandlight">za</span>
       </span>
@@ -272,8 +272,8 @@ export default function App() {
       <div className="disc" style={{ width: '42vw', height: '42vw', bottom: '-24vw', insetInlineStart: '-16vw' }} />
       <div className="disc" style={{ width: '62vw', height: '62vw', bottom: '-38vw', insetInlineEnd: '-24vw' }} />
 
-      <div className="relative mx-auto w-full max-w-6xl px-5">
-        <header className="flex items-center justify-between py-6">
+      <div className="relative mx-auto w-full max-w-7xl px-5">
+        <header className="sticky top-0 z-30 -mx-5 flex items-center justify-between border-b border-white/5 bg-ink/85 px-5 py-4 backdrop-blur-xl">
           <Logo />
           <nav className="hidden items-center gap-7 text-sm font-medium text-muted md:flex" aria-label="أقسام الموقع">
             <a className="hover:text-white" href="#tool">الأداة</a>
@@ -287,16 +287,16 @@ export default function App() {
         </header>
 
         <main>
-          <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
-            <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
+          <section id="tool" className="rise pb-20 pt-12 text-center md:pt-20">
+            <div className="mx-auto mb-6 inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-4 py-2 text-sm font-bold text-brandtext"><span className="h-2 w-2 rounded-full bg-brandlight shadow-glow" /> أداة وسائط متعددة · تجربة عربية متكاملة</div>
+            <h1 className="mx-auto max-w-4xl text-4xl font-black leading-snug tracking-tight md:text-6xl md:leading-tight">
               الصق الرابط، وخلّي <span dir="ltr">Vido<span className="text-brandlight">za</span></span> يتعرف عليه
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-muted">
-              فيديو وصور وصوت من 8 منصات، باكتشاف تلقائي للمنصة وجودات حقيقية
-              واختيار فيديو أو صوت أو الاثنين، من غير تسجيل دخول.
+              حلّل روابط المحتوى العام من 8 منصات، واستعرض الوسائط والجودات التي يتيحها المصدر، ثم اختر ما تريد تنزيله بسهولة.
             </p>
 
-            <div className="mx-auto mt-10 max-w-3xl rounded-[28px] border border-line/70 bg-card/90 p-4 shadow-raise backdrop-blur md:p-6">
+            <div className="mx-auto mt-12 max-w-4xl rounded-[32px] border border-white/10 bg-gradient-to-b from-card to-[#1b1c20] p-4 shadow-2xl shadow-black/40 backdrop-blur-xl md:p-7">
               <label htmlFor="link" className="mb-3 block text-start text-sm font-bold text-muted">
                 رابط الفيديو أو الصورة
               </label>
@@ -311,7 +311,7 @@ export default function App() {
                     spellCheck={false}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder="https://…"
-                    className="w-full rounded-2xl bg-field px-4 py-4 text-left text-base text-white shadow-sink placeholder:text-faint"
+                    className="w-full rounded-2xl border border-white/5 bg-field px-5 py-[18px] text-left text-base text-white shadow-sink transition focus:border-brand/50 placeholder:text-faint"
                   />
                   {input && (
                     <button
@@ -324,7 +324,7 @@ export default function App() {
                     </button>
                   )}
                 </div>
-                <button type="button" onClick={pasteFromClipboard} className="rounded-2xl border border-line bg-ink2 px-6 py-4 font-bold text-white shadow-raise">
+                <button type="button" onClick={pasteFromClipboard} className="rounded-2xl border border-white/10 bg-white/[0.04] px-6 py-4 font-bold text-white transition hover:border-white/20 hover:bg-white/[0.07]">
                   الصق الرابط
                 </button>
                 <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} disabled={busy} className="btn-brand rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">
@@ -557,7 +557,7 @@ export default function App() {
             </div>
           </section>
 
-          <section id="platforms" className="pb-16">
+          <section id="platforms" className="pb-20">
             <h2 className="text-center text-3xl font-black">8 منصات، محرك مستقل لكل منصة</h2>
             <p className="mx-auto mt-3 max-w-2xl text-center leading-relaxed text-muted">
               إصلاح أي منصة ما بيأثرش على الباقي، وده نفس مبدأ Platform Engine في التطبيق.
@@ -569,18 +569,18 @@ export default function App() {
             </div>
           </section>
 
-          <section id="features" className="pb-16">
+          <section id="features" className="pb-20">
             <h2 className="text-center text-3xl font-black">ليه Vidoza؟</h2>
             <div className="mt-8 grid gap-4 md:grid-cols-3">
               {[
                 ['اكتشاف تلقائي', 'الصق أو شارك الرابط، والبرنامج يتعرف على المنصة ويبدأ لوحده من غير ما تختار تبويب.'],
                 ['جودات حقيقية', 'الدقة والحجم والترميز زي ما المصدر بيقدمهم فعلًا، والحجم التقديري مكتوب عليه تقديري.'],
                 ['منشورات متعددة', 'كل الصور والفيديوهات في المنشور الواحد بترتيبها الأصلي، حدد اللي عايزه أو نزّل الكل.'],
-                ['فيديو وصوت', 'نزّل الفيديو بصوته، أو الصوت لوحده M4A، أو الاثنين معًا، حتى من منشور متعدد.'],
+                ['فيديو وصوت', 'اختر الفيديو أو الصوت المنفصل عندما يتيحه المصدر. قد يتم تنزيلهما كملفين منفصلين.'],
                 ['من غير تسجيل دخول', 'المحتوى العام بس، من غير ما تدي البرنامج حسابك أو كلمة سرك أبدًا.'],
                 ['تشخيص واضح', 'لو رابط وقف، هتعرف السبب بالعربي والخطوة الجاية، مش رسالة فشل عامة.'],
               ].map(([title, body]) => (
-                <article key={title} className="chip rounded-[26px] border border-line/60 bg-card/85 p-6 shadow-raise">
+                <article key={title} className="chip rounded-[26px] border border-white/[0.07] bg-gradient-to-br from-card to-[#1b1c20] p-6 shadow-raise">
                   <h3 className="text-lg font-black">{title}</h3>
                   <p className="mt-2 leading-relaxed text-muted">{body}</p>
                 </article>
@@ -588,8 +588,8 @@ export default function App() {
             </div>
           </section>
 
-          <section className="pb-16">
-            <h2 className="text-center text-3xl font-black">بيشتغل إزاي؟</h2>
+          <section className="pb-20">
+            <h2 className="text-center text-3xl font-black">ابدأ في 3 خطوات بسيطة</h2>
             <ol className="mx-auto mt-8 grid max-w-4xl gap-4 md:grid-cols-3">
               {[
                 ['انسخ الرابط', 'من أي منصة من الثمانية، أو حتى من نص طويل فيه الرابط.'],
@@ -605,11 +605,11 @@ export default function App() {
             </ol>
           </section>
 
-          <section id="app" className="pb-16">
-            <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
-              <img src="/icon.png" alt="أيقونة تطبيق Vidoza" width={512} height={512} className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+          <section id="app" className="pb-20">
+            <div className="relative flex flex-col items-center gap-6 overflow-hidden rounded-[32px] border border-brand/20 bg-gradient-to-br from-card via-[#202126] to-[#261719] p-8 text-center shadow-2xl shadow-black/30 md:flex-row md:p-10 md:text-start">
+              <img src="/icon.svg" alt="أيقونة تطبيق Vidoza" width={128} height={128} className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
               <div className="flex-1">
-                <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
+                <h2 className="text-3xl font-black">تجربة Vidoza على الويب وAndroid</h2>
                 <p className="mt-2 leading-relaxed text-muted">
                   الزر العائم، التقاط الحافظة، مدير تنزيلات بيستعيد مهامه، معاينة بصوت،
                   وتنزيل فعلي من المنصات الثمانية. الموقع بيحلل وبينزّل من المتصفح، والتطبيق بيضيف الزر العائم ومدير التنزيلات ودمج الصوت تلقائيًا.
@@ -626,7 +626,7 @@ export default function App() {
                   </a>
                 </div>
                 <p className="mt-3 text-sm font-bold text-faint">
-                  حالة خادم استخراج الموقع: {extractionBackendConfigured ? 'مربوط وشغال' : 'لسه مش مربوط'}
+                  حالة واجهة الاستخراج: {extractionBackendConfigured ? 'Worker على نفس النطاق' : 'عنوان API خارجي'}
                 </p>
               </div>
             </div>
@@ -636,7 +636,7 @@ export default function App() {
             <h2 className="text-center text-3xl font-black">أسئلة سريعة</h2>
             <div className="mx-auto mt-8 max-w-3xl space-y-3">
               {[
-                ['الموقع بينزّل فعلًا؟', 'أيوه، الموقع مربوط بمحرك استخراج: الصق الرابط، اختر الجودة ونوع التنزيل، ونزّل. بعض المنصات ممكن تحجب خادم الموقع أحيانًا، وساعتها التطبيق هو البديل الأقوى.'],
+                ['هل التنزيل مضمون لكل رابط؟', 'يعتمد ذلك على إتاحة المحتوى للعامة واستجابة المنصة. قد تتغير آليات المنصات أو تنتهي روابط الوسائط، وفي هذه الحالة أعد التحليل أو جرّب رابطًا آخر.'],
                 ['محتاج أسجل دخول؟', 'لا. المحتوى العام بس، ومفيش طلب كلمة سر أو حساب في أي خطوة.'],
                 ['إيه المنصات المدعومة؟', 'إنستجرام، فيسبوك، إكس، بينترست، ثريدز، تيك توك، يوتيوب، وسناب شات.'],
                 ['بياناتي بتتخزن فين؟', 'مفيش تخزين دائم عندنا لا لسجل ولا لملفات، توفيرًا للمساحة. سجل الروابط مؤقت في جلستك بس وبيتمسح تلقائيًا أول ما تقفل الصفحة.'],

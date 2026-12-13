@@ -25,6 +25,7 @@ function walk(d) {
     e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])
 }
 const manifest = {}, contents = {}
+const SKIP = new Set(['/_worker.js','/_headers'])
 let jsRel = null
 for (const f of walk('dist')) {
   const rel = '/' + path.relative('dist', f)
@@ -34,16 +35,17 @@ for (const f of walk('dist')) {
     const stamp = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)
     buf = Buffer.concat([buf, Buffer.from(`\n/*vidoza-build:${stamp}*/\n`)])
   }
+  if (SKIP.has(rel)) continue
   contents[rel] = buf
   const b64 = buf.toString('base64')
   manifest[rel] = crypto.createHash('sha256').update(b64 + path.extname(f).slice(1)).digest('hex').slice(0, 32)
 }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
 const smallPayload = Object.entries(manifest)
-  .filter(([rel]) => rel !== jsRel)
+  .filter(([rel]) => rel !== jsRel && rel !== '/_worker.js' && rel !== '/_headers')
   .map(([rel, hash]) => ({ key: hash, value: contents[rel].toString('base64'), metadata: { contentType: types[path.extname(rel)] || 'application/octet-stream' }, base64: true }))
 const jsGzB64 = zlib.gzipSync(contents[jsRel], { level: 9 }).toString('base64')
-const worker = fs.readFileSync('dist/_worker.js', 'utf8')
+const workerGzB64 = zlib.gzipSync(fs.readFileSync('dist/_worker.js'), { level: 9 }).toString('base64')
 const headersFile = fs.readFileSync('dist/_headers', 'utf8')
 
 function runExecute(code, label) {
@@ -54,9 +56,11 @@ function runExecute(code, label) {
   return out
 }
 
+const chunks=[];{let cur=[],len=0;for(const p of smallPayload){const l=JSON.stringify(p).length;if(len+l>90000&&cur.length){chunks.push(cur);cur=[];len=0}cur.push(p);len+=l}if(cur.length)chunks.push(cur)}
+for(const chunk of chunks){
 const phaseA = `async () => {
   const manifest=${JSON.stringify(manifest)};
-  const payload=${JSON.stringify(smallPayload)};
+  const payload=${JSON.stringify(chunk)};
   const tok=await cloudflare.request({method:"GET",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/upload-token\`});
   const H={Authorization:"Bearer "+tok.result.jwt,"Content-Type":"application/json"};
   const cm=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/check-missing",{method:"POST",headers:H,body:JSON.stringify({hashes:Object.values(manifest)})})).json();
@@ -69,6 +73,7 @@ const phaseA = `async () => {
   return {phase:"A",uploadedSmall:toUpload.length,missingCount:missing.length};
 }`
 runExecute(phaseA, 'phaseA')
+}
 
 const phaseB = `async () => {
   const manifest=${JSON.stringify(manifest)};
@@ -92,7 +97,9 @@ const phaseB = `async () => {
   const form=new FormData();
   form.append("manifest",JSON.stringify(manifest));
   form.append("branch","main");
-  form.append("_worker.js",new Blob([${JSON.stringify(worker)}],{type:"application/javascript+module"}),"_worker.js");
+  const wgz=Uint8Array.from(atob(${JSON.stringify(workerGzB64)}),c=>c.charCodeAt(0));
+  const workerText=await new Response(new Blob([wgz]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  form.append("_worker.js",new Blob([workerText],{type:"application/javascript+module"}),"_worker.js");
   form.append("_headers",new Blob([${JSON.stringify(headersFile)}],{type:"text/plain"}),"_headers");
   const dep=await cloudflare.request({method:"POST",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/deployments\`,body:form});
   return {phase:"B",jsUploaded:missing.includes(jsKey),deploymentId:dep.result.id,url:dep.result.url};

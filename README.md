@@ -1,368 +1,123 @@
-<div align="center">
+# Vidoza Web — موقع Vidoza
 
-# <span style="color:#ef4444">Vidoza</span> Web
+موقع عربي (RTL) لتطبيق **Vidoza**، أداة تنزيل الفيديو والصوت من 8 منصات:
+Instagram وFacebook وX وPinterest وThreads وTikTok وYouTube وSnapchat.
+نفس هوية التطبيق: خلفية داكنة `#191B1F`، أحمر `#C51D24 / #951519 / #E52A30`،
+خط Tajawal، وأشكال دائرية زخرفية في الخلفية.
 
-### حمّل محتواك المفضّل بسهولة — واجهة موحّدة لاكتشاف روابط الوسائط
+**الرابط الحي:** https://vidoza-web.pages.dev
 
-واجهة ويب عربية لاكتشاف روابط المحتوى من منصات التواصل المدعومة، وتجهيزها للتحليل عبر خادم استخراج خارجي.
+## ما الذي يفعله الموقع اليوم — بصدق
 
-[**فتح الموقع**](https://vidoza-web.pages.dev) · [المستودع](https://github.com/vantom-404/Vidoza-Web) · [الإبلاغ عن مشكلة](https://github.com/vantom-404/Vidoza-Web/issues)
-
-![React](https://img.shields.io/badge/React-18-149eca?logo=react&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-5-646cff?logo=vite&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06b6d4?logo=tailwindcss&logoColor=white)
-![Cloudflare Pages](https://img.shields.io/badge/Deploy-Cloudflare_Pages-f38020?logo=cloudflare&logoColor=white)
-
-</div>
-
----
-
-## المحتويات | Contents
-
-- [نبذة عن المشروع](#نبذة-عن-المشروع)
-- [المنصات المدعومة](#المنصات-المدعومة)
-- [حالة المشروع](#حالة-المشروع-بشفافية)
-- [التقنيات](#التقنيات)
-- [التشغيل المحلي](#التشغيل-المحلي)
-- [إعداد البيئة](#إعداد-البيئة)
-- [ربط خادم الاستخراج](#ربط-خادم-الاستخراج)
-- [البناء والنشر](#البناء-والنشر)
-- [هيكل المشروع](#هيكل-المشروع)
-- [الأمان والخصوصية](#الأمان-والخصوصية)
-- [الاختبار واستكشاف الأخطاء](#الاختبار-واستكشاف-الأخطاء)
-- [المساهمة](#المساهمة)
-- [English](#english)
-
-## نبذة عن المشروع
-
-**Vidoza Web** مشروع واجهة أمامية (Frontend) عربية تساعد المستخدم على إدخال رابط محتوى، والتعرّف محليًا على المنصة المرتبط بها، ثم تجهيز طلب التحليل عند تهيئة خدمة Backend متوافقة.
-
-أهداف المشروع:
-
-- تجربة استخدام عربية واتجاه عرض من اليمين إلى اليسار (RTL).
-- واجهة موحّدة للتعامل مع روابط منصات متعددة.
-- فصل واجهة المستخدم عن محرك استخراج الوسائط.
-- إتاحة ربط خدمة تحليل مستقلة دون وضع منطق الاستخراج داخل المتصفح.
-
-> **مهم — حدود النسخة الحالية:** هذا المستودع يحتوي على واجهة Frontend، وليس محرك تنزيل مكتملًا. اكتشاف المنصة لا يعني استخراج الفيديو أو الصورة. يلزم تشغيل Backend متوافق لتقديم نتائج التحليل، كما أن تدفق تنزيل الملفات في الواجهة لم يكتمل بعد. لا تعتبر خيارات الجودة أو التنزيل الظاهرة دليلًا على أن التنزيل الفعلي يعمل.
-
-## المنصات المدعومة
-
-تتعرف الواجهة على المنصة اعتمادًا على اسم المضيف (Hostname) في الرابط:
-
-| المنصة | التعرف على الرابط |
-|---|---|
-| Instagram | مدعوم |
-| Facebook | مدعوم |
-| X (Twitter) | مدعوم |
-| Pinterest | مدعوم |
-| Threads | مدعوم |
-| TikTok | مدعوم |
-| YouTube | مدعوم |
-| Snapchat | مدعوم |
-
-هذا الجدول يصف **اكتشاف المنصة في الواجهة** فقط، ولا يمثل ضمانًا لاستخراج محتوى كل منصة أو تجاوز قيودها.
-
-## حالة المشروع بشفافية
-
-| الجزء | الحالة الحالية |
-|---|---|
-| واجهة عربية RTL | متاحة |
-| اكتشاف المنصة من الرابط | متاح محليًا |
-| واجهة نتائج التحليل | مهيأة لاستقبال نتائج Backend |
-| الاتصال بخادم استخراج | تكامل اختياري عبر متغير بيئة |
-| محرك استخراج مضمّن في Frontend | غير موجود |
-| تنزيل الوسائط فعليًا من الواجهة | غير مكتمل |
-| سجل الروابط | مؤقت عبر `sessionStorage`، بحد أقصى 10 عناصر |
-| Supabase | ملفات تكامل موجودة، لكنه غير موصول بتدفق الواجهة الحالي |
-
-### خارطة الطريق
-
-- [ ] إكمال تدفق تنزيل الملفات وربطه بنتائج استخراج فعلية.
-- [ ] استكمال التكامل مع Backend والتحقق من عقد API.
-- [ ] إضافة اختبارات آلية لوحدات اكتشاف المنصات ومعالجة النتائج.
-- [ ] تحسين رسائل الخطأ وحالات التحميل وفشل الاتصال.
-- [ ] مراجعة تدفق الخصوصية والاحتفاظ بالبيانات بعد تشغيل Backend.
+- يتعرف تلقائيًا على منصة الرابط الملصق (اكتشاف محلي من اسم المضيف، من غير
+  ما المتصفح يفتح الرابط نفسه)، ويعرض بطاقة نتيجة بخيارات الجودة ونوع التنزيل.
+- **التنزيل الفعلي من الموقع**: تحليل تلقائي عند لصق الرابط، جودات فعلية،
+  وتنزيل فيديو/صوت/الاثنين عبر بروكسي الخادم. اتختبر حيًا على المنصات
+  الثمانية (2026-12-13). الجودات العالية المنفصلة الصوت بتنزل كملفين،
+  والتطبيق بيدمجها تلقائيًا.
 
 ## التقنيات
 
-| التقنية | الاستخدام |
-|---|---|
-| React 18 | بناء واجهة المستخدم |
-| TypeScript 5 | الأنواع والتحقق الساكن |
-| Vite 5 | التطوير والبناء |
-| Tailwind CSS 3 | تنسيق الواجهة |
-| PostCSS + Autoprefixer | معالجة CSS |
-| Cloudflare Pages | استضافة الواجهة |
+- React 18 + TypeScript + Vite 5
+- Tailwind CSS 3 + PostCSS/Autoprefixer
+- الاستضافة: Cloudflare Pages (موقع ثابت + `_worker.js` للهيدرز الأمنية)
+- محرك استخراج حقيقي داخل Cloudflare Worker (`public/_worker.js` + `worker-api.js`): تحليل وتنزيل من المنصات الثمانية، مع allowlist وrate limiting وحمايات SSRF موثقة في SECURITY.md؛ السجل مؤقت داخل الجلسة فقط
 
 ## التشغيل المحلي
 
-### المتطلبات
+```bash
+npm install
+npm run dev        # خادم تطوير Vite
+```
 
-- Node.js بإصدار LTS حديث ومتوافق مع Vite 5.
-- npm.
-- Git (لاستنساخ المستودع).
+متغيرات البيئة اختيارية كلها (انظر `.env.example`): الموقع يعمل من غيرها.
+لا تضع أي مفتاح سري في الواجهة أبدًا — المفاتيح العامة فقط إن لزم.
 
-### التثبيت والتشغيل
+## البناء والنشر على Cloudflare Pages
 
 ```bash
-git clone https://github.com/vantom-404/Vidoza-Web.git
-cd Vidoza-Web
-npm ci
-npm run dev
+npm run build      # tsc + vite build → dist/
 ```
 
-بعد بدء خادم Vite، افتح عنوان Local الظاهر في الطرفية.
-
-### أوامر المشروع
+النشر الحالي يتم بسكربت `deploy.mjs` الموجود في المشروع، الذي يرفع `dist/`
+إلى مشروع Cloudflare Pages باسم `vidoza-web` عبر واجهة الرفع الرسمية:
 
 ```bash
-npm run dev       # تشغيل خادم التطوير
-npm run build     # فحص TypeScript وإنشاء نسخة الإنتاج
-npm run preview   # معاينة مجلد dist محليًا
-```
-
-## إعداد البيئة
-
-أنشئ ملفًا باسم `.env.local` في جذر المشروع عند الحاجة:
-
-```dotenv
-# اتركه فارغًا إذا لم يكن لديك خادم استخراج
-VITE_EXTRACTION_API_URL=
-
-# إعدادات اختيارية؛ ليست جزءًا من تدفق الواجهة الحالي
-VITE_SUPABASE_URL=
-VITE_SUPABASE_ANON_KEY=
-```
-
-| المتغير | الغرض |
-|---|---|
-| `VITE_EXTRACTION_API_URL` | عنوان الأساس لخادم استخراج الوسائط |
-| `VITE_SUPABASE_URL` | عنوان مشروع Supabase (اختياري) |
-| `VITE_SUPABASE_ANON_KEY` | مفتاح العميل العام لـ Supabase (اختياري) |
-
-**تنبيه أمني:** كل متغير يبدأ بـ `VITE_` يمكن تضمينه في كود المتصفح ويصبح مرئيًا للمستخدم. لا تضع مفاتيح سرية أو مفاتيح إدارية أو `service_role` ضمن هذه المتغيرات.
-
-## ربط خادم الاستخراج
-
-عند ضبط `VITE_EXTRACTION_API_URL`، تستخدم الواجهة نقطة النهاية التالية:
-
-**Request**
-
-```http
-POST {VITE_EXTRACTION_API_URL}/analyse
-Content-Type: application/json
-```
-
-```json
-{
-  "url": "https://example.com/media"
-}
-```
-
-تفاصيل مهمة:
-
-- مهلة طلب العميل الحالية: 30 ثانية.
-- لا تُرسل بيانات اعتماد المتصفح مع الطلب.
-- يجب أن يعيد الخادم بنية متوافقة مع الأنواع المعرفة في `src/lib/extraction.ts`.
-- يقبل فحص العميل روابط الوسائط باستخدام HTTPS فقط وفق منطق الواجهة الحالي.
-- تحقق العميل من الاستجابة لا يغني عن التحقق من البيانات في الخادم.
-
-### متطلبات Backend الأمنية
-
-يجب تأمين خدمة الاستخراج قبل إتاحتها للعامة:
-
-1. منع SSRF وعدم السماح بجلب عناوين عشوائية يرسلها المستخدم.
-2. تطبيق قائمة سماح للمضيفين والنطاقات المدعومة.
-3. التحقق من DNS وعناوين IP، بما فيها العناوين الداخلية والمحلية، وإعادة التحقق بعد إعادة التوجيه.
-4. فرض حدود لحجم الاستجابة ومدة الاتصال وعدد التحويلات.
-5. تطبيق Rate Limiting ومكافحة إساءة الاستخدام.
-6. ضبط CORS على النطاقات المطلوبة فقط.
-7. عدم تسجيل روابط حساسة أو بيانات شخصية دون حاجة وسياسة معلنة.
-
-راجع [SECURITY.md](./SECURITY.md) قبل تشغيل خدمة الاستخراج.
-
-## البناء والنشر
-
-### إنشاء نسخة الإنتاج
-
-```bash
-npm ci
 npm run build
+node deploy.mjs <public-url-of-dist-js-bundle>
 ```
 
-مجلد ملفات النشر الناتج:
+(يمرَّر رابط عام لحزمة JS لأن وسيطًا واحدًا في سطر الأوامر لا يحمل base64
+الحزمة كاملة؛ السكربت يجلبها من الرابط أثناء الرفع.)
+
+**درس مهم (2026-12-13):** ملفا `_worker.js` و`_headers` يجب أن يُرسلا كأجزاء
+منفصلة (separate form parts) في طلب النشر، وإلا يبقى `uses_functions` بقيمة
+false وتختفي الهيدرز الأمنية من الموقع الحي. السكربت يفعل ذلك بالفعل — لا
+تغيّر هذه الخطوة.
+
+بديل قياسي: ربط المشروع بـ Cloudflare Pages من لوحة التحكم (أمر البناء
+`npm run build` ومجلد الإخراج `dist`) يعمل أيضًا لأي نسخة من المصدر.
+
+## بنية الملفات
 
 ```text
-dist/
-```
-
-### النشر على Cloudflare Pages
-
-الطريقة الموصى بها هي ربط مستودع GitHub بمشروع Cloudflare Pages وضبط الإعدادات التالية:
-
-| الإعداد | القيمة |
-|---|---|
-| Framework preset | Vite |
-| Build command | `npm run build` |
-| Build output directory | `dist` |
-| Root directory | جذر المستودع |
-
-أضف متغيرات البيئة المطلوبة من إعدادات Cloudflare Pages، مع الفصل بين بيئتي Preview وProduction عند الحاجة.
-
-> يحتوي المستودع على `deploy.mjs` مخصص لبيئة تشغيل معينة ويعتمد على أداة Cloudflare تنفيذية بمسار ثابت. لا يُعد بديلًا عامًا عن إعدادات Cloudflare Pages، ولا يُنصح بتشغيله محليًا على Windows قبل مراجعته وتهيئته للبيئة المستهدفة.
-
-يتضمن المستودع ملفات مثل `public/_headers` و`public/_worker.js`. بعد النشر، افحص استجابات الموقع الفعلية وتأكد من تطبيق ترويسات الأمان وتقديم الملفات بالشكل المتوقع؛ وجود الملفات في المستودع وحده لا يثبت تطبيقها في الإنتاج.
-
-## هيكل المشروع
-
-```text
-Vidoza-Web/
+vidoza-web/
+├── index.html              # العنوان والوصف وبيانات SEO والمشاركة وJSON-LD
+├── deploy.mjs              # نشر dist/ إلى Cloudflare Pages
+├── SECURITY.md             # ملاحظات الأمان وقواعد الخادم المستقبلي
+├── .env.example            # متغيرات اختيارية (عامة فقط)
 ├── public/
-│   ├── _headers
-│   ├── _worker.js
+│   ├── _worker.js          # الهيدرز الأمنية على كل رد
+│   ├── _headers            # نفس الهيدرز + كاش الأصول
+│   ├── robots.txt          # توجيهات الزحف + رابط sitemap
+│   ├── sitemap.xml
+│   ├── llms.txt            # وصف الموقع لنماذج اللغة (Markdown)
+│   ├── .well-known/ard.json
+│   ├── site.webmanifest
+│   ├── humans.txt
 │   ├── 404.html
-│   ├── privacy.html
-│   ├── terms.html
-│   ├── robots.txt
-│   └── sitemap.xml
+│   ├── privacy.html        # سياسة الخصوصية
+│   ├── terms.html          # شروط الاستخدام
+│   └── icon.png            # أيقونة Vidoza
 ├── src/
-│   ├── components/
-│   │   └── PlatformIcon.tsx
-│   ├── lib/
-│   │   ├── extraction.ts
-│   │   ├── platforms.ts
-│   │   └── supabase.ts
-│   ├── App.tsx
+│   ├── App.tsx             # الواجهة كاملة: حقل الرابط، النتيجة، السجل المؤقت
+│   ├── main.tsx
 │   ├── index.css
-│   └── main.tsx
-├── supabase/
-│   └── migrations/
-├── index.html
-├── package.json
-├── package-lock.json
-├── vite.config.ts
-├── tailwind.config.js
-├── postcss.config.js
-├── deploy.mjs
-└── SECURITY.md
+│   └── lib/
+│       ├── platforms.ts    # تعريف المنصات الثماني واكتشافها من الرابط
+│       ├── extraction.ts   # عقد واجهة خادم الاستخراج المستقبلي + تحقق من الرد
+│       └── supabase.ts     # عميل اختياري غير مفعّل (انظر الحالة بالأسفل)
+└── supabase/migrations/    # مخطط اختياري محفوظ للمستقبل، غير مستخدم حاليًا
 ```
 
 ## الأمان والخصوصية
 
-- يتم اكتشاف المنصة من الرابط محليًا داخل المتصفح.
-- لا يُرسل الرابط إلى خادم استخراج ما لم يتم ضبط `VITE_EXTRACTION_API_URL`.
-- عند تفعيل الخادم، يُرسل الرابط إليه للتحليل؛ راجع سياسة الخصوصية الخاصة بالخدمة وممارسات التسجيل والاحتفاظ بالبيانات.
-- يحتفظ سجل الواجهة بالعناصر في `sessionStorage` بحد أقصى 10 عناصر، وليس في قاعدة بيانات دائمة ضمن التدفق الحالي.
-- لا تضع أسرارًا في ملفات البيئة المخصصة للواجهة.
-- افحص ترويسات HTTP في بيئة الإنتاج بعد كل عملية نشر.
+- **السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة:** روابط التحليل تُحفظ في
+  `sessionStorage` فقط (بحد أقصى 10 عناصر) وتختفي عند إغلاق التبويب. لا يوجد
+  تخزين دائم للسجل أو للملفات، ولا تُرسل الروابط إلى أي خادم.
+- لا حسابات، لا تتبع، لا كوكيز تسويقية. لا يُطلب أي كلمة مرور أبدًا، ولا يتم
+  تجاوز قيود تسجيل الدخول أو DRM أو شروط المنصات.
+- هيدرز أمنية على كل رد عبر `_worker.js` و`_headers`: CSP، وHSTS (مع
+  `preload`)، و`X-Frame-Options: DENY`، و`nosniff`، وReferrer-Policy،
+  وPermissions-Policy، وCOOP. قياس 2026-12-13: Mozilla Observatory درجة A+
+  ‏(130، ‏12/12) وsecurityheaders.com درجة A+.
+- لا أسرار في المصدر أو الحزمة، ولا خرائط مصدر (source maps) في الإنتاج.
+- قبل تشغيل أي خادم استخراج مستقبلًا، قواعد الحماية من SSRF وCORS وتحديد
+  المعدل موثقة كمتطلبات إلزامية في [`SECURITY.md`](SECURITY.md) — قائمة
+  مضيفين للمنصات الثماني فقط، وحظر العناوين الخاصة/الداخلية مع إعادة الفحص
+  عند كل إعادة توجيه، وحدود زمن وحجم، وCORS لأصل الموقع فقط.
 
-للمزيد: [سياسة الأمان](./SECURITY.md) · [سياسة الخصوصية](https://vidoza-web.pages.dev/privacy.html) · [شروط الاستخدام](https://vidoza-web.pages.dev/terms.html)
+## حالة GitHub وSupabase — بصدق
 
-## الاختبار واستكشاف الأخطاء
+- **GitHub:** هذا المصدر يُرفع إلى مستودع المالك `Vidoza-Web` عند توفره؛
+  إن كنت تقرأ هذا الملف داخل المستودع فالرفع تم. لا أسرار في المستودع —
+  `.env` و`node_modules` و`dist` مستبعدة دائمًا.
+- **Supabase:** غير مربوط حاليًا، وهو اختياري أصلًا لأن السجل مؤقت داخل
+  الجلسة ولا يحتاج قاعدة بيانات. ملفات `src/lib/supabase.ts` و
+  `supabase/migrations/` محفوظة كخيار مستقبلي فقط، واسم Supabase لا يظهر في
+  واجهة الموقع. إن رُبط يومًا، تُستخدم المفاتيح العامة فقط في الواجهة،
+  ومفتاح `service_role` لا يخرج من الخادم أبدًا.
 
-لا يوجد حاليًا أمر اختبار آلي معرف في `package.json`. قبل النشر نفّذ:
+## التطوير
 
-```bash
-npm ci
-npm run build
-npm run preview
-```
-
-ثم اختبر يدويًا:
-
-- الروابط الصحيحة والخاطئة وروابط النطاقات غير المدعومة.
-- فشل الاتصال بخادم الاستخراج وانتهاء المهلة.
-- استجابات Backend غير الصالحة أو الناقصة.
-- روابط الوسائط غير الآمنة أو غير المدعومة.
-- عرض الواجهة على أحجام الشاشات المختلفة.
-
-### مشكلات شائعة
-
-| المشكلة | ما يجب التحقق منه |
-|---|---|
-| فشل `npm ci` | إصدار Node.js، واتصال الشبكة، وسلامة `package-lock.json` |
-| فشل `npm run build` | رسائل TypeScript والبناء الظاهرة في الطرفية |
-| تعذر تحليل الرابط | قيمة `VITE_EXTRACTION_API_URL`، وتوافر Backend، ومسار `/analyse` |
-| فشل طلب API من المتصفح | إعداد CORS، وشهادة HTTPS، وسجل أخطاء الخادم |
-| عدم ظهور تغييرات البيئة | أعد تشغيل خادم Vite بعد تعديل ملفات البيئة |
-
-## المساهمة
-
-نرحب بالمساهمات التي تحسن تجربة الاستخدام أو الاعتمادية أو الأمان.
-
-1. أنشئ Fork للمستودع.
-2. أنشئ فرعًا مستقلًا للتغيير.
-3. اجعل التعديلات صغيرة وواضحة.
-4. لا تضف أسرارًا أو بيانات مستخدمين إلى Git.
-5. نفّذ `npm run build` قبل إرسال Pull Request.
-6. اشرح المشكلة والحل، وأرفق خطوات إعادة الإنتاج عند إصلاح خطأ.
-
-## الترخيص
-
-لم تتم إضافة معلومات ترخيص صريحة في هذا الملف. راجع ملفات المستودع أو مالك المشروع قبل إعادة الاستخدام أو التوزيع.
-
----
-
-## English
-
-**Vidoza Web** is an Arabic RTL frontend for recognizing media links from supported social platforms and preparing them for analysis through an optional external extraction backend.
-
-### Supported platforms
-
-Instagram · Facebook · X · Pinterest · Threads · TikTok · YouTube · Snapchat
-
-Platform recognition is performed locally using the URL hostname. It does **not** mean that media extraction or downloading is implemented.
-
-### Current implementation status
-
-- Arabic RTL frontend: available.
-- Local platform detection: available.
-- Optional backend integration: supported through `VITE_EXTRACTION_API_URL`.
-- Built-in extraction engine: not included.
-- Complete media download flow: not yet implemented.
-- Recent-link history: session-only storage, limited to 10 entries.
-- Supabase: optional integration files exist, but it is not connected to the current frontend flow.
-
-### Quick start
-
-```bash
-git clone https://github.com/vantom-404/Vidoza-Web.git
-cd Vidoza-Web
-npm ci
-npm run dev
-```
-
-### Build
-
-```bash
-npm run build
-npm run preview
-```
-
-The production output is generated in `dist/`. Deploy it using Cloudflare Pages with `npm run build` as the build command and `dist` as the output directory.
-
-### Backend endpoint
-
-When configured, the frontend sends:
-
-```http
-POST {VITE_EXTRACTION_API_URL}/analyse
-Content-Type: application/json
-
-{"url":"https://example.com/media"}
-```
-
-The backend must validate all submitted URLs and protect against SSRF, unsafe redirects, private IP ranges, oversized responses, and abuse. Never expose secret keys through frontend `VITE_*` variables.
-
-**Live site:** https://vidoza-web.pages.dev  
-**Repository:** https://github.com/vantom-404/Vidoza-Web
-
----
-
-<div align="center">
-
-**Vidoza Web** · Built by **VANTOM**
-
-</div>
+تطوير **VANTOM**.

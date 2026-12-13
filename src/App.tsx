@@ -35,7 +35,7 @@ type Mode = 'video' | 'audio' | 'both'
 function Logo() {
   return (
     <span className="flex items-center gap-3">
-      <img src="/icon.png" alt="أيقونة Vidoza" width={259} height={276} className="aspect-[259/276] h-11 w-auto rounded-2xl object-cover shadow-raise" />
+      <img src="/icon.png" alt="أيقونة Vidoza" width={512} height={512} className="aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise" />
       <span dir="ltr" className="text-2xl font-black tracking-tight">
         Vido<span className="text-brandlight">za</span>
       </span>
@@ -382,13 +382,13 @@ export default function App() {
                                 const base = `vidoza-${result.platform}-${item.position + 1}-${v.label.replace(/[^\w]+/g, '-')}`
                                 const links: { label: string; href: string }[] = []
                                 if (!item.isVideo) {
-                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`) })
+                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`, urls[0]) })
                                 } else if (mode === 'audio') {
-                                  if (v.audioUrl) links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`) })
+                                  if (v.audioUrl) links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`, urls[0]) })
                                 } else {
-                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`) })
+                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0]) })
                                   if (mode === 'both' && v.audioUrl)
-                                    links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`) })
+                                    links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`, urls[0]) })
                                 }
                                 return links.map((l) => (
                                   <a
@@ -472,7 +472,7 @@ export default function App() {
 
           <section id="app" className="pb-16">
             <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
-              <img src="/icon.png" alt="أيقونة تطبيق Vidoza" width={259} height={276} className="aspect-[259/276] h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+              <img src="/icon.png" alt="أيقونة تطبيق Vidoza" width={512} height={512} className="aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
               <div className="flex-1">
                 <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
                 <p className="mt-2 leading-relaxed text-muted">

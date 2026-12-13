@@ -4,147 +4,91 @@
 
 # Vidoza Web
 
-**واجهة عربية لاكتشاف الوسائط وتحليل روابط المحتوى العام وتنزيل الملفات المتاحة.**
+**الصق الرابط، وخلّي Vidoza يتعرف عليه.**
+موقع عربي لتنزيل الفيديو والصوت والصور من 8 منصات، بهوية Vidoza الداكنة والحمراء.
 
+*Paste a link — Vidoza detects the platform and downloads the media for you.*
+
+[![Live Site](https://img.shields.io/badge/Live-vidoza--web.pages.dev-C51D24)](https://vidoza-web.pages.dev)
+[![Platforms](https://img.shields.io/badge/Platforms-8-191B1F)](#المنصات-المدعومة)
+[![Status](https://img.shields.io/badge/Status-Live-2ea44f)](https://vidoza-web.pages.dev)
 [![React](https://img.shields.io/badge/React-18-149ECA?logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Cloudflare Pages](https://img.shields.io/badge/Deploy-Cloudflare_Pages-F38020?logo=cloudflare&logoColor=white)](https://pages.cloudflare.com/)
 
-[الموقع المباشر](https://vidoza-web.pages.dev) · [المستودع](https://github.com/vantom-404/Vidoza-Web) · [الإبلاغ عن مشكلة](https://github.com/vantom-404/Vidoza-Web/issues)
+[الموقع المباشر](https://vidoza-web.pages.dev) ·
+[الخصوصية](https://vidoza-web.pages.dev/privacy) ·
+[شروط الاستخدام](https://vidoza-web.pages.dev/terms) ·
+[الإبلاغ عن مشكلة](https://github.com/vantom-404/Vidoza-Web/issues)
 
 </div>
 
 ---
 
-## عن المشروع
+## نظرة عامة
 
-Vidoza Web هو تطبيق ويب عربي بالكامل باتجاه RTL، يوفّر تدفقًا مباشرًا للتعامل مع روابط الوسائط: الصق الرابط، دع النظام يتعرف على المنصة، حلّل المحتوى العام، ثم اختر العنصر والجودة ونوع الملف المتاح.
+**Vidoza Web** هو الواجهة الويب لتطبيق **Vidoza**: موقع عربي بالكامل (RTL) بخط Tajawal وهوية داكنة `#191B1F` مع أحمر Vidoza، يتيح تحليل روابط المحتوى العام وتنزيل الوسائط المتاحة من ثماني منصات — من غير حسابات، ومن غير ما تختار المنصة بنفسك.
 
-تم بناء الواجهة بهوية داكنة مع درجات الأحمر الخاصة بـ Vidoza، وخط Tajawal، وتصميم متجاوب للهواتف والحواسيب.
+> **Vidoza Web** is the web companion of the Vidoza app: an Arabic-first (RTL) media downloader for 8 platforms, with automatic platform detection and real server-side extraction.
 
-**الموقع:** https://vidoza-web.pages.dev
+## المميزات
+
+- **اكتشاف تلقائي للمنصة** من الرابط الملصق، مع أيقونة واسم المنصة بالعربي.
+- **تحليل تلقائي** بمجرد لصق الرابط أو كتابته، من غير ضغط أي زر.
+- **جودات فعلية** معروضة قبل التنزيل: الدقة والحجم ونوع الملف.
+- **أوضاع تنزيل**: فيديو، صوت فقط، أو الاثنان معًا.
+- **كاروسيل وألبومات**: اختيار عناصر بعينها أو الكل، بترتيبها الأصلي.
+- **تنزيل جماعي ZIP** للعناصر المحددة، مع تقدم وإلغاء وتقرير أخطاء.
+- **صفحة مستقلة لكل منصة** بمحتوى إرشادي فريد وأسئلة شائعة خاصة بها.
+- **سجل مؤقت** لآخر الروابط داخل جلسة التصفح فقط.
+- **تكامل مع تطبيق أندرويد**: فتح الرابط في التطبيق للتجربة الكاملة.
+- تصميم متجاوب، تباين ألوان مطابق WCAG AA، وحركة خفيفة تحترم إعداد تقليل الحركة.
 
 ## المنصات المدعومة
 
-| المنصة | صفحة الدليل |
-|---|---|
-| Instagram | [/instagram](https://vidoza-web.pages.dev/instagram) |
-| Facebook | [/facebook](https://vidoza-web.pages.dev/facebook) |
-| X | [/x](https://vidoza-web.pages.dev/x) |
-| Pinterest | [/pinterest](https://vidoza-web.pages.dev/pinterest) |
-| Threads | [/threads](https://vidoza-web.pages.dev/threads) |
-| TikTok | [/tiktok](https://vidoza-web.pages.dev/tiktok) |
-| YouTube | [/youtube](https://vidoza-web.pages.dev/youtube) |
-| Snapchat | [/snapchat](https://vidoza-web.pages.dev/snapchat) |
+| المنصة | المحتوى | صفحة الدليل |
+|---|---|---|
+| Instagram | ريلز ومنشورات وصور وكاروسيل | [/instagram](https://vidoza-web.pages.dev/instagram) |
+| Facebook | فيديو وريلز وألبومات | [/facebook](https://vidoza-web.pages.dev/facebook) |
+| X | فيديو وصور | [/x](https://vidoza-web.pages.dev/x) |
+| Pinterest | صور وفيديو | [/pinterest](https://vidoza-web.pages.dev/pinterest) |
+| Threads | منشورات فيديو وصور | [/threads](https://vidoza-web.pages.dev/threads) |
+| TikTok | فيديو وصوت | [/tiktok](https://vidoza-web.pages.dev/tiktok) |
+| YouTube | فيديو وShorts وصوت | [/youtube](https://vidoza-web.pages.dev/youtube) |
+| Snapchat | Spotlight وبروفايلات عامة | [/snapchat](https://vidoza-web.pages.dev/snapchat) |
 
-تتضمن الصفحات الثابتة محتوى إرشاديًا مستقلًا لكل منصة، مع بيانات SEO وملفات sitemap وrobots وبيانات منظمة.
+## طريقة العمل
 
-## المزايا
-
-- اكتشاف المنصة تلقائيًا من الرابط.
-- تحليل المحتوى العام باستخدام Cloudflare Pages Worker.
-- عرض الوسائط والمتغيرات والجودات التي يعيدها محرك المنصة.
-- اختيار تنزيل الفيديو أو الصوت المنفصل عند توفره.
-- تحديد عناصر متعددة من المنشورات التي تحتوي على أكثر من وسيط.
-- تجميع العناصر المحددة في ملف ZIP.
-- سجل روابط مؤقت داخل جلسة التصفح، بحد أقصى 10 روابط.
-- دعم الروابط التي تتم مشاركتها إلى الموقع عبر معامل `?url=`.
-- واجهة RTL متجاوبة، وخيارات حركة تراعي إعداد تقليل الحركة في النظام.
-- صفحات الخصوصية وشروط الاستخدام.
-
-> **ملاحظة حول الصوت والفيديو:** وضع «الاثنان معًا» قد ينزّل الفيديو والصوت كملفين منفصلين عندما يوفّر المصدر مسارين منفصلين. لا يعني ذلك دمجهما في ملف واحد داخل الموقع.
-
-## البنية التقنية
-
-```text
-Vidoza-Web/
-├── public/
-│   ├── _worker.js          # تحليل الروابط، التنزيل، وهيدرز الأمان
-│   ├── _headers             # إعدادات هيدرز وكاش الأصول
-│   ├── platform pages       # صفحات SEO الثابتة للمنصات
-│   ├── privacy.html         # سياسة الخصوصية
-│   ├── terms.html           # شروط الاستخدام
-│   └── site.webmanifest
-├── src/
-│   ├── App.tsx              # واجهة React الرئيسية
-│   ├── main.tsx             # نقطة تشغيل التطبيق
-│   ├── index.css            # الأنماط العامة ومتغيرات الهوية
-│   ├── components/
-│   │   └── PlatformIcon.tsx # أيقونات المنصات
-│   └── lib/
-│       ├── platforms.ts     # تعريف المنصات واكتشاف الرابط
-│       ├── extraction.ts    # عميل API والتحقق من البيانات
-│       ├── zip.ts           # إنشاء ملفات ZIP
-│       └── supabase.ts      # تكامل اختياري غير مستخدم في التدفق الأساسي
-├── supabase/
-│   └── migrations/          # مخططات اختيارية
-├── deploy.mjs               # سكربت النشر المباشر إلى Cloudflare Pages
-├── index.html               # Metadata وSEO وStructured Data
-├── package.json
-├── tailwind.config.js
-└── vite.config.ts
-```
-
-### تدفق الطلب
+1. الصق رابط المحتوى العام في الحقل الرئيسي (أو استخدم زر اللصق من الحافظة).
+2. يتعرف الموقع على المنصة تلقائيًا ويبدأ التحليل فورًا.
+3. اختر العناصر والجودة ونوع التنزيل: فيديو أو صوت أو الاثنان.
+4. نزّل ملفًا واحدًا، أو مجموعة كاملة في ملف ZIP واحد.
 
 ```text
 Browser (React)
-   │
-   ├── Detect platform locally
-   │
-   ├── POST /api/analyse
-   │        │
-   │        ▼
-   │   Cloudflare Pages Worker
-   │        └── Platform extraction handler
-   │
-   └── GET /api/download
+   │  اكتشاف المنصة محليًا من الرابط
+   ├── POST /api/analyse   ← تحليل الرابط وإرجاع الوسائط والجودات
+   └── GET  /api/download  ← تنزيل الملف المختار
             │
-            ▼
-       Validated media proxy
+     Cloudflare Worker (محرك استخراج مستقل لكل منصة)
 ```
-
-### واجهات API
-
-| الطريقة | المسار | الوظيفة |
-|---|---|---|
-| `POST` | `/api/analyse` | تحليل رابط عام وإرجاع عناصر الوسائط والمتغيرات |
-| `GET` | `/api/download` | تمرير ملف الوسائط بعد التحقق من عنوان المصدر |
-
-مثال طلب التحليل:
-
-```http
-POST /api/analyse
-Content-Type: application/json
-
-{
-  "url": "https://www.example.com/public-post"
-}
-```
-
-عقد البيانات والتحقق من استجابة الخادم موجودان في `src/lib/extraction.ts`، أما منطق API فيوجد في `public/_worker.js`.
 
 ## التقنيات
 
 | التقنية | الاستخدام |
 |---|---|
-| React 18 | واجهة المستخدم |
-| TypeScript 5 | الأنواع والتحقق الساكن |
+| React 18 + TypeScript 5 | واجهة المستخدم |
 | Vite 5 | خادم التطوير والبناء |
-| Tailwind CSS 3 | نظام التنسيق |
-| Cloudflare Pages | الاستضافة وتشغيل Worker |
+| Tailwind CSS 3 | نظام التنسيق والهوية |
+| Cloudflare Pages | الاستضافة |
+| Cloudflare Worker | محرك التحليل والتنزيل |
 | sessionStorage | سجل مؤقت على مستوى التبويب |
 
-## التشغيل محليًا
+## التشغيل المحلي
 
-### المتطلبات
-
-- Node.js بإصدار LTS حديث.
-- npm.
-
-### التثبيت
+المتطلبات: Node.js بإصدار LTS حديث وnpm.
 
 ```bash
 git clone https://github.com/vantom-404/Vidoza-Web.git
@@ -153,89 +97,69 @@ npm install
 npm run dev
 ```
 
-افتح عنوان التطوير الذي يطبعه Vite في الطرفية.
-
-### متغيرات البيئة
-
-يستخدم الموقع Worker على نفس النطاق افتراضيًا. عند تشغيل API منفصل، يمكنك إنشاء `.env.local`:
-
-```env
-VITE_EXTRACTION_API_URL=https://your-api.example.com
-```
-
-يجب أن يوفر الخادم الخارجي المسارين `/api/analyse` و`/api/download` مع إعداد CORS مناسب.
-
-**لا تضع مفاتيح سرية أو رموز وصول في متغيرات تبدأ بـ `VITE_`**؛ هذه القيم تُضمّن في ملفات الواجهة التي تصل إلى المتصفح.
+افتح عنوان التطوير الذي يطبعه Vite في الطرفية. الموقع يعمل من غير أي متغيرات بيئة؛ ولو شغّلت خادم استخراج منفصلًا، عيّن `VITE_EXTRACTION_API_URL` في `.env.local` (انظر `.env.example`). لا تضع أي مفاتيح سرية في متغيرات `VITE_` أبدًا، لأنها تصل إلى المتصفح.
 
 ## البناء والنشر
 
-### بناء نسخة الإنتاج
-
 ```bash
-npm run build
-npm run preview
+npm run build     # tsc + vite build → dist/
+npm run preview   # معاينة نسخة الإنتاج محليًا
 ```
 
-يتم إنشاء ملفات الإنتاج في مجلد `dist/`.
+النشر على **Cloudflare Pages**: أمر البناء `npm run build` ومجلد الإخراج `dist`، مع نشر `public/_worker.js` كـ Pages Function (Advanced Mode) حتى تعمل مسارات `/api/*` — رفع الأصول الثابتة وحدها لا يشغّل محرك الاستخراج. يوجد أيضًا سكربت نشر مباشر `deploy.mjs` في المشروع.
 
-### Cloudflare Pages
+## بنية المشروع
 
-إعدادات البناء القياسية:
-
-| الإعداد | القيمة |
-|---|---|
-| Build command | `npm run build` |
-| Build output directory | `dist` |
-| Framework preset | Vite |
-
-يوجد سكربت نشر مباشر في `deploy.mjs`:
-
-```bash
-npm run build
-node deploy.mjs
+```text
+vidoza-web/
+├── index.html               # العنوان والوصف وبيانات SEO والمشاركة
+├── deploy.mjs               # سكربت النشر إلى Cloudflare Pages
+├── public/
+│   ├── _worker.js           # محرك التحليل والتنزيل على الحافة
+│   ├── _headers             # هيدرز الأمان وكاش الأصول
+│   ├── instagram.html …     # صفحات المنصات الثمانية (SEO)
+│   ├── privacy.html         # سياسة الخصوصية
+│   ├── terms.html           # شروط الاستخدام
+│   ├── robots.txt · sitemap.xml · llms.txt
+│   └── icon.png             # أيقونة Vidoza
+└── src/
+    ├── App.tsx              # الواجهة الرئيسية
+    ├── components/          # أيقونات المنصات ومكونات الواجهة
+    └── lib/
+        ├── platforms.ts     # تعريف المنصات واكتشافها من الرابط
+        ├── extraction.ts    # عقد واجهة الاستخراج والتحقق من الردود
+        └── zip.ts           # إنشاء ملفات ZIP
 ```
 
-يعتمد السكربت على بيئة تنفيذ Cloudflare CLI المهيأة مسبقًا في بيئة النشر. راجع محتواه قبل استخدامه محليًا؛ فهو يستدعي المسار التنفيذي `/opt/hatch/bin/cloudflare` ولا يُعد سكربتًا عامًا لأنظمة Windows.
+## الخصوصية
 
-**تنبيه مهم:** يجب نشر `public/_worker.js` كـ Pages Function/Worker بوضع Advanced Mode. رفع ملفات `dist/` كأصول ثابتة فقط لا يشغّل مسارات API.
+- **السجل مؤقت فقط**: آخر 10 روابط تُحفظ في `sessionStorage` داخل تبويبك، وتتمسح تلقائيًا عند إغلاقه توفيرًا للمساحة.
+- **لا قاعدة بيانات**، ولا تخزين دائم للروابط أو الملفات، ولا حسابات مستخدمين.
+- لا يُطلب أي كلمة مرور أبدًا، ولا يتم تجاوز تسجيل الدخول أو DRM أو شروط المنصات — المحتوى العام فقط، وبمسؤولية المستخدم عن حقوقه.
 
-## الأمان والخصوصية
+## حدود صريحة
 
-- لا يطلب الموقع بيانات تسجيل الدخول إلى حسابات المنصات.
-- يقتصر الاستخدام المقصود على المحتوى العام الذي يملك المستخدم حق الوصول إليه وتنزيله.
-- سجل الروابط مؤقت في `sessionStorage`، بحد أقصى 10 عناصر، وينتهي مع جلسة التبويب.
-- لا يحتفظ المشروع بملفات التنزيل في قاعدة بيانات.
-- يطبّق Worker التحقق من HTTPS وقوائم المضيفين المسموح بها والتحقق من التحويلات وحدود الطلبات وحجم البيانات.
-- تُضاف هيدرز أمنية عبر Worker وملف `_headers`.
-- لا توفر بيئة Workers تحققًا عامًا مباشرًا من عنوان IP الناتج عن DNS لكل اسم مضيف؛ راجع [SECURITY.md](SECURITY.md) لفهم حدود الحماية الحالية.
-
-للإبلاغ عن مشكلة أمنية حساسة، لا تنشر تفاصيل الاستغلال علنًا؛ تواصل مع مالك المشروع عبر قناة خاصة.
-
-## حدود معروفة
-
-- قد تتغير آليات المنصات أو صيغ صفحاتها، مما يؤثر على نجاح الاستخراج.
-- المحتوى الخاص أو المحمي أو الذي يتطلب تسجيل دخول غير مضمون الدعم.
-- قد تنتهي روابط CDN المؤقتة؛ أعد تحليل الرابط قبل محاولة التنزيل مرة أخرى.
-- قد تتوفر مسارات الصوت والفيديو منفصلة، ولا يدمجها الموقع في ملف واحد.
-- ملفات Supabase اختيارية وليست جزءًا من تدفق التطبيق الأساسي حاليًا.
-- لا تُذكر نتائج بناء أو اختبارات آلية هنا إلا بعد تنفيذها على نسخة العمل ذاتها.
+- الجودات العالية ذات الصوت المنفصل تنزّل **ملفين موسومين بوضوح** (فيديو + صوت)؛ الدمج في ملف واحد يتم داخل تطبيق أندرويد.
+- الملفات الأكبر من **500MB** تُرفض برسالة واضحة.
+- يوتيوب يحجب خوادم مراكز البيانات أحيانًا بشكل متقطع رغم أن الفيديو عام؛ عندها جرّب مرة أخرى أو استخدم التطبيق.
+- المحتوى الخاص أو المقيّد أو الذي يتطلب تسجيل دخول غير متاح، وروابط الوسائط المؤقتة قد تنتهي — أعد التحليل قبل التنزيل.
+- آليات المنصات تتغير باستمرار، وقد يتأثر استخراج منصة ما مؤقتًا حتى يُحدَّث محركها.
 
 ## المساهمة
 
-1. أنشئ Fork للمستودع.
-2. أنشئ فرعًا مستقلًا لكل تغيير.
-3. حافظ على دعم RTL وإمكانية الوصول وتجربة الهاتف.
-4. اختبر التغيير محليًا قبل فتح Pull Request.
-5. وضّح أي تغيير يؤثر على API أو الأمان أو بيانات المستخدم.
+1. اعمل Fork للمستودع وأنشئ فرعًا مستقلًا لكل تغيير.
+2. حافظ على دعم RTL وإمكانية الوصول وتجربة الهاتف وهوية Vidoza.
+3. اختبر التغيير محليًا قبل فتح Pull Request، ووضّح أي أثر على الخصوصية أو تجربة الاستخدام.
+4. للإبلاغ عن مشكلة: [Issues](https://github.com/vantom-404/Vidoza-Web/issues).
 
 ## الترخيص
 
-لا يوجد ملف ترخيص مستقل في المستودع حاليًا. لا تفترض أن المشروع مرخّص للاستخدام أو إعادة التوزيع قبل إضافة ترخيص صريح.
+لا يوجد ملف ترخيص مستقل في المستودع حاليًا؛ جميع الحقوق محفوظة لمالك المشروع حتى يُضاف ترخيص صريح.
 
 ---
 
 <div align="center">
 
-**Vidoza Web** · Built with care by **VANTOM**
+تطوير **VANTOM** · **Vidoza** — الصق الرابط، وخلّي Vidoza يتعرف عليه 🐍
 
 </div>

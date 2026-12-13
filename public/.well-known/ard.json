@@ -1,36 +1,120 @@
 {
   "name": "Vidoza",
   "url": "https://vidoza-web.pages.dev/",
-  "description": "Vidoza — موقع عربي لتحليل وتنزيل الفيديو والصوت من 8 منصات، مع اكتشاف تلقائي للمنصة واختيار الجودة ونوع التنزيل. السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.",
+  "description": "Vidoza — Online Video Downloader for 8 Platforms. موقع عربي لتنزيل الفيديو والصوت من 8 منصات بجودات حقيقية، مع اكتشاف تلقائي للمنصة. السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.",
   "language": "ar",
   "entries": [
     {
+      "identifier": "vidoza-home",
+      "displayName": "Vidoza - Online Video Downloader for 8 Platforms",
       "url": "https://vidoza-web.pages.dev/",
-      "type": "website",
-      "title": "Vidoza - تنزيل الفيديو والصوت بسهولة",
-      "description": "الصفحة الرئيسية: الصق الرابط، اكتشف المنصة، اختر الجودة ونوع التنزيل"
+      "type": "text/html",
+      "description": "الصفحة الرئيسية: الصق الرابط، اكتشف المنصة تلقائيًا، اختر الجودة ونوع التنزيل (فيديو أو صوت أو الاثنان).",
+      "representativeQueries": ["online video downloader", "download video from link", "تنزيل فيديو من رابط", "تنزيل صوت من فيديو"]
     },
     {
+      "identifier": "vidoza-instagram",
+      "displayName": "تنزيل إنستجرام - Vidoza Instagram Downloader",
+      "url": "https://vidoza-web.pages.dev/instagram",
+      "type": "text/html",
+      "description": "دليل تنزيل ريلز ومنشورات وصور وكاروسيل إنستجرام العامة بجودات حقيقية.",
+      "representativeQueries": ["instagram reel downloader", "download instagram video", "تنزيل ريلز إنستجرام"]
+    },
+    {
+      "identifier": "vidoza-facebook",
+      "displayName": "تنزيل فيسبوك - Vidoza Facebook Downloader",
+      "url": "https://vidoza-web.pages.dev/facebook",
+      "type": "text/html",
+      "description": "دليل تنزيل فيديو وريلز فيسبوك وروابط المشاركة والألبومات العامة.",
+      "representativeQueries": ["facebook video downloader", "download facebook reel", "تنزيل فيديو فيسبوك"]
+    },
+    {
+      "identifier": "vidoza-x",
+      "displayName": "تنزيل إكس - Vidoza X Downloader",
+      "url": "https://vidoza-web.pages.dev/x",
+      "type": "text/html",
+      "description": "دليل تنزيل فيديو وصور منشورات إكس (تويتر) العامة بكل الجودات.",
+      "representativeQueries": ["x video downloader", "twitter video download", "تنزيل فيديو إكس"]
+    },
+    {
+      "identifier": "vidoza-pinterest",
+      "displayName": "تنزيل بينترست - Vidoza Pinterest Downloader",
+      "url": "https://vidoza-web.pages.dev/pinterest",
+      "type": "text/html",
+      "description": "دليل تنزيل صور بينترست الأصلية وفيديوهات البنز العامة.",
+      "representativeQueries": ["pinterest image downloader", "download pinterest pin", "تنزيل صور بينترست"]
+    },
+    {
+      "identifier": "vidoza-threads",
+      "displayName": "تنزيل ثريدز - Vidoza Threads Downloader",
+      "url": "https://vidoza-web.pages.dev/threads",
+      "type": "text/html",
+      "description": "دليل تنزيل فيديو وصور منشورات ثريدز العامة وروابط المشاركة.",
+      "representativeQueries": ["threads video downloader", "download threads post media", "تنزيل فيديو ثريدز"]
+    },
+    {
+      "identifier": "vidoza-tiktok",
+      "displayName": "تنزيل تيك توك - Vidoza TikTok Downloader",
+      "url": "https://vidoza-web.pages.dev/tiktok",
+      "type": "text/html",
+      "description": "دليل تنزيل فيديو تيك توك العام والسلايدشو بصوته.",
+      "representativeQueries": ["tiktok video downloader", "download tiktok with sound", "تنزيل فيديو تيك توك"]
+    },
+    {
+      "identifier": "vidoza-youtube",
+      "displayName": "تنزيل يوتيوب - Vidoza YouTube Downloader",
+      "url": "https://vidoza-web.pages.dev/youtube",
+      "type": "text/html",
+      "description": "دليل تنزيل فيديو وShorts يوتيوب العام بكل الجودات، فيديو أو صوت.",
+      "representativeQueries": ["youtube video downloader", "download youtube shorts", "تنزيل فيديو يوتيوب"]
+    },
+    {
+      "identifier": "vidoza-snapchat",
+      "displayName": "تنزيل سناب شات - Vidoza Snapchat Downloader",
+      "url": "https://vidoza-web.pages.dev/snapchat",
+      "type": "text/html",
+      "description": "دليل تنزيل Spotlight والبروفايلات العامة في سناب شات.",
+      "representativeQueries": ["snapchat spotlight downloader", "download snapchat public video", "تنزيل سبوت لايت سناب شات"]
+    },
+    {
+      "identifier": "vidoza-privacy",
+      "displayName": "سياسة الخصوصية - Vidoza Privacy Policy",
       "url": "https://vidoza-web.pages.dev/privacy",
-      "type": "webpage",
-      "title": "سياسة الخصوصية - Vidoza"
+      "type": "text/html",
+      "description": "سجل الروابط مؤقت في جلسة المتصفح فقط ويتم حذفه تلقائيًا، ولا يوجد تخزين دائم.",
+      "representativeQueries": ["vidoza privacy policy", "سياسة خصوصية Vidoza"]
     },
     {
+      "identifier": "vidoza-terms",
+      "displayName": "شروط الاستخدام - Vidoza Terms of Use",
       "url": "https://vidoza-web.pages.dev/terms",
-      "type": "webpage",
-      "title": "شروط الاستخدام - Vidoza"
+      "type": "text/html",
+      "description": "شروط الاستخدام المسؤول وحدود المحتوى المقيد وحقوق النشر.",
+      "representativeQueries": ["vidoza terms of use", "شروط استخدام Vidoza"]
     },
     {
+      "identifier": "vidoza-sitemap",
+      "displayName": "خريطة موقع Vidoza - Sitemap",
       "url": "https://vidoza-web.pages.dev/sitemap.xml",
-      "type": "sitemap"
+      "type": "application/xml",
+      "description": "خريطة XML بكل صفحات الموقع: الرئيسية وصفحات المنصات الثمانية والخصوصية والشروط.",
+      "representativeQueries": ["vidoza sitemap", "خريطة موقع Vidoza"]
     },
     {
+      "identifier": "vidoza-llms",
+      "displayName": "Vidoza llms.txt",
       "url": "https://vidoza-web.pages.dev/llms.txt",
-      "type": "llms"
+      "type": "text/plain",
+      "description": "ملخص الموقع وروابطه الأساسية لوكلاء الذكاء الاصطناعي.",
+      "representativeQueries": ["vidoza llms.txt", "vidoza for ai agents"]
     },
     {
+      "identifier": "vidoza-robots",
+      "displayName": "Vidoza robots.txt",
       "url": "https://vidoza-web.pages.dev/robots.txt",
-      "type": "robots"
+      "type": "text/plain",
+      "description": "تعليمات محركات البحث ورابط خريطة الموقع.",
+      "representativeQueries": ["vidoza robots.txt"]
     }
   ]
 }

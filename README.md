@@ -1,224 +1,248 @@
 <div align="center">
 
-<img src="https://vidoza-web.pages.dev/icon.png" alt="Vidoza logo" width="112" height="112" />
+<img src="https://vidoza-web.pages.dev/icon.png" alt="شعار Vidoza" width="120" height="120" />
 
 # Vidoza Web
 
-### Discover · Analyze · Select · Download
+### الصق الرابط · اكتشف المحتوى · اختر الجودة · نزّل
 
-**A clean, Arabic-first web experience for discovering and downloading publicly available media.**
+**منصة ويب عربية لاكتشاف وتحليل وتنزيل الوسائط العامة من 8 منصات، مع اختيار العناصر والجودات التي يوفرها المصدر.**
 
-منصة ويب عربية لاكتشاف روابط الوسائط العامة وتحليلها واختيار الملفات والجودات المتاحة لتنزيلها بسهولة.
+*A clean, Arabic-first media discovery and download experience for publicly accessible content.*
 
 <br />
 
-[![React](https://img.shields.io/badge/React-18-149ECA?style=for-the-badge&logo=react&logoColor=white)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Cloudflare Pages](https://img.shields.io/badge/Cloudflare-Pages-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://pages.cloudflare.com/)
+[![الموقع المباشر](https://img.shields.io/badge/الموقع_المباشر-vidoza--web.pages.dev-C51D24?style=for-the-badge)](https://vidoza-web.pages.dev)
+[![المنصات](https://img.shields.io/badge/المنصات-8-191B1F?style=for-the-badge)](#-المنصات-المدعومة)
+[![الحالة](https://img.shields.io/badge/الحالة-Live-2ea44f?style=for-the-badge)](https://vidoza-web.pages.dev)
 
-[![GitHub stars](https://img.shields.io/github/stars/vantom-404/Vidoza-Web?style=for-the-badge&logo=github&color=7C3AED&label=STARS)](https://github.com/vantom-404/Vidoza-Web/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/vantom-404/Vidoza-Web?style=for-the-badge&logo=github&color=06B6D4&label=FORKS)](https://github.com/vantom-404/Vidoza-Web/network/members)
-[![GitHub issues](https://img.shields.io/github/issues/vantom-404/Vidoza-Web?style=for-the-badge&logo=github&color=F59E0B&label=ISSUES)](https://github.com/vantom-404/Vidoza-Web/issues)
-[![Last commit](https://img.shields.io/github/last-commit/vantom-404/Vidoza-Web?style=for-the-badge&logo=git&color=10B981)](https://github.com/vantom-404/Vidoza-Web/commits/main)
+[![React](https://img.shields.io/badge/React-18-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vite.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Cloudflare Pages](https://img.shields.io/badge/Cloudflare_Pages-Edge-F38020?style=flat-square&logo=cloudflare&logoColor=white)](https://pages.cloudflare.com/)
 
-[**🚀 Live Website**](https://vidoza-web.pages.dev) · [**⌘ Repository**](https://github.com/vantom-404/Vidoza-Web) · [**＋ Feature Request**](https://github.com/vantom-404/Vidoza-Web/issues/new) · [**🐞 Report a Bug**](https://github.com/vantom-404/Vidoza-Web/issues/new)
+[![GitHub stars](https://img.shields.io/github/stars/vantom-404/Vidoza-Web?style=flat-square&logo=github)](https://github.com/vantom-404/Vidoza-Web/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/vantom-404/Vidoza-Web?style=flat-square&logo=github)](https://github.com/vantom-404/Vidoza-Web/network/members)
+[![GitHub issues](https://img.shields.io/github/issues/vantom-404/Vidoza-Web?style=flat-square&logo=github)](https://github.com/vantom-404/Vidoza-Web/issues)
+[![Last commit](https://img.shields.io/github/last-commit/vantom-404/Vidoza-Web?style=flat-square&logo=git)](https://github.com/vantom-404/Vidoza-Web/commits/main)
+
+[**🚀 افتح الموقع**](https://vidoza-web.pages.dev) ·
+[**📱 المنصات المدعومة**](#-المنصات-المدعومة) ·
+[**🧰 دليل المطور**](#-دليل-المطور) ·
+[**🔒 الخصوصية**](https://vidoza-web.pages.dev/privacy) ·
+[**📄 شروط الاستخدام**](https://vidoza-web.pages.dev/terms) ·
+[**🐞 الإبلاغ عن مشكلة**](https://github.com/vantom-404/Vidoza-Web/issues)
 
 </div>
 
 ---
 
-## Contents
+## 📚 المحتويات
 
-- [About](#-about)
-- [Supported platforms](#-supported-platforms)
-- [Features](#-features)
-- [How it works](#-how-it-works)
-- [Technology](#-technology)
-- [Architecture](#-architecture)
-- [Getting started](#-getting-started)
-- [API reference](#-api-reference)
-- [Deployment](#-deployment)
-- [Security and privacy](#-security-and-privacy)
-- [Project structure](#-project-structure)
-- [Limitations](#-limitations)
-- [Contributing](#-contributing)
-- [License](#-license)
+- [نظرة عامة](#-نظرة-عامة)
+- [لماذا Vidoza؟](#-لماذا-vidoza)
+- [المميزات](#-المميزات)
+- [المنصات المدعومة](#-المنصات-المدعومة)
+- [طريقة العمل](#-طريقة-العمل)
+- [دليل المطور](#-دليل-المطور)
+  - [التقنيات](#-التقنيات)
+  - [البنية المعمارية](#-البنية-المعمارية)
+  - [دورة معالجة الطلب](#-دورة-معالجة-الطلب)
+  - [البدء محليًا](#-البدء-محليًا)
+  - [واجهات API](#-واجهات-api)
+  - [النشر](#-النشر)
+  - [بنية المشروع](#-بنية-المشروع)
+- [الخصوصية والأمان](#-الخصوصية-والأمان)
+- [القيود والملاحظات](#-القيود-والملاحظات)
+- [خارطة الطريق](#-خارطة-الطريق)
+- [المساهمة](#-المساهمة)
+- [الترخيص](#-الترخيص)
+- [English](#-english)
 
-## 🌟 About
+## 📖 نظرة عامة
 
-Vidoza Web turns a supported public media URL into a clear, guided download workflow. Paste a link, let the application identify its platform, analyze the available media, choose the item and quality you need, and download the available result.
+**Vidoza Web** هي واجهة ويب عربية لتسهيل اكتشاف الوسائط العامة وتحليلها وتنزيلها من المنصات المدعومة.
 
-The project is built around a focused experience:
+الفكرة بسيطة: **رابط واحد يكفي للبدء**. الصق رابط المحتوى، وسيحاول الموقع تحديد المنصة تلقائيًا، ثم يطلب تحليل الوسائط المتاحة من خدمة المعالجة، ويعرض النتائج التي أعادها المصدر لتختار العنصر والجودة المناسبين.
 
-- **Arabic-first interface** with right-to-left (RTL) layout.
-- **Responsive design** for desktop, tablet, and mobile.
-- **Dark visual identity** with Vidoza's black, white, and red brand palette.
-- **Platform-aware workflow** that adapts to the media returned by the extraction service.
-- **No account credentials required** by the application for its intended public-content workflow.
+يعتمد المشروع على واجهة عربية باتجاه RTL، وتصميم متجاوب، وهوية Vidoza الداكنة مع اللون الأحمر المميز.
 
-<div align="center">
+> المنصة مخصصة للمحتوى المتاح للعامة الذي يحق للمستخدم الوصول إليه وتنزيله. اكتشاف المنصة لا يعني ضمان استخراج كل منشور أو كل صيغة أو جودة.
 
-**One link. A clear media selection. A simpler download workflow.**
+## 💡 لماذا Vidoza؟
 
-</div>
+| التحدي | ما يقدمه Vidoza |
+|---|---|
+| اختيار المنصة يدويًا قبل إدخال الرابط | اكتشاف المنصة تلقائيًا من الرابط |
+| عدم وضوح الصيغ والجودات | عرض الخيارات التي تعيدها خدمة التحليل |
+| المنشورات متعددة العناصر | إتاحة اختيار العناصر التي تم استخراجها |
+| الحاجة إلى تنزيل عدة ملفات | تجميع العناصر المحددة في ZIP عند نجاح تنزيلها |
+| واجهات معقدة أو تتطلب حسابًا | تجربة مباشرة دون مطالبة المستخدم بكلمات مرور حساباته الاجتماعية |
 
-## 🌐 Supported platforms
+## ✨ المميزات
 
-The application includes platform detection and dedicated guide pages for the following services:
+| الميزة | الوصف |
+|---|---|
+| 🔍 **اكتشاف المنصة** | تحديد المنصة من الرابط باستخدام تعريفات المنصات داخل التطبيق |
+| ⚡ **تحليل الوسائط** | إرسال الرابط إلى خدمة التحليل واستلام الوسائط المتاحة |
+| 🎬 **اختيار الجودة** | عرض الصيغ والجودات التي يوفرها رد التحليل، دون اختلاق خيارات غير متاحة |
+| 🎧 **الفيديو والصوت** | التعامل مع مسارات الفيديو والصوت وفق ما يعيده المصدر |
+| 🖼️ **المنشورات متعددة العناصر** | اختيار عناصر الوسائط التي نجح استخراجها |
+| 📦 **تنزيل ZIP** | تجميع الملفات المختارة في أرشيف واحد من خلال الواجهة |
+| 📚 **أدلة المنصات** | صفحات إرشادية مستقلة للمنصات المدعومة |
+| 🕘 **سجل الجلسة** | سجل مؤقت لروابط التحليل ضمن جلسة التصفح |
+| 🔗 **الروابط المشتركة** | استقبال رابط مدعوم عبر معامل `?url=` |
+| 📱 **واجهة متجاوبة** | تجربة مناسبة للشاشات الكبيرة والهواتف |
+| ♿ **إمكانية الوصول** | حالات تفاعل واضحة واحترام إعداد تقليل الحركة |
+| 🔒 **صفحات قانونية** | صفحات سياسة الخصوصية وشروط الاستخدام |
 
-| Platform | Guide |
-| --- | --- |
-| Instagram | [Open guide](https://vidoza-web.pages.dev/instagram) |
-| Facebook | [Open guide](https://vidoza-web.pages.dev/facebook) |
-| X | [Open guide](https://vidoza-web.pages.dev/x) |
-| Pinterest | [Open guide](https://vidoza-web.pages.dev/pinterest) |
-| Threads | [Open guide](https://vidoza-web.pages.dev/threads) |
-| TikTok | [Open guide](https://vidoza-web.pages.dev/tiktok) |
-| YouTube | [Open guide](https://vidoza-web.pages.dev/youtube) |
-| Snapchat | [Open guide](https://vidoza-web.pages.dev/snapchat) |
+### سلوك التنزيل
 
-> Platform detection does not guarantee that every post, media type, or quality can be extracted. Availability depends on public access, source-platform behavior, and the extraction service.
+- الخيارات المعروضة تعتمد على البيانات التي تعيدها خدمة التحليل.
+- قد يعيد المصدر الصوت والفيديو كمسارين منفصلين؛ في هذه الحالة يمكن تنزيلهما كملفين منفصلين.
+- لا يفترض الموقع دمج مسارات الصوت والفيديو في ملف واحد.
+- تنزيل المجموعات وإنشاء ZIP يعتمدان على نجاح استخراج العناصر وتنزيلها.
 
-## ✨ Features
+## 📱 المنصات المدعومة
 
-| Area | Capabilities |
-| --- | --- |
-| **Link detection** | Identify supported platforms from a pasted URL |
-| **Media analysis** | Request available media entries and variants from the backend |
-| **Quality selection** | Display the formats and qualities actually returned by the source |
-| **Media selection** | Select individual media items from supported multi-item posts |
-| **Audio and video** | Offer separate media streams when the source exposes them |
-| **Batch download** | Package selected media items into a ZIP archive |
-| **Session history** | Keep a short, tab-scoped history of recently analyzed links |
-| **Shared links** | Accept supported shared URLs through the `?url=` query parameter |
-| **Platform guides** | Dedicated SEO-oriented pages for supported platforms |
-| **Responsive UI** | Adapt the interface to mobile and desktop screens |
-| **Accessibility** | Respect reduced-motion preferences and provide clear interaction states |
-| **Legal pages** | Include privacy information and terms of use |
+يتضمن المشروع اكتشافًا للمنصات وصفحات إرشادية مستقلة لها:
 
-### Download behavior
+| المنصة | أنواع المحتوى المستهدفة | صفحة الدليل |
+|---|---|---|
+| **Instagram** | Reels · منشورات · صور · Carousel | [افتح الدليل](https://vidoza-web.pages.dev/instagram) |
+| **Facebook** | فيديو · Reels · ألبومات | [افتح الدليل](https://vidoza-web.pages.dev/facebook) |
+| **X** | فيديو · صور | [افتح الدليل](https://vidoza-web.pages.dev/x) |
+| **Pinterest** | صور · فيديو | [افتح الدليل](https://vidoza-web.pages.dev/pinterest) |
+| **Threads** | منشورات فيديو · صور | [افتح الدليل](https://vidoza-web.pages.dev/threads) |
+| **TikTok** | فيديو · صوت | [افتح الدليل](https://vidoza-web.pages.dev/tiktok) |
+| **YouTube** | فيديو · Shorts · صوت | [افتح الدليل](https://vidoza-web.pages.dev/youtube) |
+| **Snapchat** | Spotlight · محتوى عام | [افتح الدليل](https://vidoza-web.pages.dev/snapchat) |
 
-- The available formats are determined by the extraction response; the interface should not imply qualities that the source did not return.
-- When audio and video are exposed as separate streams, the combined selection can download them as separate files.
-- The application does **not** claim to merge separate audio and video streams into one playable file.
-- Multi-item selection and ZIP creation depend on the media entries successfully returned by the backend.
+**ملاحظة:** الدعم الفعلي يتأثر بإتاحة المحتوى وسياسات المنصة وآلية تقديم الوسائط. المحتوى الخاص أو المحمي أو الذي يتطلب تسجيل دخول غير مضمون، ولا يهدف المشروع إلى تجاوز أنظمة الحماية أو قيود الوصول.
 
-## 🔄 How it works
+## 🔄 طريقة العمل
 
-1. **Paste a URL** from a supported platform.
-2. **Detect the source** using the application's platform definitions.
-3. **Analyze the link** through the Cloudflare Pages Worker API.
-4. **Review available media** and choose the required item, format, or quality.
-5. **Download** the selected media through the validated download endpoint.
+```text
+  1. لصق الرابط  →  2. اكتشاف المنصة  →  3. تحليل الوسائط  →  4. اختيار وتنزيل
+```
 
-## 🧰 Technology
+1. **الصق الرابط:** أدخل رابطًا عامًا من إحدى المنصات المدعومة.
+2. **اكتشاف المصدر:** يتعرف التطبيق على المنصة من خلال سجل تعريفات المنصات.
+3. **تحليل المحتوى:** يرسل التطبيق طلبًا إلى Worker لتحليل الوسائط المتاحة.
+4. **اختيار النتائج:** راجع العناصر والصيغ والجودات التي أعادها التحليل.
+5. **التنزيل:** نزّل العنصر المطلوب أو اجمع العناصر المحددة في ZIP.
 
-| Layer | Technology | Responsibility |
-| --- | --- | --- |
-| Frontend | React 18 | Component-based user interface |
-| Language | TypeScript 5 | Static typing and maintainable application code |
-| Build tooling | Vite 5 | Local development and production builds |
-| Styling | Tailwind CSS 3 | Responsive utility-based styling |
-| Edge runtime | Cloudflare Pages Functions / Worker | Media analysis and download API |
-| Browser storage | sessionStorage | Temporary tab-scoped link history |
-| Archive generation | ZIP utility in the frontend | Bundle selected media files |
+## 🧰 دليل المطور
 
-## 🏗 Architecture
+### 🛠 التقنيات
 
-The frontend handles URL recognition, user interaction, result selection, and ZIP packaging. The Worker provides the server-side API boundary for analysis and media delivery.
+| الطبقة | التقنية | الاستخدام |
+|---|---|---|
+| الواجهة | React 18 | بناء واجهة المستخدم |
+| اللغة | TypeScript 5 | كتابة كود منظم مع فحص الأنواع |
+| البناء | Vite 5 | خادم التطوير وبناء الإنتاج |
+| التنسيق | Tailwind CSS 3 | تصميم الواجهة المتجاوبة |
+| التشغيل الطرفي | Cloudflare Pages Worker | واجهات تحليل الوسائط وتقديم التنزيل |
+| تخزين المتصفح | sessionStorage | سجل مؤقت مرتبط بتبويب المتصفح |
+| الأرشفة | ZIP utility في الواجهة | تجميع الملفات المحددة |
+
+### 🏗 البنية المعمارية
+
+تتولى الواجهة مسؤولية إدخال الرابط والتعرف على المنصة وعرض النتائج واختيار الوسائط وتجميع ملفات ZIP. ويتولى Worker توفير نقطة الاتصال الخلفية لتحليل الروابط وتقديم الملفات المطلوبة.
 
 ```mermaid
 flowchart TD
-    USER[User]
-    BROWSER[React + TypeScript UI]
-    DETECT[Platform Detection]
-    ANALYZE[POST /api/analyse]
+    USER[المستخدم]
+    UI[واجهة React و TypeScript]
+    DETECT[اكتشاف المنصة]
+    ANALYSE[POST /api/analyse]
     WORKER[Cloudflare Pages Worker]
-    EXTRACT[Platform Extraction Handler]
-    RESULTS[Media Entries and Variants]
+    EXTRACT[معالج استخراج المنصة]
+    RESULTS[الوسائط والصيغ المتاحة]
     DOWNLOAD[GET /api/download]
-    PROXY[Validated Media Proxy]
-    ZIP[ZIP Packaging]
-    FILE[Downloaded Files]
+    PROXY[التحقق وتقديم ملف الوسائط]
+    ZIP[إنشاء ZIP في الواجهة]
+    FILES[الملفات المنزلة]
 
-    USER --> BROWSER
-    BROWSER --> DETECT
-    DETECT --> ANALYZE
-    ANALYZE --> WORKER
+    USER --> UI
+    UI --> DETECT
+    DETECT --> ANALYSE
+    ANALYSE --> WORKER
     WORKER --> EXTRACT
     EXTRACT --> RESULTS
-    RESULTS --> BROWSER
-    BROWSER --> DOWNLOAD
+    RESULTS --> UI
+    UI --> DOWNLOAD
     DOWNLOAD --> WORKER
     WORKER --> PROXY
-    PROXY --> FILE
+    PROXY --> FILES
     RESULTS --> ZIP
-    ZIP --> FILE
+    ZIP --> FILES
 ```
 
-### Request lifecycle
+### 🔁 دورة معالجة الطلب
 
-| Stage | Component | Responsibility |
-| --- | --- | --- |
-| 1 | Browser | Accept and validate the submitted URL |
-| 2 | Platform registry | Identify the supported source platform |
-| 3 | `POST /api/analyse` | Request media analysis |
-| 4 | Worker | Process the request and return available media data |
-| 5 | Frontend | Render media choices and available variants |
-| 6 | `GET /api/download` | Request the selected media through the download proxy |
-| 7 | Browser | Save the file or package selected items into ZIP |
+| المرحلة | المكوّن | المسؤولية |
+|---|---|---|
+| 1 | المتصفح | استقبال الرابط والتحقق الأولي منه |
+| 2 | تعريفات المنصات | تحديد مصدر الرابط |
+| 3 | `POST /api/analyse` | إرسال طلب تحليل المحتوى |
+| 4 | Worker | معالجة الطلب وإرجاع بيانات الوسائط المتاحة |
+| 5 | الواجهة | عرض العناصر والصيغ والجودات |
+| 6 | `GET /api/download` | طلب تنزيل الوسيط المحدد عبر نقطة التنزيل |
+| 7 | المتصفح | حفظ الملف أو تجميع الملفات المحددة |
 
-## 💻 Getting started
+### 💻 البدء محليًا
 
-### Prerequisites
+#### المتطلبات
 
-- Node.js (current LTS recommended).
+- Node.js بإصدار LTS حديث.
 - npm.
-- A modern browser.
+- متصفح حديث.
 
-### 1. Clone the repository
+#### 1. استنساخ المستودع
 
 ```bash
 git clone https://github.com/vantom-404/Vidoza-Web.git
 cd Vidoza-Web
 ```
 
-### 2. Install dependencies
+#### 2. تثبيت الاعتماديات
 
 ```bash
 npm install
 ```
 
-### 3. Start the development server
+#### 3. تشغيل بيئة التطوير
 
 ```bash
 npm run dev
 ```
 
-Open the local URL printed by Vite in your terminal.
+افتح عنوان التطوير الذي يعرضه Vite في الطرفية.
 
-### Available scripts
+#### أوامر المشروع
 
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start the Vite development server |
-| `npm run build` | Generate the production frontend in `dist/` |
-| `npm run preview` | Preview the production build locally |
+| الأمر | الوظيفة |
+|---|---|
+| `npm run dev` | تشغيل خادم التطوير |
+| `npm run build` | إنشاء نسخة الإنتاج داخل `dist/` |
+| `npm run preview` | معاينة نسخة الإنتاج محليًا |
 
-## 🔌 API reference
+> تشغيل واجهة Vite محليًا لا يعني تلقائيًا تشغيل بيئة Worker الإنتاجية. اختبر تكامل API باستخدام إعدادات Cloudflare المحلية المناسبة للمشروع عند الحاجة.
 
-The frontend communicates with the Worker using the following endpoints:
+### 🔌 واجهات API
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `POST` | `/api/analyse` | Analyze a supported public URL and return available media entries and variants |
-| `GET` | `/api/download` | Deliver a selected media resource through the download proxy |
+تتواصل الواجهة مع Worker عبر المسارات التالية:
 
-### Analyze a URL
+| الطريقة | المسار | الوظيفة |
+|---|---|---|
+| `POST` | `/api/analyse` | تحليل رابط عام وإرجاع عناصر الوسائط والصيغ المتاحة |
+| `GET` | `/api/download` | تقديم ملف الوسائط المحدد عبر خدمة التنزيل |
 
-**Request**
+#### تحليل رابط
+
+**الطلب:**
 
 ```http
 POST /api/analyse
@@ -229,127 +253,195 @@ Content-Type: application/json
 }
 ```
 
-The example URL is illustrative. The endpoint's actual response contract and validation are implemented in:
+الرابط أعلاه مثال توضيحي وليس رابط منصة مدعومة بعينها. تفاصيل التحقق من الطلب وبنية الاستجابة الفعلية موجودة في:
 
-- Frontend API client: `src/lib/extraction.ts`
-- Worker API implementation: `public/_worker.js`
+- عميل API في الواجهة: `src/lib/extraction.ts`
+- تنفيذ Worker: `public/_worker.js`
 
-### Download a media item
+#### تنزيل عنصر وسائط
 
-The frontend calls `/api/download` with the selected media resource and the parameters expected by the Worker. The Worker is responsible for validating the target and returning the media response.
+تستدعي الواجهة `/api/download` باستخدام الوسيط المحدد والمعاملات التي يتوقعها Worker. راجع تنفيذ الطرفين قبل تغيير أسماء الحقول أو طريقة تمرير رابط الوسائط.
 
-> Keep the frontend and Worker request/response contracts in sync when changing endpoint parameters or media variant fields.
+> عند تعديل عقد API، حدّث الواجهة وWorker معًا، ثم اختبر التحليل والتنزيل الفعليين.
 
-## 🚀 Deployment
+### 🚀 النشر على Cloudflare Pages
 
-Vidoza Web is designed to be hosted on Cloudflare Pages with its Worker/API functionality deployed as part of the Pages project.
+المشروع مصمم للعمل على Cloudflare Pages مع نشر وظائف Worker/API وفق إعدادات المشروع.
 
-### Cloudflare Pages build settings
-
-| Setting | Value |
-| --- | --- |
+| الإعداد | القيمة |
+|---|---|
 | Framework preset | Vite |
 | Build command | `npm run build` |
 | Build output directory | `dist` |
 
-### Production build
+#### بناء نسخة الإنتاج محليًا
 
 ```bash
 npm run build
 npm run preview
 ```
 
-### Worker deployment note
+#### ملاحظة مهمة حول Worker
 
-The API implementation is located in `public/_worker.js`. It must be deployed using the Cloudflare Pages Functions/Worker configuration expected by the project.
+يوجد تنفيذ API في `public/_worker.js`. يجب التأكد من نشره ضمن إعداد Cloudflare Pages/Worker الصحيح للمشروع.
 
-**Uploading only the static contents of `dist/` is not sufficient to provide the API endpoints.** Verify that the Worker is active and that both `/api/analyse` and `/api/download` are reachable after deployment.
+**رفع ملفات `dist/` الثابتة وحدها لا يكفي لتشغيل واجهات API.** بعد النشر، تحقق من أن Worker يعمل وأن المسارين التاليين متاحان:
 
-The repository also contains `deploy.mjs`, a deployment helper that references a Cloudflare executable path specific to its original environment. Review and adapt that script before using it on another operating system; it is not a portable Windows deployment command as currently configured.
+- `/api/analyse`
+- `/api/download`
 
-## 🛡 Security and privacy
+يحتوي المستودع أيضًا على `deploy.mjs`، وهو سكربت نشر يعتمد على مسار أداة Cloudflare خاص ببيئة تشغيله الأصلية؛ راجعه وعدّله قبل استخدامه على نظام تشغيل مختلف، ولا تعتبره أمر نشر محمولًا على Windows بصورته الحالية.
 
-Security is part of the media request flow, not just a frontend concern.
+### 🗂️ بنية المشروع
 
-- The intended workflow is for publicly accessible content that the user has permission to access and download.
-- The application does not ask users to submit their social-platform passwords.
-- Recent link history is stored in `sessionStorage`, is limited to a small number of entries, and is scoped to the browser tab.
-- Download requests are routed through the Worker rather than trusting arbitrary client-provided destinations.
-- The Worker includes URL and host validation, redirect checks, request limits, and response-size safeguards.
-- Security response headers are configured through the Worker and the static `_headers` file.
-- Cloudflare Workers do not provide a universal guarantee against every DNS-resolution or network-level destination change; review the current implementation and its threat model before exposing new proxy behavior.
-
-For security-sensitive reports, avoid publishing exploit details in public issues. Use a private disclosure channel with the repository maintainer.
-
-## 🗂 Project structure
-
-Selected repository layout:
+نظرة مختارة على الملفات والمجلدات الرئيسية:
 
 ```text
 Vidoza-Web/
 ├── public/
-│   ├── _worker.js           # Analysis and download API
-│   ├── _headers             # Static response headers
-│   ├── site.webmanifest     # PWA metadata
-│   ├── privacy.html         # Privacy policy
-│   └── terms.html           # Terms of use
+│   ├── _worker.js              # واجهات تحليل وتنزيل الوسائط
+│   ├── _headers                # ترويسات الاستجابة الثابتة
+│   ├── site.webmanifest        # بيانات تطبيق الويب
+│   ├── privacy.html            # سياسة الخصوصية
+│   └── terms.html              # شروط الاستخدام
 ├── src/
-│   ├── App.tsx              # Main React application
-│   ├── main.tsx             # Frontend entry point
-│   ├── index.css            # Global styles and design tokens
+│   ├── App.tsx                 # الواجهة الرئيسية
+│   ├── main.tsx                # نقطة دخول React
+│   ├── index.css               # التنسيقات العامة
 │   ├── components/
-│   │   └── PlatformIcon.tsx # Platform icon components
+│   │   └── PlatformIcon.tsx    # أيقونات المنصات
 │   └── lib/
-│       ├── platforms.ts     # Platform definitions and URL detection
-│       ├── extraction.ts    # API client and response validation
-│       ├── zip.ts           # ZIP archive generation
-│       └── supabase.ts      # Optional Supabase integration
+│       ├── platforms.ts        # تعريف المنصات واكتشاف الروابط
+│       ├── extraction.ts       # عميل API والتحقق من الاستجابات
+│       ├── zip.ts              # إنشاء ملفات ZIP
+│       └── supabase.ts         # تكامل Supabase الاختياري
 ├── supabase/
-│   └── migrations/          # Optional database migrations
-├── deploy.mjs               # Environment-specific deployment helper
-├── index.html               # HTML metadata and SEO
+│   └── migrations/             # ترحيلات قاعدة البيانات الاختيارية
+├── deploy.mjs                  # أداة نشر مرتبطة بالبيئة
+├── index.html                  # بيانات HTML وSEO
 ├── package.json
 ├── tailwind.config.js
 └── vite.config.ts
 ```
 
-This is a selected overview; individual files and implementation details may evolve.
+هذه شجرة مختارة للتوضيح وليست قائمة حصرية بكل ملفات المستودع. وجود ملفات تكامل اختيارية لا يعني بالضرورة أن ميزة تعتمد عليها مفعّلة في مسار الاستخدام الأساسي.
 
-## ⚠️ Limitations and notes
+## 🔒 الخصوصية والأمان
 
-- Source platforms can change their page structure, delivery mechanisms, and access policies at any time.
-- Private, restricted, login-protected, or unavailable content is not guaranteed to work.
-- CDN media URLs may expire. Re-analyze the original link if a download URL is no longer valid.
-- Audio and video may be returned as separate streams; the application does not currently promise automatic muxing into one file.
-- A successful platform match does not guarantee successful media extraction.
-- Supabase-related files are optional to the main extraction workflow and should not be interpreted as proof that a database-backed feature is active.
-- Actual capabilities are determined by the current frontend and Worker implementation, not by platform names or UI labels alone.
+- لا يطلب التطبيق كلمات مرور حسابات المستخدمين على المنصات الاجتماعية.
+- الاستخدام المقصود مخصص للمحتوى العام الذي يحق للمستخدم الوصول إليه وتنزيله.
+- سجل الروابط مؤقت داخل `sessionStorage` ومرتبط بجلسة/تبويب المتصفح، وليس قاعدة بيانات دائمة للمستخدم.
+- تمر طلبات التنزيل عبر Worker بدل الاعتماد على وجهة يحددها العميل دون تحقق.
+- يتضمن تنفيذ Worker آليات للتحقق من عناوين URL والمضيفين والتحويلات وحدود الطلبات وحجم الاستجابة؛ راجع الكود الفعلي قبل توسيع صلاحيات Proxy أو إضافة مصادر جديدة.
+- لا توجد حماية مطلقة من جميع مخاطر DNS أو تغيّر الوجهة على مستوى الشبكة؛ يجب مراجعة نموذج التهديد عند تعديل منطق جلب الروابط الخارجية.
 
-## 🤝 Contributing
+للتفاصيل: [سياسة الخصوصية](https://vidoza-web.pages.dev/privacy) · [شروط الاستخدام](https://vidoza-web.pages.dev/terms)
 
-Contributions, bug reports, and practical feature suggestions are welcome.
+## ⚠️ القيود والملاحظات
 
-1. Fork the repository.
-2. Create a focused branch for your change.
-3. Keep the Arabic RTL experience and responsive behavior intact.
-4. Preserve the frontend/Worker API contract or update both sides together.
-5. Test the affected workflow locally.
-6. Open a pull request with a clear summary and verification notes.
+- تغيّر المنصات آليات عرض المحتوى وتقديم الوسائط وسياسات الوصول باستمرار؛ لذلك قد يتوقف استخراج منصة مؤقتًا.
+- المحتوى الخاص أو المقيد أو المحمي بتسجيل الدخول غير مضمون.
+- نجاح اكتشاف المنصة لا يضمن نجاح استخراج الوسائط.
+- روابط CDN المؤقتة قد تنتهي صلاحيتها؛ أعد تحليل الرابط الأصلي إذا فشل التنزيل.
+- قد يتم إرجاع الصوت والفيديو كملفين منفصلين؛ لا يعد دمجهما تلقائيًا في ملف واحد ميزة مضمونة في الموقع.
+- تعتمد نتائج التنزيل على الوسائط التي يعيدها المصدر وعلى نجاح طلبات التنزيل.
+- ملفات Supabase اختيارية، ولا ينبغي اعتبار وجودها دليلًا على تفعيل ميزة تعتمد على قاعدة بيانات.
+- راجع التنفيذ الحالي في الواجهة وWorker قبل اعتبار أي تسمية في الواجهة ضمانًا لدعم صيغة أو منصة.
 
-## 📄 License
+## 🗺️ خارطة الطريق
 
-No standalone license has been confirmed in the repository. Until a formal license is added, do not assume that the source code is licensed for redistribution or commercial reuse.
+- [ ] تحسين ثبات استخراج الوسائط مع تغيّرات المنصات.
+- [ ] تحسين تجربة تنزيل الملفات الكبيرة.
+- [ ] تعميق التكامل بين الموقع وتطبيق Vidoza Android.
+- [ ] تطوير صفحات الإرشاد والأسئلة الشائعة للمنصات.
+- [ ] توسيع اختبارات التكامل لمسارات التحليل والتنزيل.
+
+## 🤝 المساهمة
+
+نرحب بتقارير الأخطاء والتحسينات والمساهمات العملية.
+
+1. أنشئ Fork للمستودع.
+2. أنشئ فرعًا مستقلًا للتغيير.
+3. حافظ على تجربة العربية واتجاه RTL والتصميم المتجاوب.
+4. حافظ على توافق عقد API بين الواجهة وWorker، أو حدّث الطرفين معًا.
+5. اختبر المسارات المتأثرة محليًا قبل فتح Pull Request.
+6. وضّح في طلب الدمج ما الذي تغيّر وما الاختبارات التي نفذتها.
+
+- [الإبلاغ عن مشكلة](https://github.com/vantom-404/Vidoza-Web/issues)
+- [اقتراح ميزة](https://github.com/vantom-404/Vidoza-Web/issues/new)
+
+## 📄 الترخيص
+
+لا يوجد ملف ترخيص مستقل مؤكد في المستودع حاليًا. إلى أن تتم إضافة ترخيص صريح، لا تفترض أن الشيفرة متاحة لإعادة التوزيع أو الاستخدام التجاري.
+
+---
+
+## 🌐 English
+
+Vidoza Web is an Arabic-first web application for discovering, analyzing, and downloading publicly accessible media from supported platforms.
+
+### Highlights
+
+- Automatic platform recognition from supported URLs.
+- Server-side media analysis through a Cloudflare Worker.
+- Media item and quality selection based on the extraction response.
+- Separate audio/video downloads when the source exposes separate streams.
+- ZIP packaging for selected media items.
+- Dedicated guide pages for eight supported platforms.
+- Responsive RTL interface and temporary tab-scoped history.
+
+### Supported platforms
+
+Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube, and Snapchat.
+
+Platform detection does not guarantee successful extraction for every post, format, or quality. Availability depends on public access, source-platform behavior, and the extraction service.
+
+### Development
+
+```bash
+git clone https://github.com/vantom-404/Vidoza-Web.git
+cd Vidoza-Web
+npm install
+npm run dev
+```
+
+Available scripts:
+
+- `npm run dev` — start the development server.
+- `npm run build` — create the production frontend in `dist/`.
+- `npm run preview` — preview the production build locally.
+
+### API
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/api/analyse` | Analyze a supported public media URL |
+| `GET` | `/api/download` | Deliver the selected media through the Worker |
+
+The frontend API client is located at `src/lib/extraction.ts`; the Worker implementation is located at `public/_worker.js`.
+
+### Deployment
+
+The project targets Cloudflare Pages. Use `npm run build` with `dist/` as the build output directory, and ensure the Pages Worker/API is deployed with the project. Uploading static assets alone does not provide the API endpoints.
+
+### Privacy and limitations
+
+The application does not request social-platform passwords. Private or login-protected content is not guaranteed to work. Temporary media URLs may expire, and audio/video streams may be delivered as separate files. Review the current Worker implementation and its security assumptions before changing proxy behavior.
+
+### License
+
+No standalone license has been confirmed in the repository. Do not assume redistribution or commercial-use permissions until an explicit license is added.
 
 ---
 
 <div align="center">
 
-### Vidoza Web
+<img src="https://vidoza-web.pages.dev/icon.png" alt="Vidoza" width="48" height="48" />
 
-**Your media. Your choice. One simple workflow.**
+**Vidoza** — الصق الرابط، وخلّي Vidoza يتعرف عليه
 
-[Live Website](https://vidoza-web.pages.dev) · [GitHub Repository](https://github.com/vantom-404/Vidoza-Web) · [Report an Issue](https://github.com/vantom-404/Vidoza-Web/issues)
+تطوير <strong>VANTOM</strong> 🐍
 
-<sub>Built with React, TypeScript, Vite, and Cloudflare.</sub>
+[الموقع](https://vidoza-web.pages.dev) · [المستودع](https://github.com/vantom-404/Vidoza-Web) · [المشكلات](https://github.com/vantom-404/Vidoza-Web/issues)
 
 </div>

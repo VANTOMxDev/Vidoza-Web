@@ -40,3 +40,9 @@ The backend will fetch user-supplied URLs, so it is an SSRF surface. It must:
 6. Never expose service keys, signed internal URLs, or upstream error bodies
    to the client; return the typed `AnalysisResult` shape only.
 7. No open redirects: never redirect to a user-supplied URL.
+
+## Phase 5/6 review (2026-12-13, backend live)
+- CSP connect-src tightened to 'self' (API is same-origin); img-src https: kept for platform thumbnails.
+- SSRF: allowlists + private-IP blocking + redirect re-validation implemented in worker-api.js; Workers cannot resolve DNS, so rebinding is mitigated by never fetching user-chosen hosts.
+- Rate limits: 20 analyse/min + 30 download/min per IP (in-memory, best-effort per isolate).
+- Supabase: deliberately NOT linked — history is session-only to save storage (VANTOM decision), no name in UI, no service-role anywhere in frontend. Schema kept unused for a possible future stats use with RLS.

@@ -1,0 +1,13 @@
+.cta-row{margin-top:2rem}
+.ticks,.steps{margin:.75rem 0 0;padding-inline-start:1.25rem;line-height:1.9;color:#A5A5AA}
+.ticks li,.steps li{margin-top:.35rem}
+.ticks li::marker{color:#E52A30}
+.steps li::marker{color:#FF5A60;font-weight:900}
+.faq{max-width:48rem;margin:0 auto;padding-bottom:4rem}
+.faq h2{text-align:center;font-size:1.875rem;font-weight:900;margin:0 0 1.5rem}
+.faq details{border-radius:26px;border:1px solid rgba(55,57,64,.6);background:rgba(32,33,38,.85);padding:1.25rem 1.5rem;margin-top:.75rem;box-shadow:8px 8px 20px rgba(0,0,0,.45),-6px -6px 16px rgba(255,255,255,.03)}
+.faq summary{cursor:pointer;font-weight:900}
+.faq details p{margin:.5rem 0 0;line-height:1.9;color:#A5A5AA}
+.others{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.6rem;padding-bottom:4rem;color:#92959D;font-size:.875rem;font-weight:700}
+.others a{color:#A5A5AA;border:1px solid #373940;background:#1E1F23;border-radius:9999px;padding:.375rem 1rem}
+.others a:hover{color:#fff;border-color:rgba(229,42,48,.55)}

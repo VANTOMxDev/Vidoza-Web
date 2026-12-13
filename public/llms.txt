@@ -1,9 +1,19 @@
 # Vidoza
 
-> Vidoza — موقع عربي لاكتشاف منصة أي رابط فيديو أو صورة تلقائيًا من 8 منصات (Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube, Snapchat)، مع اختيار الجودة ونوع التنزيل. السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.
+> Vidoza — Online Video Downloader for 8 Platforms. موقع عربي لتنزيل الفيديو والصوت من 8 منصات (Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube, Snapchat) بجودات حقيقية، مع اكتشاف تلقائي للمنصة واختيار نوع التنزيل. السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.
 
 ## الروابط
 
 - [الصفحة الرئيسية](https://vidoza-web.pages.dev/): الصق الرابط، اكتشف المنصة، واختر الجودة ونوع التنزيل
+- [تنزيل إنستجرام](https://vidoza-web.pages.dev/instagram): ريلز ومنشورات وصور وكاروسيل
+- [تنزيل فيسبوك](https://vidoza-web.pages.dev/facebook): فيديو وريلز وروابط مشاركة وألبومات
+- [تنزيل إكس](https://vidoza-web.pages.dev/x): فيديو وصور بكل الجودات
+- [تنزيل بينترست](https://vidoza-web.pages.dev/pinterest): صور أصلية وفيديو بنز
+- [تنزيل ثريدز](https://vidoza-web.pages.dev/threads): منشورات وروابط مشاركة
+- [تنزيل تيك توك](https://vidoza-web.pages.dev/tiktok): فيديو وسلايدشو بصوت
+- [تنزيل يوتيوب](https://vidoza-web.pages.dev/youtube): فيديو وShorts بكل الجودات
+- [تنزيل سناب شات](https://vidoza-web.pages.dev/snapchat): Spotlight وبروفايلات عامة
+- [سياسة الخصوصية](https://vidoza-web.pages.dev/privacy): السجل مؤقت ولا تخزين دائم
+- [شروط الاستخدام](https://vidoza-web.pages.dev/terms): الاستخدام المسؤول وحدود المحتوى
 - [خريطة الموقع](https://vidoza-web.pages.dev/sitemap.xml): sitemap.xml
 - [robots.txt](https://vidoza-web.pages.dev/robots.txt): تعليمات محركات البحث

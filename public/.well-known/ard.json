@@ -1,1 +1,36 @@
-{"description":"Vidoza — موقع عربي لاكتشاف منصة أي رابط فيديو أو صورة تلقائيًا من 8 منصات، مع اختيار الجودة ونوع التنزيل. السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.","language":"ar","name":"Vidoza","resources":[{"description":"الصفحة الرئيسية: الصق الرابط، اكتشف المنصة، واختر الجودة ونوع التنزيل","type":"website","url":"https://vidoza-web.pages.dev/"},{"type":"sitemap","url":"https://vidoza-web.pages.dev/sitemap.xml"},{"type":"llms","url":"https://vidoza-web.pages.dev/llms.txt"},{"type":"robots","url":"https://vidoza-web.pages.dev/robots.txt"}],"url":"https://vidoza-web.pages.dev/"}
+{
+  "name": "Vidoza",
+  "url": "https://vidoza-web.pages.dev/",
+  "description": "Vidoza — موقع عربي لتحليل وتنزيل الفيديو والصوت من 8 منصات، مع اكتشاف تلقائي للمنصة واختيار الجودة ونوع التنزيل. السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.",
+  "language": "ar",
+  "entries": [
+    {
+      "url": "https://vidoza-web.pages.dev/",
+      "type": "website",
+      "title": "Vidoza - تنزيل الفيديو والصوت بسهولة",
+      "description": "الصفحة الرئيسية: الصق الرابط، اكتشف المنصة، اختر الجودة ونوع التنزيل"
+    },
+    {
+      "url": "https://vidoza-web.pages.dev/privacy",
+      "type": "webpage",
+      "title": "سياسة الخصوصية - Vidoza"
+    },
+    {
+      "url": "https://vidoza-web.pages.dev/terms",
+      "type": "webpage",
+      "title": "شروط الاستخدام - Vidoza"
+    },
+    {
+      "url": "https://vidoza-web.pages.dev/sitemap.xml",
+      "type": "sitemap"
+    },
+    {
+      "url": "https://vidoza-web.pages.dev/llms.txt",
+      "type": "llms"
+    },
+    {
+      "url": "https://vidoza-web.pages.dev/robots.txt",
+      "type": "robots"
+    }
+  ]
+}

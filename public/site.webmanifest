@@ -1,1 +1,12 @@
-{"background_color": "#191B1F", "description": "Vidoza أداة سهلة لتنزيل الفيديو والصوت من المصادر المدعومة بسرعة وسهولة.", "dir": "rtl", "display": "standalone", "icons": [{"purpose": "any", "sizes": "192x192", "src": "/icon-192.png", "type": "image/png"}, {"purpose": "any maskable", "sizes": "512x512", "src": "/icon-512.png", "type": "image/png"}], "lang": "ar", "name": "Vidoza - تنزيل الفيديو والصوت بسهولة", "scope": "/", "short_name": "Vidoza", "start_url": "/", "theme_color": "#191B1F"}
+{
+  "name": "Vidoza - تنزيل الفيديو والصوت",
+  "short_name": "Vidoza",
+  "description": "واجهة عربية لتحليل روابط الوسائط العامة وتنزيل المحتوى المتاح.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#191B1F",
+  "theme_color": "#191B1F"
+}

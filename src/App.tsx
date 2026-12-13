@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
 import { analyse, downloadProxyUrl, extractionBackendConfigured, type AnalysisResult } from './lib/extraction'
 import PlatformIcon from './components/PlatformIcon'
+import { buildZip } from './lib/zip'
 
 const HISTORY_KEY = 'vidoza-session-history'
 
@@ -88,6 +89,7 @@ export default function App() {
   }
 
   const lastAutoUrl = useRef<string | null>(null)
+  const analyseSeq = useRef(0)
 
   /** Automatic analysis: pasting or typing a supported link starts analysis
    *  on its own (debounced), no button press needed. Same link never runs
@@ -117,7 +119,6 @@ export default function App() {
   }, [input])
 
   async function onAnalyse() {
-    if (busy) return
     setNotice(null)
     setResult(null)
     if (!urls.length) {
@@ -129,10 +130,13 @@ export default function App() {
       return
     }
     const url = normaliseUrl(urls[0])
+    const seq = ++analyseSeq.current
     setStage(0)
     setBusy(true)
     setHistory(pushSessionHistory({ url, platform: detected.nameAr }))
-    const outcome = await analyse(url).finally(() => setBusy(false))
+    const outcome = await analyse(url)
+    if (seq !== analyseSeq.current) return // stale response, a newer analysis owns the UI
+    setBusy(false)
     if (outcome.status === 'ok') {
       setStage(3)
       setResult(outcome.result)
@@ -147,6 +151,51 @@ export default function App() {
     } else {
       setStage(-1)
       setNotice(outcome.messageAr)
+    }
+  }
+
+  const [zipState, setZipState] = useState<string | null>(null)
+  const zipAbort = useRef<AbortController | null>(null)
+
+  async function downloadZip() {
+    if (!result) return
+    const items = result.items.filter((i) => selected.has(i.id) && i.variants.length)
+    if (!items.length) return
+    const ctrl = new AbortController()
+    zipAbort.current = ctrl
+    const entries: { name: string; data: Uint8Array }[] = []
+    const failures: string[] = []
+    try {
+      for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx]
+        const v = item.variants[0]
+        setZipState(`جاري تجهيز ZIP: عنصر ${idx + 1} من ${items.length}…`)
+        const ext = item.isVideo ? 'mp4' : 'jpg'
+        try {
+          const res = await fetch(downloadProxyUrl(v.url, result.platform, `item.${ext}`, urls[0]), { signal: ctrl.signal })
+          if (!res.ok) throw new Error(String(res.status))
+          entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.${ext}`, data: new Uint8Array(await res.arrayBuffer()) })
+          if (mode !== 'video' && v.audioUrl) {
+            const ar = await fetch(downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0]), { signal: ctrl.signal })
+            if (ar.ok) entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.m4a`, data: new Uint8Array(await ar.arrayBuffer()) })
+          }
+        } catch {
+          if (ctrl.signal.aborted) throw new Error('aborted')
+          failures.push(`عنصر ${item.position + 1}`)
+        }
+      }
+      if (!entries.length) { setZipState('تعذر تجهيز أي عنصر في ZIP. جرّب التنزيل الفردي أو التطبيق.'); return }
+      const blob = buildZip(entries)
+      const aEl = document.createElement('a')
+      aEl.href = URL.createObjectURL(blob)
+      aEl.download = `vidoza-${result.platform}.zip`
+      aEl.click()
+      setTimeout(() => URL.revokeObjectURL(aEl.href), 4000)
+      setZipState(failures.length ? `تم تنزيل ZIP، وفشل: ${failures.join('، ')}` : 'تم تنزيل ZIP بنجاح.')
+    } catch {
+      setZipState('اتلغى تجهيز ZIP.')
+    } finally {
+      zipAbort.current = null
     }
   }
 
@@ -280,9 +329,14 @@ export default function App() {
               )}
 
               {notice && (
-                <p role="status" className="mt-5 rounded-2xl border border-brand/50 bg-field px-4 py-3 text-start leading-relaxed text-muted">
-                  {notice}
-                </p>
+                <div role="status" className="mt-5 rounded-2xl border border-brand/50 bg-field px-4 py-3 text-start leading-relaxed text-muted">
+                  <p>{notice}</p>
+                  {detected && !busy && (
+                    <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} className="mt-2 font-black text-brandtext hover:underline">
+                      إعادة المحاولة
+                    </button>
+                  )}
+                </div>
               )}
 
               {result && (
@@ -416,6 +470,21 @@ export default function App() {
                     <p className="mt-3 text-sm text-faint">
                       لو الجودة العالية جت من غير صوت، نزّل الصوت معاها، أو استخدم التطبيق للدمج التلقائي في ملف واحد.
                     </p>
+                    {result.items.length > 1 && (
+                      <div className="mt-4 flex flex-wrap items-center gap-3">
+                        <button type="button" onClick={() => void downloadZip()} className="rounded-2xl border border-line bg-field px-5 py-3 font-black text-white shadow-sink">
+                          تنزيل المحدد ZIP
+                        </button>
+                        {zipState && (
+                          <>
+                            <span role="status" className="text-sm text-muted">{zipState}</span>
+                            {zipAbort.current && (
+                              <button type="button" onClick={() => zipAbort.current?.abort()} className="text-sm font-bold text-brandtext">إلغاء</button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

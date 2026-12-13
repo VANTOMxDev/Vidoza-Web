@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
 import { analyse, extractionBackendConfigured, type AnalysisResult } from './lib/extraction'
+import PlatformIcon from './components/PlatformIcon'
 
 const HISTORY_KEY = 'vidoza-session-history'
 
@@ -50,12 +51,12 @@ function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
       }`}
     >
       <span
-        className={`flex h-12 w-12 items-center justify-center rounded-full text-lg font-black ${
+        className={`flex h-12 w-12 items-center justify-center rounded-full ${
           active ? 'btn-brand text-white' : 'bg-ink2 text-muted shadow-sink'
         }`}
         aria-hidden
       >
-        {p.nameEn.slice(0, 1)}
+        <PlatformIcon id={p.id} className="h-6 w-6" />
       </span>
       <span className="text-sm font-bold">{p.nameAr}</span>
       <span className="text-xs text-faint">{p.hint}</span>
@@ -189,8 +190,9 @@ export default function App() {
 
               <div className="mt-4 flex flex-wrap items-center gap-3 text-start text-sm">
                 {detected ? (
-                  <span className="rounded-full border border-brand/60 bg-ink2 px-4 py-1.5 font-bold">
-                    المنصة المكتشفة: <span className="text-brandlight">{detected.nameAr}</span>
+                  <span className="flex items-center gap-2 rounded-full border border-brand/60 bg-ink2 px-4 py-1.5 font-bold">
+                    <PlatformIcon id={detected.id} className="h-5 w-5 text-brandtext" />
+                    المنصة المكتشفة: <span className="text-brandtext">{detected.nameAr}</span>
                   </span>
                 ) : (
                   <span className="text-faint">المنصة هتتكتشف تلقائيًا أول ما تلصق الرابط.</span>
@@ -223,7 +225,7 @@ export default function App() {
                           onClick={() => setInput(h.url)}
                           className="w-full truncate rounded-xl bg-field px-3 py-2 text-start text-sm text-muted shadow-sink hover:text-white"
                         >
-                          <span className="font-bold text-brandlight">{h.platform}</span>
+                          <span className="font-bold text-brandtext">{h.platform}</span>
                           <span dir="ltr" className="ms-2">{h.url}</span>
                         </button>
                       </li>
@@ -241,7 +243,7 @@ export default function App() {
                         i <= stage ? 'bg-ink2 text-white shadow-sink' : 'bg-field/60 text-faint'
                       }`}
                     >
-                      <span className={i <= stage ? 'text-brandlight' : ''}>{i + 1}. </span>
+                      <span className={i <= stage ? 'text-brandtext' : ''}>{i + 1}. </span>
                       {s}
                     </li>
                   ))}
@@ -272,7 +274,7 @@ export default function App() {
                       <h2 className="font-black">العناصر</h2>
                       <button
                         type="button"
-                        className="text-sm font-bold text-brandlight"
+                        className="text-sm font-bold text-brandtext"
                         onClick={() =>
                           setSelected(
                             selected.size === result.items.length

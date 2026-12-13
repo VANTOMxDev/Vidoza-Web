@@ -10,5 +10,5 @@ createRoot(document.getElementById('root')!).render(
 )
 
 // Build marker: bump to bust immutable asset cache after a bad deploy.
-export const BUILD_ID = "2026-12-13-fix2"
+export const BUILD_ID = "2026-12-13-fix3"
 console.info("Vidoza Web build", BUILD_ID)

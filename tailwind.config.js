@@ -12,7 +12,8 @@ export default {
         branddark: '#951519',
         brandlight: '#E52A30',
         muted: '#A5A5AA',
-        faint: '#777980',
+        faint: '#92959D', // WCAG AA >=5.3:1 on ink/card/field (was #777980, 3.7:1)
+        brandtext: '#FF5A60', // red for small text, AA >=5.2:1; brandlight stays for large/bold
         line: '#373940',
       },
       fontFamily: {

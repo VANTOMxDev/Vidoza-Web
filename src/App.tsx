@@ -67,6 +67,54 @@ function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
   )
 }
 
+
+/** Fixed scroll arrows, bottom-right corner: up arrow (to the very top)
+ *  above a down arrow (scrolls down). Appear after scrolling a little,
+ *  stay compact on mobile, honour prefers-reduced-motion. */
+function ScrollArrows() {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const onScroll = () => setVisible(window.scrollY > 240)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  const behavior = (): ScrollBehavior =>
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  const btn =
+    'btn-brand flex h-11 w-11 items-center justify-center rounded-full text-white shadow-glow sm:h-12 sm:w-12'
+  return (
+    <div
+      className={`fixed bottom-4 right-4 z-50 flex flex-col gap-2 transition-all duration-300 sm:bottom-6 sm:right-6 ${
+        visible ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-3 opacity-0'
+      }`}
+    >
+      <button
+        type="button"
+        aria-label="الطلوع لأول الصفحة"
+        className={btn}
+        onClick={() => window.scrollTo({ top: 0, behavior: behavior() })}
+      >
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 19V5" />
+          <path d="m5 12 7-7 7 7" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        aria-label="النزول بالصفحة"
+        className={btn}
+        onClick={() => window.scrollBy({ top: window.innerHeight * 0.85, behavior: behavior() })}
+      >
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 5v14" />
+          <path d="m19 12-7 7-7-7" />
+        </svg>
+      </button>
+    </div>
+  )
+}
+
 export default function App() {
   // A link shared into the page address (?url=…) is analysed automatically,
   // exactly like pasting it: same validation, dedupe and stale guards apply.
@@ -617,6 +665,7 @@ export default function App() {
             VANTOM
           </a>
         </footer>
+        <ScrollArrows />
       </div>
     </div>
   )

@@ -1,10 +1,9 @@
 # Vidoza Web — security notes
 
-Audited 2026-12-13. The site is a static React/Vite frontend on Cloudflare
-Pages. There is **no server, Worker, or Pages Function** in this project, and
-the browser never fetches a user-supplied URL: platform detection is local
-string/host matching, and extraction is delegated to the Android app or a
-future backend (`VITE_EXTRACTION_API_URL`, currently unset).
+Audited 2026-12-13. React/Vite frontend on Cloudflare Pages with a real
+extraction backend in the Pages Worker (`public/_worker.js` +
+`worker-api.js`): `POST /api/analyse` and `GET /api/download` for the 8
+supported platforms, with the SSRF/allowlist/rate-limit protections below.
 
 ## In place
 
@@ -46,3 +45,35 @@ The backend will fetch user-supplied URLs, so it is an SSRF surface. It must:
 - SSRF: allowlists + private-IP blocking + redirect re-validation implemented in worker-api.js; Workers cannot resolve DNS, so rebinding is mitigated by never fetching user-chosen hosts.
 - Rate limits: 20 analyse/min + 30 download/min per IP (in-memory, best-effort per isolate).
 - Supabase: deliberately NOT linked — history is session-only to save storage (VANTOM decision), no name in UI, no service-role anywhere in frontend. Schema kept unused for a possible future stats use with RLS.
+
+## Five-point review (2026-12-13, live-verified)
+
+1. **Platform link validation (critical)** — `/api/analyse` accepts only
+   https URLs whose host is on the 8-platform allowlist (exact host or
+   subdomain). Live tests: `127.0.0.1`, `169.254.169.254`, `example.com`,
+   plain http, and `youtube.com.evil.com` all rejected 400.
+2. **SSRF (critical)** — download proxy accepts only known media-CDN
+   suffixes over https; private/loopback/link-local/metadata hosts blocked
+   by name and IP literal; redirects followed manually (≤5) with every hop
+   re-validated; 15 s timeouts, ~4 MB page cap, 500 MB download cap.
+   Live tests: metadata IP, unknown host, http, and look-alike CDN host all
+   rejected 400. Workers cannot resolve DNS, so rebinding is mitigated by
+   never fetching user-chosen hosts (allowlists only).
+3. **Supabase keys (high)** — Supabase is deliberately NOT linked (history
+   is temporary to save storage). No service_role key, anon key, or project
+   URL exists in source or the built bundle (scanned 2026-12-13: 0 hits;
+   the word does not appear in the bundle). The unused client
+   (`src/lib/supabase.ts`) and the `@supabase/supabase-js` dependency were
+   removed. RLS is therefore not applicable today; the kept migration
+   (`supabase/migrations/`) already enables RLS with anon insert-only and
+   platform-column-only select if it is ever linked — no table is exposed.
+4. **History privacy (high)** — link history lives only in sessionStorage
+   (max 10 entries), auto-deleted when the tab closes, clearable manually;
+   nothing is stored server-side, no private URLs are persisted anywhere,
+   and the API does not log submitted URLs.
+5. **Rate limiting / abuse (high)** — 20 analyse/min + 30 download/min per
+   IP, in-memory per isolate (best-effort; a burst from the sandbox did not
+   trip it because requests spread across isolates/egress IPs — documented
+   limit, not a hard guarantee). CORS restricted to the site origin
+   (foreign Origin live-tested → 403), request body capped at 16 KB,
+   filenames sanitised, CSP `connect-src 'self'`.

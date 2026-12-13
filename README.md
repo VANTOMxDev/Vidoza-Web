@@ -7,6 +7,13 @@ Instagram وFacebook وX وPinterest وThreads وTikTok وYouTube وSnapchat.
 
 **الرابط الحي:** https://vidoza-web.pages.dev
 
+صفحات منصات مستقلة بمحتوى فريد لكل منصة: `/instagram` `/facebook` `/x`
+`/pinterest` `/threads` `/tiktok` `/youtube` `/snapchat`، مع عنوان SEO
+«Vidoza - Online Video Downloader for 8 Platforms»، وصف ثنائي اللغة، FAQ
+حقيقي، WebApplication Schema، وsitemap شامل لكل الصفحات. ملف ARD
+(`/.well-known/ard.json`) بصيغة صالحة: identifier وdisplayName ونوع IANA
+وrepresentativeQueries لكل مورد.
+
 ## ما الذي يفعله الموقع اليوم — بصدق
 
 - يتعرف تلقائيًا على منصة الرابط الملصق (اكتشاف محلي من اسم المضيف، من غير

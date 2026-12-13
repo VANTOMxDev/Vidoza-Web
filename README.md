@@ -13,7 +13,7 @@
 
 <br />
 
-[![الموقع المباشر](https://img.shields.io/badge/الموقع_المباشر-vidoza--web.pages.dev-C51D24?style=for-the-badge)](https://vidoza-web.pages.dev)
+[![🌐 LIVE WEBSITE](https://img.shields.io/badge/الموقع_المباشر-vidoza--web.pages.dev-C51D24?style=for-the-badge)](https://vidoza-web.pages.dev)
 [![Supported platforms](https://img.shields.io/badge/Platforms-8-191B1F?style=for-the-badge)](#-المنصات-المدعومة--supported-platforms)
 [![Status](https://img.shields.io/badge/Status-Live-2ea44f?style=for-the-badge)](https://vidoza-web.pages.dev)
 

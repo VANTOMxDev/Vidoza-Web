@@ -42,12 +42,18 @@ export type AnalyseOutcome =
   | { status: 'backend-required' }
   | { status: 'error'; messageAr: string }
 
-const API_URL = (import.meta.env.VITE_EXTRACTION_API_URL as string | undefined)?.replace(/\/$/, '')
+const API_URL =
+  (import.meta.env.VITE_EXTRACTION_API_URL as string | undefined)?.replace(/\/$/, '') ?? ''
 
-export const extractionBackendConfigured = Boolean(API_URL)
+export const extractionBackendConfigured = true
+
+/** Same-origin download proxy URL (adds platform headers server-side). */
+export function downloadProxyUrl(mediaUrl: string, platform: string, filename: string): string {
+  const q = new URLSearchParams({ u: mediaUrl, platform, name: filename })
+  return `${API_URL}/api/download?${q.toString()}`
+}
 
 export async function analyse(url: string): Promise<AnalyseOutcome> {
-  if (!API_URL) return { status: 'backend-required' }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 30_000)
   try {
@@ -60,7 +66,11 @@ export async function analyse(url: string): Promise<AnalyseOutcome> {
       referrerPolicy: 'no-referrer',
     })
     if (!res.ok) {
-      return { status: 'error', messageAr: 'تعذر تحليل الرابط من الخادم. جرّب مرة تانية أو استخدم التطبيق.' }
+      const body = (await res.json().catch(() => null)) as { errorAr?: string } | null
+      return {
+        status: 'error',
+        messageAr: body?.errorAr ?? 'تعذر تحليل الرابط من الخادم. جرّب مرة تانية أو استخدم التطبيق.',
+      }
     }
     const result = sanitiseResult(await res.json())
     if (!result) {

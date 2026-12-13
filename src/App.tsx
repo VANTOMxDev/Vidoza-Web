@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
-import { analyse, extractionBackendConfigured, type AnalysisResult } from './lib/extraction'
+import { analyse, downloadProxyUrl, extractionBackendConfigured, type AnalysisResult } from './lib/extraction'
 import PlatformIcon from './components/PlatformIcon'
 
 const HISTORY_KEY = 'vidoza-session-history'
@@ -202,7 +202,7 @@ export default function App() {
                     <button
                       type="button"
                       aria-label="مسح الرابط"
-                      onClick={() => { setInput(''); setNotice(null); setResult(null); setStage(-1) }}
+                      onClick={() => { setInput(''); setNotice(null); setResult(null); setStage(-1); lastAutoUrl.current = null }}
                       className="absolute end-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-ink2 text-muted hover:text-white"
                     >
                       ✕
@@ -212,7 +212,7 @@ export default function App() {
                 <button type="button" onClick={pasteFromClipboard} className="rounded-2xl border border-line bg-ink2 px-6 py-4 font-bold text-white shadow-raise">
                   الصق الرابط
                 </button>
-                <button type="button" onClick={onAnalyse} disabled={busy} className="btn-brand rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">
+                <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} disabled={busy} className="btn-brand rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">
                   {busy ? 'جاري التحليل…' : 'تحليل الرابط'}
                 </button>
               </div>
@@ -368,8 +368,53 @@ export default function App() {
                         ),
                       )}
                     </div>
+                    <div className="mt-4 space-y-3">
+                      {result.items
+                        .filter((i) => selected.has(i.id))
+                        .map((item) => (
+                          <div key={item.id}>
+                            <p className="mb-2 text-sm font-bold text-muted">
+                              {item.isVideo ? 'فيديو' : 'صورة'} {item.position + 1} — اختر الجودة للتنزيل:
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {item.variants.map((v, vi) => {
+                                const ext = item.isVideo ? 'mp4' : 'jpg'
+                                const base = `vidoza-${result.platform}-${item.position + 1}-${v.label.replace(/[^\w]+/g, '-')}`
+                                const links: { label: string; href: string }[] = []
+                                if (!item.isVideo) {
+                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`) })
+                                } else if (mode === 'audio') {
+                                  if (v.audioUrl) links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`) })
+                                } else {
+                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`) })
+                                  if (mode === 'both' && v.audioUrl)
+                                    links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`) })
+                                }
+                                return links.map((l) => (
+                                  <a
+                                    key={`${vi}-${l.label}`}
+                                    href={l.href}
+                                    download
+                                    className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow"
+                                  >
+                                    تنزيل {l.label}
+                                    {v.sizeBytes ? ` (${(v.sizeBytes / 1048576).toFixed(1)} MB${v.sizeEstimated ? ' تقريبي' : ''})` : ''}
+                                  </a>
+                                ))
+                              })}
+                              {item.variants.length === 0 && (
+                                <span className="text-sm text-faint">مفيش جودات متاحة للعنصر ده من الموقع، جرّب التطبيق.</span>
+                              )}
+                              {item.isVideo && mode === 'audio' && item.variants.every((v) => !v.audioUrl) && (
+                                <span className="text-sm text-faint">الصوت المنفصل مش متاح للعنصر ده من الموقع، نزّل الفيديو أو استخدم التطبيق لاستخراج الصوت.</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      {selected.size === 0 && <p className="text-sm text-faint">حدد عنصر واحد على الأقل للتنزيل.</p>}
+                    </div>
                     <p className="mt-3 text-sm text-faint">
-                      التنزيل بيتم من روابط الخادم مباشرة بعد ربطه. الواجهة جاهزة، ومفيش نتيجة وهمية.
+                      لو الجودة العالية جت من غير صوت، نزّل الصوت معاها، أو استخدم التطبيق للدمج التلقائي في ملف واحد.
                     </p>
                   </div>
                 </div>
@@ -414,7 +459,7 @@ export default function App() {
               {[
                 ['انسخ الرابط', 'من أي منصة من الثمانية، أو حتى من نص طويل فيه الرابط.'],
                 ['الصقه هنا', 'المنصة بتتكتشف تلقائيًا ومراحل التحليل باينة قدامك.'],
-                ['اختر ونزّل', 'الجودة ونوع التنزيل والعناصر، من التطبيق دلوقتي ومن الموقع بعد ربط الخادم.'],
+                ['اختر ونزّل', 'الجودة ونوع التنزيل والعناصر، ونزّل من الموقع مباشرة أو افتح الرابط في التطبيق.'],
               ].map(([title, body], i) => (
                 <li key={title} className="rounded-[26px] bg-card/85 p-6 shadow-raise">
                   <span className="btn-brand flex h-10 w-10 items-center justify-center rounded-full font-black text-white">{i + 1}</span>
@@ -432,11 +477,21 @@ export default function App() {
                 <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
                 <p className="mt-2 leading-relaxed text-muted">
                   الزر العائم، التقاط الحافظة، مدير تنزيلات بيستعيد مهامه، معاينة بصوت،
-                  وتنزيل فعلي من المنصات الثمانية. الموقع واجهة واكتشاف روابط،
-                  والاستخراج الكامل محتاج محركات التطبيق أو خادم مربوط.
+                  وتنزيل فعلي من المنصات الثمانية. الموقع بيحلل وبينزّل من المتصفح، والتطبيق بيضيف الزر العائم ومدير التنزيلات ودمج الصوت تلقائيًا.
                 </p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <a
+                    href={urls[0] ? `intent://${urls[0].replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.vidoza.app;end` : '#tool'}
+                    className="btn-brand rounded-full px-6 py-3 font-black text-white shadow-glow"
+                  >
+                    افتح الرابط في تطبيق Vidoza
+                  </a>
+                  <a href="#tool" className="rounded-full border border-line bg-ink2 px-6 py-3 font-bold text-white shadow-raise">
+                    جرّب من الموقع
+                  </a>
+                </div>
                 <p className="mt-3 text-sm font-bold text-faint">
-                  حالة خادم استخراج الموقع: {extractionBackendConfigured ? 'مربوط' : 'لسه مش مربوط'}
+                  حالة خادم استخراج الموقع: {extractionBackendConfigured ? 'مربوط وشغال' : 'لسه مش مربوط'}
                 </p>
               </div>
             </div>
@@ -446,7 +501,7 @@ export default function App() {
             <h2 className="text-center text-3xl font-black">أسئلة سريعة</h2>
             <div className="mx-auto mt-8 max-w-3xl space-y-3">
               {[
-                ['الموقع بينزّل فعلًا؟', 'الموقع بيكتشف المنصة وبيعرض الواجهة كاملة. التنزيل الفعلي من المتصفح ممنوع من أغلب المنصات، فبيتم من التطبيق أو من خادم استخراج يتربط بالموقع. مش هنعرض تنزيل وهمي على إنه حقيقي.'],
+                ['الموقع بينزّل فعلًا؟', 'أيوه، الموقع مربوط بمحرك استخراج: الصق الرابط، اختر الجودة ونوع التنزيل، ونزّل. بعض المنصات ممكن تحجب خادم الموقع أحيانًا، وساعتها التطبيق هو البديل الأقوى.'],
                 ['محتاج أسجل دخول؟', 'لا. المحتوى العام بس، ومفيش طلب كلمة سر أو حساب في أي خطوة.'],
                 ['إيه المنصات المدعومة؟', 'إنستجرام، فيسبوك، إكس، بينترست، ثريدز، تيك توك، يوتيوب، وسناب شات.'],
                 ['بياناتي بتتخزن فين؟', 'مفيش تخزين دائم عندنا لا لسجل ولا لملفات، توفيرًا للمساحة. سجل الروابط مؤقت في جلستك بس وبيتمسح تلقائيًا أول ما تقفل الصفحة.'],

@@ -45,11 +45,13 @@ export type AnalyseOutcome =
 const API_URL =
   (import.meta.env.VITE_EXTRACTION_API_URL as string | undefined)?.replace(/\/$/, '') ?? ''
 
-export const extractionBackendConfigured = true
+export const extractionBackendConfigured =
+  API_URL === '' || /^https:\/\/[^\s]+$/.test(API_URL)
 
 /** Same-origin download proxy URL (adds platform headers server-side). */
-export function downloadProxyUrl(mediaUrl: string, platform: string, filename: string): string {
+export function downloadProxyUrl(mediaUrl: string, platform: string, filename: string, sourceUrl?: string): string {
   const q = new URLSearchParams({ u: mediaUrl, platform, name: filename })
+  if (sourceUrl) q.set('src', sourceUrl)
   return `${API_URL}/api/download?${q.toString()}`
 }
 
@@ -98,7 +100,9 @@ function httpsUrl(value: unknown): string | undefined {
 function sanitiseResult(raw: unknown): AnalysisResult | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
-  if (typeof r.platform !== 'string' || !Array.isArray(r.items)) return null
+  const PLATFORM_IDS = ['instagram','facebook','x','pinterest','threads','tiktok','youtube','snapchat']
+  if (typeof r.platform !== 'string' || !PLATFORM_IDS.includes(r.platform) || !Array.isArray(r.items)) return null
+  if (r.items.length === 0) return null
   const items: MediaItem[] = []
   for (const entry of r.items.slice(0, 100)) {
     if (!entry || typeof entry !== 'object') continue
@@ -110,20 +114,22 @@ function sanitiseResult(raw: unknown): AnalysisResult | null {
         const variant = v as Record<string, unknown>
         const url = httpsUrl(variant.url)
         if (!url || typeof variant.label !== 'string') continue
+        const posNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
         variants.push({
           label: variant.label.slice(0, 64),
-          width: typeof variant.width === 'number' ? variant.width : undefined,
-          height: typeof variant.height === 'number' ? variant.height : undefined,
+          width: posNum(variant.width),
+          height: posNum(variant.height),
           codec: typeof variant.codec === 'string' ? variant.codec.slice(0, 32) : undefined,
-          sizeBytes: typeof variant.sizeBytes === 'number' ? variant.sizeBytes : undefined,
+          sizeBytes: posNum(variant.sizeBytes),
           sizeEstimated: variant.sizeEstimated === true,
           url,
           audioUrl: httpsUrl(variant.audioUrl),
         })
       }
     }
+    const rawId = typeof item.id === 'string' && item.id ? item.id.slice(0, 128) : String(items.length)
     items.push({
-      id: typeof item.id === 'string' ? item.id.slice(0, 128) : String(items.length),
+      id: items.some((i) => i.id === rawId) ? `${rawId}-${items.length}` : rawId,
       position: typeof item.position === 'number' ? item.position : items.length,
       isVideo: item.isVideo === true,
       thumbnailUrl: httpsUrl(item.thumbnailUrl),

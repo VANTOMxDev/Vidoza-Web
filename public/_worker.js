@@ -849,6 +849,10 @@ const YT_CLIENTS = [
     client: { clientName: 'IOS', clientVersion: '20.10.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iOS', osVersion: '18.3.0' } },
   { name: 'ANDROID', ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
     client: { clientName: 'ANDROID', clientVersion: '20.10.38', osName: 'Android', osVersion: '14', androidSdkVersion: 34 } },
+  { name: 'ANDROID_VR', ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L' } },
+  { name: 'MWEB', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1',
+    client: { clientName: 'MWEB', clientVersion: '2.20261210', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iOS', osVersion: '18.3.0' } },
 ]
 
 function youtubeId(url) {
@@ -864,35 +868,65 @@ async function extractYouTube(url) {
   if (!videoId || !/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
     throw err(400, 'الرابط المدخل مش رابط فيديو يوتيوب صالح.')
   }
+  // Datacenter egress IPs are flagged intermittently: the same public
+  // video can hit the LOGIN_REQUIRED bot wall on one request and pass
+  // on the next. Retry the whole chain with a FRESH watch page (new
+  // visitorData session) before giving up — proven intermittent on a
+  // public Shorts link 2026-12-13.
+  const reasons = []
+  for (let round = 0; round < 6; round++) {
+    const attempt = await tryYouTubeOnce(videoId, round)
+    if (attempt.result) return attempt.result
+    if (attempt.reason) reasons.push(attempt.reason)
+  }
+  const allReasons = reasons.join(' | ')
+  // oEmbed answers for public videos even when the player clients are
+  // bot-walled, so it separates "public but server blocked" from a
+  // truly private/removed video.
+  const oembed = await safeFetch(
+    `https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + videoId)}&format=json`,
+    { headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+  const isPublic = !!oembed && oembed.status === 200
+  const botWall = isPublic || /sign in|login|bot/i.test(allReasons)
+  const restricted = !botWall && /private|age|unavailable|not available|removed/i.test(allReasons)
+  throw err(422, botWall
+    ? 'يوتيوب حاجب خادم الموقع مؤقتًا (فحص تسجيل دخول على مراكز البيانات) رغم إن الفيديو عام. جرّب مرة تانية بعد شوية أو استخدم التطبيق.'
+    : restricted
+      ? 'الفيديو ده خاص أو مقيّد بالعمر أو غير متاح علنًا من غير تسجيل دخول. جرّب فيديو عام تاني أو استخدم التطبيق.'
+      : 'تعذر استخراج روابط فيديو يوتيوب ده حاليًا. جرّب مرة تانية أو استخدم التطبيق.')
+}
+
+async function tryYouTubeOnce(videoId, round = 0) {
   // Watch page first: it carries the session VISITOR_DATA that lifts the
   // LOGIN_REQUIRED / bot wall for the Innertube player clients (vc21).
   // Consent cookies stop the watch page redirecting to consent.google.com
   // from some datacenter regions (that hop is outside the allowlist).
   const consentCookie = 'CONSENT=YES+cb.20240101-00-p0.en+FX+667; SOCS=CAISHAgCEhJnd3NfMjAyNDAxMDEtMF9SQzIaAmVuIAEaBgiA_LyaBg'
+  const locales = [['en', 'EG'], ['ar', 'EG'], ['en', 'US'], ['en', 'GB']]
+  const [hl, gl] = locales[round % locales.length]
   let page = await safeFetch(
-    `https://www.youtube.com/watch?v=${videoId}&hl=en&gl=EG`,
+    `https://www.youtube.com/watch?v=${videoId}&hl=${hl}&gl=${gl}`,
     { headers: { ...pageHeaders(UA_DESKTOP), Cookie: consentCookie },
       suffixes: ALL_PLATFORM_HOSTS, soft: true })
   if (!page || page.status >= 400) {
     page = await safeFetch(
-      `https://www.youtube.com/watch?v=${videoId}&hl=en&gl=EG&persist_gl=1`,
+      `https://www.youtube.com/watch?v=${videoId}&hl=${hl}&gl=${gl}&persist_gl=1`,
       { headers: { ...pageHeaders(UA_MOBILE), Cookie: consentCookie },
         suffixes: ALL_PLATFORM_HOSTS, soft: true })
   }
-  if (!page || page.status >= 400) {
-    throw err(502, 'تعذر فتح صفحة فيديو يوتيوب. جرّب مرة تانية.')
-  }
+  if (!page || page.status >= 400) return { reason: 'watch page HTTP ' + (page?.status || 'network') }
   const apiKey = page.text.match(/"INNERTUBE_API_KEY":"([^"]+)"/)?.[1]
   let visitorData = page.text.match(/"VISITOR_DATA":"([^"]+)"/)?.[1] ||
     page.text.match(/"visitorData":"([^"]+)"/)?.[1] || ''
   visitorData = visitorData.replace(/\\u([0-9a-fA-F]{4})/g,
     (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/[^A-Za-z0-9_=-]/g, '')
-  if (!apiKey) throw err(502, 'تعذر قراءة بيانات مشغّل يوتيوب. جرّب مرة تانية.')
+  if (!apiKey) return { reason: 'no INNERTUBE_API_KEY on watch page' }
 
   let lastReason = ''
-  for (const attempt of YT_CLIENTS) {
+  const clients = YT_CLIENTS.map((_, i) => YT_CLIENTS[(i + round) % YT_CLIENTS.length])
+  for (const attempt of clients) {
     const payload = {
-      context: { client: { ...attempt.client, hl: 'en', gl: 'EG',
+      context: { client: { ...attempt.client, hl, gl,
         ...(visitorData ? { visitorData } : {}) } },
       videoId,
       playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
@@ -940,19 +974,16 @@ async function extractYouTube(url) {
     if (!variants.length) { lastReason = 'لا توجد روابط مباشرة'; continue }
     const details = data.videoDetails || {}
     const thumbs = details.thumbnail?.thumbnails || []
-    return {
+    return { result: {
       platform: 'youtube',
       title: details.title || undefined,
       account: details.author || undefined,
       durationSeconds: details.lengthSeconds ? Number(details.lengthSeconds) : undefined,
       items: [{ id: videoId, position: 0, isVideo: true,
         thumbnailUrl: httpsOnly(thumbs[thumbs.length - 1]?.url), variants }],
-    }
+    } }
   }
-  const restricted = /sign in|login|private|age|unavailable|not available/i.test(lastReason)
-  throw err(422, restricted
-    ? 'يوتيوب رافض تشغيل الفيديو ده من غير تسجيل دخول أو الفيديو مقيّد/خاص. جرّب فيديو عام تاني أو استخدم التطبيق.'
-    : 'تعذر استخراج روابط فيديو يوتيوب ده حاليًا. جرّب مرة تانية أو استخدم التطبيق.')
+  return { reason: lastReason }
 }
 
 // ------------------------------------------------------------------ Snapchat
@@ -1199,7 +1230,6 @@ export async function handleApi(request, env) {
     return jsonResponse(request, 500, { errorAr: 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.' })
   }
 }
-
 
 // Adds security headers to every response. The static _headers file is kept
 // too, but direct-upload deployments do not always apply it, so this Worker

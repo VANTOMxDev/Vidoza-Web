@@ -108,6 +108,53 @@
 | الخادم | Cloudflare Worker | محرك تحليل وتنزيل على الحافة |
 | التخزين المحلي | sessionStorage | سجل مؤقت على مستوى التبويب فقط |
 
+## 🏗️ البنية المعمارية | Architecture
+
+تتولى الواجهة مسؤولية إدخال الرابط والتعرف على المنصة وعرض النتائج واختيار الوسائط وتجميع ملفات ZIP. ويتولى Worker توفير نقطة الاتصال الخلفية لتحليل الروابط وتقديم الملفات المطلوبة.
+
+The frontend handles URL input, platform recognition, result rendering, media selection, and ZIP packaging. The Worker provides the backend API boundary for media analysis and file delivery.
+
+```mermaid
+flowchart TD
+    USER["المستخدم / User"]
+    UI["واجهة React + TypeScript"]
+    DETECT["اكتشاف المنصة / Platform detection"]
+    ANALYSE["POST /api/analyse"]
+    WORKER["Cloudflare Pages Worker"]
+    EXTRACT["معالج الاستخراج / Extraction handler"]
+    RESULTS["الوسائط والصيغ / Media and variants"]
+    DOWNLOAD["GET /api/download"]
+    PROXY["التحقق وتقديم الملف / Validated media delivery"]
+    ZIP["إنشاء ZIP / ZIP packaging"]
+    FILES["الملفات المنزلة / Downloaded files"]
+
+    USER --> UI
+    UI --> DETECT
+    DETECT --> ANALYSE
+    ANALYSE --> WORKER
+    WORKER --> EXTRACT
+    EXTRACT --> RESULTS
+    RESULTS --> UI
+    UI --> DOWNLOAD
+    DOWNLOAD --> WORKER
+    WORKER --> PROXY
+    PROXY --> FILES
+    RESULTS --> ZIP
+    ZIP --> FILES
+```
+
+### 🔁 دورة معالجة الطلب | Request lifecycle
+
+| المرحلة | المكوّن | المسؤولية |
+|---|---|---|
+| 1 | المتصفح / Browser | استقبال الرابط والتحقق الأولي منه |
+| 2 | تعريفات المنصات / Platform registry | تحديد مصدر الرابط |
+| 3 | `POST /api/analyse` | إرسال طلب تحليل المحتوى |
+| 4 | Worker | معالجة الطلب وإرجاع بيانات الوسائط المتاحة |
+| 5 | الواجهة / Frontend | عرض العناصر والصيغ والجودات |
+| 6 | `GET /api/download` | طلب تنزيل الوسيط المحدد عبر نقطة التنزيل |
+| 7 | المتصفح / Browser | حفظ الملف أو تجميع الملفات المحددة |
+
 ## 💻 التشغيل المحلي
 
 المتطلبات: **Node.js** بإصدار LTS حديث و**npm**.

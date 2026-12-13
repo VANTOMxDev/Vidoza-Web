@@ -1,13 +1,12 @@
 import type { PlatformId } from './platforms'
 
 /**
- * Typed client for the future backend extraction API.
+ * Typed client for the Cloudflare Pages extraction API.
  *
  * Why a backend is required: most platforms block browser-side extraction
  * (CORS, login walls, signed CDN URLs). The Android app runs its own
- * per-platform engines on-device; the website needs the same engines behind
- * an API. Until VITE_EXTRACTION_API_URL is set, analyse() reports that
- * honestly instead of simulating a result.
+ * per-platform handlers in the Pages Worker. The default API is same-origin;
+ * VITE_EXTRACTION_API_URL is only needed when using a separate API host.
  */
 
 export interface MediaVariant {
@@ -59,7 +58,7 @@ export async function analyse(url: string): Promise<AnalyseOutcome> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 30_000)
   try {
-    const res = await fetch(`${API_URL}/analyse`, {
+    const res = await fetch(`${API_URL}/api/analyse`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url }),

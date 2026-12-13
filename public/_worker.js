@@ -282,7 +282,7 @@ function unescapeHtml(s) {
     .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
     .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\\u0026/g, '&')
-    .replace(/\\\//g, '/')
+    .replace(/\\\//g, '/').replace(/\\\\"/g, '"').replace(/\\\\/g, '')
 }
 
 function meta(html, prop) {
@@ -600,7 +600,11 @@ function syndicationToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '')
 }
 
-async function extractX(url) {
+async function extractX(rawUrl) {
+  // Normalise share links: drop tracking params (?a=…&s=20&t=…) that can
+  // make X serve a degraded page; the status id is all we need.
+  let url = rawUrl
+  try { const u = new URL(rawUrl); u.search = ''; u.hash = ''; url = u.toString() } catch { /* keep raw */ }
   let tweetId = url.match(/\/status(?:es)?\/(\d+)/)?.[1]
   let pageFallback = null
   if (!tweetId) {
@@ -666,11 +670,11 @@ async function extractX(url) {
   if (page && page.status < 400) {
     const clean = unescapeHtml(page.text)
     const variants = dedupeVariants(
-      [...clean.matchAll(/https:\/\/video\.twimg\.com\/[^"'\s]+\.mp4[^"'\s]*/g)].map((m) => {
+      [...clean.matchAll(/https:\/\/video\.twimg\.com\/[^"'\s\\]+\.mp4[^"'\s\\]*/g)].map((m) => {
         const wh = m[0].match(/\/(\d+)x(\d+)\//)
         return { label: wh ? `${wh[2]}p` : 'فيديو',
           width: wh ? Number(wh[1]) : undefined, height: wh ? Number(wh[2]) : undefined,
-          codec: 'H.264', url: m[0] }
+          codec: 'H.264', url: m[0].replace(/\\+$/, '') }
       })).sort((a, b) => (b.height || 0) - (a.height || 0))
     const ogImage = httpsOnly(meta(clean, 'og:image'))
     if (variants.length) {

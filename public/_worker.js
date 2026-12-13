@@ -254,8 +254,13 @@ async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes,
       try { await response.body?.cancel() } catch { /* ignore */ }
       if (hop === MAX_REDIRECTS) break
       // Re-validate the redirect target exactly like the initial URL.
-      url = validateFetchUrl(new URL(location, url).toString(), suffixes,
-        'الرابط حوّل لمكان غير مدعوم.')
+      try {
+        url = validateFetchUrl(new URL(location, url).toString(), suffixes,
+          'الرابط حوّل لمكان غير مدعوم.')
+      } catch (e) {
+        if (soft) return null
+        throw e
+      }
       continue
     }
     const text = await readCappedText(response, cap)
@@ -857,10 +862,19 @@ async function extractYouTube(url) {
   }
   // Watch page first: it carries the session VISITOR_DATA that lifts the
   // LOGIN_REQUIRED / bot wall for the Innertube player clients (vc21).
-  const page = await safeFetch(
+  // Consent cookies stop the watch page redirecting to consent.google.com
+  // from some datacenter regions (that hop is outside the allowlist).
+  const consentCookie = 'CONSENT=YES+cb.20240101-00-p0.en+FX+667; SOCS=CAISHAgCEhJnd3NfMjAyNDAxMDEtMF9SQzIaAmVuIAEaBgiA_LyaBg'
+  let page = await safeFetch(
     `https://www.youtube.com/watch?v=${videoId}&hl=en&gl=EG`,
-    { headers: { ...pageHeaders(UA_DESKTOP), Cookie: 'SOCS=CAI' },
+    { headers: { ...pageHeaders(UA_DESKTOP), Cookie: consentCookie },
       suffixes: ALL_PLATFORM_HOSTS, soft: true })
+  if (!page || page.status >= 400) {
+    page = await safeFetch(
+      `https://www.youtube.com/watch?v=${videoId}&hl=en&gl=EG&persist_gl=1`,
+      { headers: { ...pageHeaders(UA_MOBILE), Cookie: consentCookie },
+        suffixes: ALL_PLATFORM_HOSTS, soft: true })
+  }
   if (!page || page.status >= 400) {
     throw err(502, 'تعذر فتح صفحة فيديو يوتيوب. جرّب مرة تانية.')
   }

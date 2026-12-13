@@ -69,7 +69,26 @@ body {
   animation: rise 0.55s ease both;
 }
 
+/* Gentle float for the "download the app" buttons: slow bob, pauses on
+   hover/focus so the click target stays still. */
+@keyframes btn-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+.btn-float {
+  display: inline-block;
+  animation: btn-float 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+.btn-float:hover,
+.btn-float:focus-visible {
+  animation-play-state: paused;
+}
+/* Phase offset so floating logos don't bob in sync with the buttons. */
+.float-delay { animation-delay: -1.4s; }
+
 @media (prefers-reduced-motion: reduce) {
   .rise { animation: none; }
   .btn-brand, .chip { transition: none; }
+  .btn-float { animation: none; }
 }

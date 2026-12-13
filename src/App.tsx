@@ -33,10 +33,10 @@ function pushSessionHistory(entry: SessionEntry): SessionEntry[] {
 const STAGES = ['فحص الرابط', 'التعرف على المحتوى', 'استخراج الوسائط', 'تجهيز خيارات التنزيل']
 type Mode = 'video' | 'audio' | 'both'
 
-function Logo() {
+function Logo({ float = true }: { float?: boolean }) {
   return (
     <span className="flex items-center gap-3">
-      <img src="/icon.png" alt="أيقونة Vidoza" width={512} height={512} className="aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise" />
+      <img src="/icon.png" alt="أيقونة Vidoza" width={512} height={512} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
       <span dir="ltr" className="text-2xl font-black tracking-tight">
         Vido<span className="text-brandlight">za</span>
       </span>
@@ -46,8 +46,10 @@ function Logo() {
 
 function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
   return (
-    <div
-      className={`chip flex flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center ${
+    <a
+      href={`/${p.id}`}
+      aria-label={`تنزيل ${p.nameAr} - دليل وخطوات`}
+      className={`chip flex flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center transition hover:border-brand/60 ${
         active ? 'border-brand bg-card shadow-glow' : 'border-line/60 bg-card/70 shadow-raise'
       }`}
     >
@@ -61,12 +63,21 @@ function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
       </span>
       <span className="text-sm font-bold">{p.nameAr}</span>
       <span className="text-xs text-faint">{p.hint}</span>
-    </div>
+    </a>
   )
 }
 
 export default function App() {
-  const [input, setInput] = useState('')
+  // A link shared into the page address (?url=…) is analysed automatically,
+  // exactly like pasting it: same validation, dedupe and stale guards apply.
+  const [input, setInput] = useState(() => {
+    try {
+      const shared = new URLSearchParams(window.location.search).get('url')
+      return shared ? shared.slice(0, 4096) : ''
+    } catch {
+      return ''
+    }
+  })
   const [stage, setStage] = useState(-1)
   const [notice, setNotice] = useState<string | null>(null)
   const [result, setResult] = useState<AnalysisResult | null>(null)
@@ -215,7 +226,7 @@ export default function App() {
             <a className="hover:text-white" href="#features">المميزات</a>
             <a className="hover:text-white" href="#faq">الأسئلة</a>
           </nav>
-          <a href="#app" className="btn-brand rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
+          <a href="#app" className="btn-brand btn-float rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
             حمّل التطبيق
           </a>
         </header>
@@ -300,7 +311,7 @@ export default function App() {
                       <li key={h.url}>
                         <button
                           type="button"
-                          onClick={() => setInput(h.url)}
+                          onClick={() => { lastAutoUrl.current = null; if (input === h.url) void onAnalyse(); else setInput(h.url) }}
                           className="w-full truncate rounded-xl bg-field px-3 py-2 text-start text-sm text-muted shadow-sink hover:text-white"
                         >
                           <span className="font-bold text-brandtext">{h.platform}</span>
@@ -541,7 +552,7 @@ export default function App() {
 
           <section id="app" className="pb-16">
             <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
-              <img src="/icon.png" alt="أيقونة تطبيق Vidoza" width={512} height={512} className="aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+              <img src="/icon.png" alt="أيقونة تطبيق Vidoza" width={512} height={512} className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
               <div className="flex-1">
                 <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
                 <p className="mt-2 leading-relaxed text-muted">
@@ -574,6 +585,10 @@ export default function App() {
                 ['محتاج أسجل دخول؟', 'لا. المحتوى العام بس، ومفيش طلب كلمة سر أو حساب في أي خطوة.'],
                 ['إيه المنصات المدعومة؟', 'إنستجرام، فيسبوك، إكس، بينترست، ثريدز، تيك توك، يوتيوب، وسناب شات.'],
                 ['بياناتي بتتخزن فين؟', 'مفيش تخزين دائم عندنا لا لسجل ولا لملفات، توفيرًا للمساحة. سجل الروابط مؤقت في جلستك بس وبيتمسح تلقائيًا أول ما تقفل الصفحة.'],
+                ['أقدر أنزّل الصوت بس؟', 'أيوه، اختر «صوت فقط» وهينزل ملف M4A بجودته الأصلية من غير إعادة ترميز، أو اختر «الاثنان معًا» للفيديو والصوت.'],
+                ['المنشور اللي فيه صور وفيديوهات كتير بينزل كله؟', 'بتشوف كل العناصر بترتيبها الأصلي، تحدد اللي عايزه أو تنزّل الكل مرة واحدة ZIP.'],
+                ['ليه الجودة العالية أحيانًا بتنزل ملفين؟', 'لأن يوتيوب وفيسبوك بيفصلوا الصوت عن الفيديو في الجودات العالية. من الموقع بينزلوا ملفين موسومين بوضوح، وتطبيق Vidoza بيدمجهم تلقائيًا في ملف واحد.'],
+                ['الموقع مجاني؟ وفيه حد لحجم التنزيل؟', 'الموقع مجاني ومن غير حساب. حد حجم الملف الواحد من الموقع 500MB، والملفات الأكبر أنسب لها التطبيق.'],
               ].map(([q, a]) => (
                 <details key={q} className="rounded-3xl bg-card/85 p-5 shadow-raise">
                   <summary className="cursor-pointer font-black">{q}</summary>
@@ -585,7 +600,7 @@ export default function App() {
         </main>
 
         <footer className="border-t border-line/60 py-10 text-center">
-          <div className="flex justify-center"><Logo /></div>
+          <div className="flex justify-center"><Logo float /></div>
           <p className="mt-4 text-sm text-faint">نزّل المحتوى العام اللي ليك حق تنزيله، واحترم حقوق أصحابه.</p>
           <p className="mt-4 flex items-center justify-center gap-5 text-sm font-bold">
             <a href="/privacy" className="text-muted hover:text-white hover:underline">سياسة الخصوصية</a>

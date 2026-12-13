@@ -59,7 +59,7 @@ export async function analyse(url: string): Promise<AnalyseOutcome> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 30_000)
   try {
-    const res = await fetch(`${API_URL}/analyse`, {
+    const res = await fetch(`${API_URL}/api/analyse`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url }),

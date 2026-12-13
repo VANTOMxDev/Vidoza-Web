@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://vidoza-web.pages.dev/icon.png" alt="أيقونة Vidoza" width="128" height="128" />
+
 # Vidoza Web
 
 **واجهة عربية لاكتشاف الوسائط وتحليل روابط المحتوى العام وتنزيل الملفات المتاحة.**

@@ -1,130 +1,239 @@
-# Vidoza Web — موقع Vidoza
+<div align="center">
 
-موقع عربي (RTL) لتطبيق **Vidoza**، أداة تنزيل الفيديو والصوت من 8 منصات:
-Instagram وFacebook وX وPinterest وThreads وTikTok وYouTube وSnapchat.
-نفس هوية التطبيق: خلفية داكنة `#191B1F`، أحمر `#C51D24 / #951519 / #E52A30`،
-خط Tajawal، وأشكال دائرية زخرفية في الخلفية.
+# Vidoza Web
 
-**الرابط الحي:** https://vidoza-web.pages.dev
+**واجهة عربية لاكتشاف الوسائط وتحليل روابط المحتوى العام وتنزيل الملفات المتاحة.**
 
-صفحات منصات مستقلة بمحتوى فريد لكل منصة: `/instagram` `/facebook` `/x`
-`/pinterest` `/threads` `/tiktok` `/youtube` `/snapchat`، مع عنوان SEO
-«Vidoza - Online Video Downloader for 8 Platforms»، وصف ثنائي اللغة، FAQ
-حقيقي، WebApplication Schema، وsitemap شامل لكل الصفحات. ملف ARD
-(`/.well-known/ard.json`) بصيغة صالحة: identifier وdisplayName ونوع IANA
-وrepresentativeQueries لكل مورد.
+[![React](https://img.shields.io/badge/React-18-149ECA?logo=react&logoColor=white)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Cloudflare Pages](https://img.shields.io/badge/Deploy-Cloudflare_Pages-F38020?logo=cloudflare&logoColor=white)](https://pages.cloudflare.com/)
 
-## ما الذي يفعله الموقع اليوم — بصدق
+[الموقع المباشر](https://vidoza-web.pages.dev) · [المستودع](https://github.com/vantom-404/Vidoza-Web) · [الإبلاغ عن مشكلة](https://github.com/vantom-404/Vidoza-Web/issues)
 
-- يتعرف تلقائيًا على منصة الرابط الملصق (اكتشاف محلي من اسم المضيف، من غير
-  ما المتصفح يفتح الرابط نفسه)، ويعرض بطاقة نتيجة بخيارات الجودة ونوع التنزيل.
-- **التنزيل الفعلي من الموقع**: تحليل تلقائي عند لصق الرابط، جودات فعلية،
-  وتنزيل فيديو/صوت/الاثنين عبر بروكسي الخادم. اتختبر حيًا على المنصات
-  الثمانية (2026-12-13). الجودات العالية المنفصلة الصوت بتنزل كملفين،
-  والتطبيق بيدمجها تلقائيًا.
+</div>
+
+---
+
+## عن المشروع
+
+Vidoza Web هو تطبيق ويب عربي بالكامل باتجاه RTL، يوفّر تدفقًا مباشرًا للتعامل مع روابط الوسائط: الصق الرابط، دع النظام يتعرف على المنصة، حلّل المحتوى العام، ثم اختر العنصر والجودة ونوع الملف المتاح.
+
+تم بناء الواجهة بهوية داكنة مع درجات الأحمر الخاصة بـ Vidoza، وخط Tajawal، وتصميم متجاوب للهواتف والحواسيب.
+
+**الموقع:** https://vidoza-web.pages.dev
+
+## المنصات المدعومة
+
+| المنصة | صفحة الدليل |
+|---|---|
+| Instagram | [/instagram](https://vidoza-web.pages.dev/instagram) |
+| Facebook | [/facebook](https://vidoza-web.pages.dev/facebook) |
+| X | [/x](https://vidoza-web.pages.dev/x) |
+| Pinterest | [/pinterest](https://vidoza-web.pages.dev/pinterest) |
+| Threads | [/threads](https://vidoza-web.pages.dev/threads) |
+| TikTok | [/tiktok](https://vidoza-web.pages.dev/tiktok) |
+| YouTube | [/youtube](https://vidoza-web.pages.dev/youtube) |
+| Snapchat | [/snapchat](https://vidoza-web.pages.dev/snapchat) |
+
+تتضمن الصفحات الثابتة محتوى إرشاديًا مستقلًا لكل منصة، مع بيانات SEO وملفات sitemap وrobots وبيانات منظمة.
+
+## المزايا
+
+- اكتشاف المنصة تلقائيًا من الرابط.
+- تحليل المحتوى العام باستخدام Cloudflare Pages Worker.
+- عرض الوسائط والمتغيرات والجودات التي يعيدها محرك المنصة.
+- اختيار تنزيل الفيديو أو الصوت المنفصل عند توفره.
+- تحديد عناصر متعددة من المنشورات التي تحتوي على أكثر من وسيط.
+- تجميع العناصر المحددة في ملف ZIP.
+- سجل روابط مؤقت داخل جلسة التصفح، بحد أقصى 10 روابط.
+- دعم الروابط التي تتم مشاركتها إلى الموقع عبر معامل `?url=`.
+- واجهة RTL متجاوبة، وخيارات حركة تراعي إعداد تقليل الحركة في النظام.
+- صفحات الخصوصية وشروط الاستخدام.
+
+> **ملاحظة حول الصوت والفيديو:** وضع «الاثنان معًا» قد ينزّل الفيديو والصوت كملفين منفصلين عندما يوفّر المصدر مسارين منفصلين. لا يعني ذلك دمجهما في ملف واحد داخل الموقع.
+
+## البنية التقنية
+
+```text
+Vidoza-Web/
+├── public/
+│   ├── _worker.js          # تحليل الروابط، التنزيل، وهيدرز الأمان
+│   ├── _headers             # إعدادات هيدرز وكاش الأصول
+│   ├── platform pages       # صفحات SEO الثابتة للمنصات
+│   ├── privacy.html         # سياسة الخصوصية
+│   ├── terms.html           # شروط الاستخدام
+│   └── site.webmanifest
+├── src/
+│   ├── App.tsx              # واجهة React الرئيسية
+│   ├── main.tsx             # نقطة تشغيل التطبيق
+│   ├── index.css            # الأنماط العامة ومتغيرات الهوية
+│   ├── components/
+│   │   └── PlatformIcon.tsx # أيقونات المنصات
+│   └── lib/
+│       ├── platforms.ts     # تعريف المنصات واكتشاف الرابط
+│       ├── extraction.ts    # عميل API والتحقق من البيانات
+│       ├── zip.ts           # إنشاء ملفات ZIP
+│       └── supabase.ts      # تكامل اختياري غير مستخدم في التدفق الأساسي
+├── supabase/
+│   └── migrations/          # مخططات اختيارية
+├── deploy.mjs               # سكربت النشر المباشر إلى Cloudflare Pages
+├── index.html               # Metadata وSEO وStructured Data
+├── package.json
+├── tailwind.config.js
+└── vite.config.ts
+```
+
+### تدفق الطلب
+
+```text
+Browser (React)
+   │
+   ├── Detect platform locally
+   │
+   ├── POST /api/analyse
+   │        │
+   │        ▼
+   │   Cloudflare Pages Worker
+   │        └── Platform extraction handler
+   │
+   └── GET /api/download
+            │
+            ▼
+       Validated media proxy
+```
+
+### واجهات API
+
+| الطريقة | المسار | الوظيفة |
+|---|---|---|
+| `POST` | `/api/analyse` | تحليل رابط عام وإرجاع عناصر الوسائط والمتغيرات |
+| `GET` | `/api/download` | تمرير ملف الوسائط بعد التحقق من عنوان المصدر |
+
+مثال طلب التحليل:
+
+```http
+POST /api/analyse
+Content-Type: application/json
+
+{
+  "url": "https://www.example.com/public-post"
+}
+```
+
+عقد البيانات والتحقق من استجابة الخادم موجودان في `src/lib/extraction.ts`، أما منطق API فيوجد في `public/_worker.js`.
 
 ## التقنيات
 
-- React 18 + TypeScript + Vite 5
-- Tailwind CSS 3 + PostCSS/Autoprefixer
-- الاستضافة: Cloudflare Pages (موقع ثابت + `_worker.js` للهيدرز الأمنية)
-- محرك استخراج حقيقي داخل Cloudflare Worker (`public/_worker.js` + `worker-api.js`): تحليل وتنزيل من المنصات الثمانية، مع allowlist وrate limiting وحمايات SSRF موثقة في SECURITY.md؛ السجل مؤقت داخل الجلسة فقط
+| التقنية | الاستخدام |
+|---|---|
+| React 18 | واجهة المستخدم |
+| TypeScript 5 | الأنواع والتحقق الساكن |
+| Vite 5 | خادم التطوير والبناء |
+| Tailwind CSS 3 | نظام التنسيق |
+| Cloudflare Pages | الاستضافة وتشغيل Worker |
+| sessionStorage | سجل مؤقت على مستوى التبويب |
 
-## التشغيل المحلي
+## التشغيل محليًا
+
+### المتطلبات
+
+- Node.js بإصدار LTS حديث.
+- npm.
+
+### التثبيت
 
 ```bash
+git clone https://github.com/vantom-404/Vidoza-Web.git
+cd Vidoza-Web
 npm install
-npm run dev        # خادم تطوير Vite
+npm run dev
 ```
 
-متغيرات البيئة اختيارية كلها (انظر `.env.example`): الموقع يعمل من غيرها.
-لا تضع أي مفتاح سري في الواجهة أبدًا — المفاتيح العامة فقط إن لزم.
+افتح عنوان التطوير الذي يطبعه Vite في الطرفية.
 
-## البناء والنشر على Cloudflare Pages
+### متغيرات البيئة
 
-```bash
-npm run build      # tsc + vite build → dist/
+يستخدم الموقع Worker على نفس النطاق افتراضيًا. عند تشغيل API منفصل، يمكنك إنشاء `.env.local`:
+
+```env
+VITE_EXTRACTION_API_URL=https://your-api.example.com
 ```
 
-النشر الحالي يتم بسكربت `deploy.mjs` الموجود في المشروع، الذي يرفع `dist/`
-إلى مشروع Cloudflare Pages باسم `vidoza-web` عبر واجهة الرفع الرسمية:
+يجب أن يوفر الخادم الخارجي المسارين `/api/analyse` و`/api/download` مع إعداد CORS مناسب.
+
+**لا تضع مفاتيح سرية أو رموز وصول في متغيرات تبدأ بـ `VITE_`**؛ هذه القيم تُضمّن في ملفات الواجهة التي تصل إلى المتصفح.
+
+## البناء والنشر
+
+### بناء نسخة الإنتاج
 
 ```bash
 npm run build
-node deploy.mjs <public-url-of-dist-js-bundle>
+npm run preview
 ```
 
-(يمرَّر رابط عام لحزمة JS لأن وسيطًا واحدًا في سطر الأوامر لا يحمل base64
-الحزمة كاملة؛ السكربت يجلبها من الرابط أثناء الرفع.)
+يتم إنشاء ملفات الإنتاج في مجلد `dist/`.
 
-**درس مهم (2026-12-13):** ملفا `_worker.js` و`_headers` يجب أن يُرسلا كأجزاء
-منفصلة (separate form parts) في طلب النشر، وإلا يبقى `uses_functions` بقيمة
-false وتختفي الهيدرز الأمنية من الموقع الحي. السكربت يفعل ذلك بالفعل — لا
-تغيّر هذه الخطوة.
+### Cloudflare Pages
 
-بديل قياسي: ربط المشروع بـ Cloudflare Pages من لوحة التحكم (أمر البناء
-`npm run build` ومجلد الإخراج `dist`) يعمل أيضًا لأي نسخة من المصدر.
+إعدادات البناء القياسية:
 
-## بنية الملفات
+| الإعداد | القيمة |
+|---|---|
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| Framework preset | Vite |
 
-```text
-vidoza-web/
-├── index.html              # العنوان والوصف وبيانات SEO والمشاركة وJSON-LD
-├── deploy.mjs              # نشر dist/ إلى Cloudflare Pages
-├── SECURITY.md             # ملاحظات الأمان وقواعد الخادم المستقبلي
-├── .env.example            # متغيرات اختيارية (عامة فقط)
-├── public/
-│   ├── _worker.js          # الهيدرز الأمنية على كل رد
-│   ├── _headers            # نفس الهيدرز + كاش الأصول
-│   ├── robots.txt          # توجيهات الزحف + رابط sitemap
-│   ├── sitemap.xml
-│   ├── llms.txt            # وصف الموقع لنماذج اللغة (Markdown)
-│   ├── .well-known/ard.json
-│   ├── site.webmanifest
-│   ├── humans.txt
-│   ├── 404.html
-│   ├── privacy.html        # سياسة الخصوصية
-│   ├── terms.html          # شروط الاستخدام
-│   └── icon.png            # أيقونة Vidoza
-├── src/
-│   ├── App.tsx             # الواجهة كاملة: حقل الرابط، النتيجة، السجل المؤقت
-│   ├── main.tsx
-│   ├── index.css
-│   └── lib/
-│       ├── platforms.ts    # تعريف المنصات الثماني واكتشافها من الرابط
-│       ├── extraction.ts   # عقد واجهة خادم الاستخراج المستقبلي + تحقق من الرد
-│       └── supabase.ts     # عميل اختياري غير مفعّل (انظر الحالة بالأسفل)
-└── supabase/migrations/    # مخطط اختياري محفوظ للمستقبل، غير مستخدم حاليًا
+يوجد سكربت نشر مباشر في `deploy.mjs`:
+
+```bash
+npm run build
+node deploy.mjs
 ```
+
+يعتمد السكربت على بيئة تنفيذ Cloudflare CLI المهيأة مسبقًا في بيئة النشر. راجع محتواه قبل استخدامه محليًا؛ فهو يستدعي المسار التنفيذي `/opt/hatch/bin/cloudflare` ولا يُعد سكربتًا عامًا لأنظمة Windows.
+
+**تنبيه مهم:** يجب نشر `public/_worker.js` كـ Pages Function/Worker بوضع Advanced Mode. رفع ملفات `dist/` كأصول ثابتة فقط لا يشغّل مسارات API.
 
 ## الأمان والخصوصية
 
-- **السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة:** روابط التحليل تُحفظ في
-  `sessionStorage` فقط (بحد أقصى 10 عناصر) وتختفي عند إغلاق التبويب. لا يوجد
-  تخزين دائم للسجل أو للملفات، ولا تُرسل الروابط إلى أي خادم.
-- لا حسابات، لا تتبع، لا كوكيز تسويقية. لا يُطلب أي كلمة مرور أبدًا، ولا يتم
-  تجاوز قيود تسجيل الدخول أو DRM أو شروط المنصات.
-- هيدرز أمنية على كل رد عبر `_worker.js` و`_headers`: CSP، وHSTS (مع
-  `preload`)، و`X-Frame-Options: DENY`، و`nosniff`، وReferrer-Policy،
-  وPermissions-Policy، وCOOP. قياس 2026-12-13: Mozilla Observatory درجة A+
-  ‏(130، ‏12/12) وsecurityheaders.com درجة A+.
-- لا أسرار في المصدر أو الحزمة، ولا خرائط مصدر (source maps) في الإنتاج.
-- قبل تشغيل أي خادم استخراج مستقبلًا، قواعد الحماية من SSRF وCORS وتحديد
-  المعدل موثقة كمتطلبات إلزامية في [`SECURITY.md`](SECURITY.md) — قائمة
-  مضيفين للمنصات الثماني فقط، وحظر العناوين الخاصة/الداخلية مع إعادة الفحص
-  عند كل إعادة توجيه، وحدود زمن وحجم، وCORS لأصل الموقع فقط.
+- لا يطلب الموقع بيانات تسجيل الدخول إلى حسابات المنصات.
+- يقتصر الاستخدام المقصود على المحتوى العام الذي يملك المستخدم حق الوصول إليه وتنزيله.
+- سجل الروابط مؤقت في `sessionStorage`، بحد أقصى 10 عناصر، وينتهي مع جلسة التبويب.
+- لا يحتفظ المشروع بملفات التنزيل في قاعدة بيانات.
+- يطبّق Worker التحقق من HTTPS وقوائم المضيفين المسموح بها والتحقق من التحويلات وحدود الطلبات وحجم البيانات.
+- تُضاف هيدرز أمنية عبر Worker وملف `_headers`.
+- لا توفر بيئة Workers تحققًا عامًا مباشرًا من عنوان IP الناتج عن DNS لكل اسم مضيف؛ راجع [SECURITY.md](SECURITY.md) لفهم حدود الحماية الحالية.
 
-## حالة GitHub وSupabase — بصدق
+للإبلاغ عن مشكلة أمنية حساسة، لا تنشر تفاصيل الاستغلال علنًا؛ تواصل مع مالك المشروع عبر قناة خاصة.
 
-- **GitHub:** هذا المصدر يُرفع إلى مستودع المالك `Vidoza-Web` عند توفره؛
-  إن كنت تقرأ هذا الملف داخل المستودع فالرفع تم. لا أسرار في المستودع —
-  `.env` و`node_modules` و`dist` مستبعدة دائمًا.
-- **Supabase:** غير مربوط حاليًا، وهو اختياري أصلًا لأن السجل مؤقت داخل
-  الجلسة ولا يحتاج قاعدة بيانات. ملفات `src/lib/supabase.ts` و
-  `supabase/migrations/` محفوظة كخيار مستقبلي فقط، واسم Supabase لا يظهر في
-  واجهة الموقع. إن رُبط يومًا، تُستخدم المفاتيح العامة فقط في الواجهة،
-  ومفتاح `service_role` لا يخرج من الخادم أبدًا.
+## حدود معروفة
 
-## التطوير
+- قد تتغير آليات المنصات أو صيغ صفحاتها، مما يؤثر على نجاح الاستخراج.
+- المحتوى الخاص أو المحمي أو الذي يتطلب تسجيل دخول غير مضمون الدعم.
+- قد تنتهي روابط CDN المؤقتة؛ أعد تحليل الرابط قبل محاولة التنزيل مرة أخرى.
+- قد تتوفر مسارات الصوت والفيديو منفصلة، ولا يدمجها الموقع في ملف واحد.
+- ملفات Supabase اختيارية وليست جزءًا من تدفق التطبيق الأساسي حاليًا.
+- لا تُذكر نتائج بناء أو اختبارات آلية هنا إلا بعد تنفيذها على نسخة العمل ذاتها.
 
-تطوير **VANTOM**.
+## المساهمة
+
+1. أنشئ Fork للمستودع.
+2. أنشئ فرعًا مستقلًا لكل تغيير.
+3. حافظ على دعم RTL وإمكانية الوصول وتجربة الهاتف.
+4. اختبر التغيير محليًا قبل فتح Pull Request.
+5. وضّح أي تغيير يؤثر على API أو الأمان أو بيانات المستخدم.
+
+## الترخيص
+
+لا يوجد ملف ترخيص مستقل في المستودع حاليًا. لا تفترض أن المشروع مرخّص للاستخدام أو إعادة التوزيع قبل إضافة ترخيص صريح.
+
+---
+
+<div align="center">
+
+**Vidoza Web** · Built with care by **VANTOM**
+
+</div>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
 import { analyse, extractionBackendConfigured, type AnalysisResult } from './lib/extraction'
 import PlatformIcon from './components/PlatformIcon'
@@ -86,6 +86,35 @@ export default function App() {
       setNotice('المتصفح منع قراءة الحافظة. الصق الرابط يدويًا في الحقل.')
     }
   }
+
+  const lastAutoUrl = useRef<string | null>(null)
+
+  /** Automatic analysis: pasting or typing a supported link starts analysis
+   *  on its own (debounced), no button press needed. Same link never runs
+   *  twice in a row; invalid/unsupported input gets a clear Arabic notice. */
+  useEffect(() => {
+    const text = input.trim()
+    if (!text) {
+      lastAutoUrl.current = null
+      return
+    }
+    const timer = setTimeout(() => {
+      if (!urls.length) {
+        if (text.length >= 8) setNotice('الصق رابط فيديو أو صورة من أي منصة مدعومة الأول.')
+        return
+      }
+      if (!detected) {
+        setNotice('الرابط ده مش من المنصات الثمانية المدعومة. تأكد من الرابط وجرّب تاني.')
+        return
+      }
+      const url = normaliseUrl(urls[0])
+      if (lastAutoUrl.current === url) return
+      lastAutoUrl.current = url
+      void onAnalyse()
+    }, 600)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input])
 
   async function onAnalyse() {
     if (busy) return

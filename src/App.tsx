@@ -1,0 +1,453 @@
+import { useMemo, useState } from 'react'
+import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
+import { analyse, extractionBackendConfigured, type AnalysisResult } from './lib/extraction'
+
+const HISTORY_KEY = 'vidoza-session-history'
+
+interface SessionEntry { url: string; platform: string }
+
+/** Temporary session-only history: sessionStorage, auto-deleted when the tab
+ *  closes. Nothing is stored permanently, to save storage space. */
+function loadSessionHistory(): SessionEntry[] {
+  try {
+    const raw = sessionStorage.getItem(HISTORY_KEY)
+    const parsed = raw ? (JSON.parse(raw) as SessionEntry[]) : []
+    return Array.isArray(parsed) ? parsed.slice(0, 10) : []
+  } catch {
+    return []
+  }
+}
+
+function pushSessionHistory(entry: SessionEntry): SessionEntry[] {
+  const next = [entry, ...loadSessionHistory().filter((e) => e.url !== entry.url)].slice(0, 10)
+  try {
+    sessionStorage.setItem(HISTORY_KEY, JSON.stringify(next))
+  } catch {
+    /* storage unavailable: history simply is not kept */
+  }
+  return next
+}
+
+const STAGES = ['فحص الرابط', 'التعرف على المحتوى', 'استخراج الوسائط', 'تجهيز خيارات التنزيل']
+type Mode = 'video' | 'audio' | 'both'
+
+function Logo() {
+  return (
+    <span className="flex items-center gap-3">
+      <img src="/icon.png" alt="أيقونة Vidoza" width={259} height={276} className="aspect-[259/276] h-11 w-auto rounded-2xl object-cover shadow-raise" />
+      <span dir="ltr" className="text-2xl font-black tracking-tight">
+        Vido<span className="text-brandlight">za</span>
+      </span>
+    </span>
+  )
+}
+
+function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
+  return (
+    <div
+      className={`chip flex flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center ${
+        active ? 'border-brand bg-card shadow-glow' : 'border-line/60 bg-card/70 shadow-raise'
+      }`}
+    >
+      <span
+        className={`flex h-12 w-12 items-center justify-center rounded-full text-lg font-black ${
+          active ? 'btn-brand text-white' : 'bg-ink2 text-muted shadow-sink'
+        }`}
+        aria-hidden
+      >
+        {p.nameEn.slice(0, 1)}
+      </span>
+      <span className="text-sm font-bold">{p.nameAr}</span>
+      <span className="text-xs text-faint">{p.hint}</span>
+    </div>
+  )
+}
+
+export default function App() {
+  const [input, setInput] = useState('')
+  const [stage, setStage] = useState(-1)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [result, setResult] = useState<AnalysisResult | null>(null)
+  const [mode, setMode] = useState<Mode>('video')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [history, setHistory] = useState<SessionEntry[]>(() => loadSessionHistory())
+
+  const urls = useMemo(() => extractUrls(input), [input])
+  const detected = useMemo(() => (urls[0] ? detectPlatform(urls[0]) : null), [urls])
+
+  async function pasteFromClipboard() {
+    try {
+      const text = await navigator.clipboard.readText()
+      if (text) setInput(text)
+      else setNotice('الحافظة فاضية. انسخ رابط الأول وبعدين الصقه هنا.')
+    } catch {
+      setNotice('المتصفح منع قراءة الحافظة. الصق الرابط يدويًا في الحقل.')
+    }
+  }
+
+  async function onAnalyse() {
+    if (busy) return
+    setNotice(null)
+    setResult(null)
+    if (!urls.length) {
+      setNotice('الصق رابط فيديو أو صورة من أي منصة مدعومة الأول.')
+      return
+    }
+    if (!detected) {
+      setNotice('الرابط ده مش من المنصات الثمانية المدعومة. تأكد من الرابط وجرّب تاني.')
+      return
+    }
+    const url = normaliseUrl(urls[0])
+    setStage(0)
+    setBusy(true)
+    setHistory(pushSessionHistory({ url, platform: detected.nameAr }))
+    const outcome = await analyse(url).finally(() => setBusy(false))
+    if (outcome.status === 'ok') {
+      setStage(3)
+      setResult(outcome.result)
+      setSelected(new Set(outcome.result.items.map((i) => i.id)))
+    } else if (outcome.status === 'backend-required') {
+      setStage(1)
+      setNotice(
+        `اتعرفنا على الرابط: ${detected.nameAr}. استخراج الوسائط من المتصفح مباشرة مش متاح لأن المنصات بتمنعه، ` +
+          'فالتنزيل الفعلي بيتم من تطبيق Vidoza على أندرويد، أو من خادم الاستخراج لما يتربط بالموقع. ' +
+          'مفيش تنزيل وهمي هنا.',
+      )
+    } else {
+      setStage(-1)
+      setNotice(outcome.messageAr)
+    }
+  }
+
+  return (
+    <div className="relative min-h-screen overflow-hidden bg-ink font-tajawal">
+      <div className="disc" style={{ width: '52vw', height: '52vw', top: '-22vw', insetInlineStart: '-18vw' }} />
+      <div className="disc" style={{ width: '20vw', height: '20vw', top: '16%', insetInlineEnd: '-9vw' }} />
+      <div className="disc" style={{ width: '42vw', height: '42vw', bottom: '-24vw', insetInlineStart: '-16vw' }} />
+      <div className="disc" style={{ width: '62vw', height: '62vw', bottom: '-38vw', insetInlineEnd: '-24vw' }} />
+
+      <div className="relative mx-auto w-full max-w-6xl px-5">
+        <header className="flex items-center justify-between py-6">
+          <Logo />
+          <nav className="hidden items-center gap-7 text-sm font-medium text-muted md:flex" aria-label="أقسام الموقع">
+            <a className="hover:text-white" href="#tool">الأداة</a>
+            <a className="hover:text-white" href="#platforms">المنصات</a>
+            <a className="hover:text-white" href="#features">المميزات</a>
+            <a className="hover:text-white" href="#faq">الأسئلة</a>
+          </nav>
+          <a href="#app" className="btn-brand rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
+            حمّل التطبيق
+          </a>
+        </header>
+
+        <main>
+          <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
+            <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
+              الصق الرابط، وخلّي <span dir="ltr">Vido<span className="text-brandlight">za</span></span> يتعرف عليه
+            </h1>
+            <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-muted">
+              فيديو وصور وصوت من 8 منصات، باكتشاف تلقائي للمنصة وجودات حقيقية
+              واختيار فيديو أو صوت أو الاثنين، من غير تسجيل دخول.
+            </p>
+
+            <div className="mx-auto mt-10 max-w-3xl rounded-[28px] border border-line/70 bg-card/90 p-4 shadow-raise backdrop-blur md:p-6">
+              <label htmlFor="link" className="mb-3 block text-start text-sm font-bold text-muted">
+                رابط الفيديو أو الصورة
+              </label>
+              <div className="flex flex-col gap-3 md:flex-row">
+                <div className="relative flex-1">
+                  <input
+                    id="link"
+                    dir="ltr"
+                    value={input}
+                    maxLength={4096}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder="https://…"
+                    className="w-full rounded-2xl bg-field px-4 py-4 text-left text-base text-white shadow-sink placeholder:text-faint"
+                  />
+                  {input && (
+                    <button
+                      type="button"
+                      aria-label="مسح الرابط"
+                      onClick={() => { setInput(''); setNotice(null); setResult(null); setStage(-1) }}
+                      className="absolute end-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-ink2 text-muted hover:text-white"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+                <button type="button" onClick={pasteFromClipboard} className="rounded-2xl border border-line bg-ink2 px-6 py-4 font-bold text-white shadow-raise">
+                  الصق الرابط
+                </button>
+                <button type="button" onClick={onAnalyse} disabled={busy} className="btn-brand rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">
+                  {busy ? 'جاري التحليل…' : 'تحليل الرابط'}
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-3 text-start text-sm">
+                {detected ? (
+                  <span className="rounded-full border border-brand/60 bg-ink2 px-4 py-1.5 font-bold">
+                    المنصة المكتشفة: <span className="text-brandlight">{detected.nameAr}</span>
+                  </span>
+                ) : (
+                  <span className="text-faint">المنصة هتتكتشف تلقائيًا أول ما تلصق الرابط.</span>
+                )}
+                {urls.length > 1 && <span className="text-muted">لقينا {urls.length} روابط، هنحلل الأول.</span>}
+                <span className="text-faint">السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.</span>
+              </div>
+
+              {history.length > 0 && (
+                <div className="mt-4 text-start">
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-muted">
+                    آخر روابط في الجلسة دي
+                    <span className="text-xs font-medium text-faint">مؤقت، بيتمسح تلقائيًا عند قفل الصفحة توفيرًا للمساحة</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try { sessionStorage.removeItem(HISTORY_KEY) } catch { /* ignore */ }
+                        setHistory([])
+                      }}
+                      className="rounded-full border border-line px-3 py-1 text-xs font-bold text-muted hover:text-white"
+                    >
+                      مسح السجل
+                    </button>
+                  </p>
+                  <ul className="mt-2 space-y-1.5">
+                    {history.map((h) => (
+                      <li key={h.url}>
+                        <button
+                          type="button"
+                          onClick={() => setInput(h.url)}
+                          className="w-full truncate rounded-xl bg-field px-3 py-2 text-start text-sm text-muted shadow-sink hover:text-white"
+                        >
+                          <span className="font-bold text-brandlight">{h.platform}</span>
+                          <span dir="ltr" className="ms-2">{h.url}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {stage >= 0 && (
+                <ol className="mt-6 grid grid-cols-2 gap-2 text-start md:grid-cols-4" aria-label="مراحل التحليل">
+                  {STAGES.map((s, i) => (
+                    <li
+                      key={s}
+                      className={`rounded-2xl px-3 py-2.5 text-sm font-bold ${
+                        i <= stage ? 'bg-ink2 text-white shadow-sink' : 'bg-field/60 text-faint'
+                      }`}
+                    >
+                      <span className={i <= stage ? 'text-brandlight' : ''}>{i + 1}. </span>
+                      {s}
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              {notice && (
+                <p role="status" className="mt-5 rounded-2xl border border-brand/50 bg-field px-4 py-3 text-start leading-relaxed text-muted">
+                  {notice}
+                </p>
+              )}
+
+              {result && (
+                <div className="mt-6 space-y-5 text-start">
+                  <div className="rounded-3xl bg-ink2 p-5 shadow-sink">
+                    <h2 className="font-black">المصدر</h2>
+                    <p className="mt-1 text-muted">
+                      {result.account ?? 'حساب غير معروف'} — {PLATFORMS.find((p) => p.id === result.platform)?.nameAr}
+                    </p>
+                    <h2 className="mt-4 font-black">المحتوى</h2>
+                    <p className="mt-1 text-muted">
+                      {result.title ?? 'من غير عنوان'} — {result.items.length} عنصر
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="font-black">العناصر</h2>
+                      <button
+                        type="button"
+                        className="text-sm font-bold text-brandlight"
+                        onClick={() =>
+                          setSelected(
+                            selected.size === result.items.length
+                              ? new Set()
+                              : new Set(result.items.map((i) => i.id)),
+                          )
+                        }
+                      >
+                        {selected.size === result.items.length ? 'إلغاء تحديد الكل' : 'تحديد الكل'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3 md:grid-cols-4">
+                      {result.items.map((item) => (
+                        <label key={item.id} className="cursor-pointer rounded-3xl bg-ink2 p-3 shadow-raise">
+                          {item.thumbnailUrl ? (
+                            <img src={item.thumbnailUrl} alt="" width={600} height={600} loading="lazy" className="aspect-square w-full rounded-2xl object-cover" />
+                          ) : (
+                            <span className="flex aspect-square w-full items-center justify-center rounded-2xl bg-field font-black text-faint">
+                              {item.position + 1}
+                            </span>
+                          )}
+                          <span className="mt-2 flex items-center gap-2 text-sm font-bold">
+                            <input
+                              type="checkbox"
+                              checked={selected.has(item.id)}
+                              onChange={() => {
+                                const next = new Set(selected)
+                                if (next.has(item.id)) next.delete(item.id)
+                                else next.add(item.id)
+                                setSelected(next)
+                              }}
+                            />
+                            {item.isVideo ? 'فيديو' : 'صورة'} {item.position + 1}
+                          </span>
+                          {item.variants.length > 0 && (
+                            <span className="mt-1 block text-xs text-faint">
+                              الجودات: {item.variants.map((v) => v.label).join('، ')}
+                            </span>
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-3xl bg-ink2 p-5 shadow-sink">
+                    <h2 className="font-black">التنزيل</h2>
+                    <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="نوع التنزيل">
+                      {([['video', 'فيديو فقط'], ['audio', 'صوت فقط'], ['both', 'الاثنان معًا']] as [Mode, string][]).map(
+                        ([m, label]) => (
+                          <button
+                            key={m}
+                            type="button"
+                            role="radio"
+                            aria-checked={mode === m}
+                            onClick={() => setMode(m)}
+                            className={`rounded-2xl px-3 py-3 font-bold ${
+                              mode === m ? 'btn-brand text-white shadow-glow' : 'bg-field text-muted shadow-sink'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <p className="mt-3 text-sm text-faint">
+                      التنزيل بيتم من روابط الخادم مباشرة بعد ربطه. الواجهة جاهزة، ومفيش نتيجة وهمية.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section id="platforms" className="pb-16">
+            <h2 className="text-center text-3xl font-black">8 منصات، محرك مستقل لكل منصة</h2>
+            <p className="mx-auto mt-3 max-w-2xl text-center leading-relaxed text-muted">
+              إصلاح أي منصة ما بيأثرش على الباقي، وده نفس مبدأ Platform Engine في التطبيق.
+            </p>
+            <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
+              {PLATFORMS.map((p) => (
+                <PlatformMark key={p.id} p={p} active={detected?.id === p.id} />
+              ))}
+            </div>
+          </section>
+
+          <section id="features" className="pb-16">
+            <h2 className="text-center text-3xl font-black">ليه Vidoza؟</h2>
+            <div className="mt-8 grid gap-4 md:grid-cols-3">
+              {[
+                ['اكتشاف تلقائي', 'الصق أو شارك الرابط، والبرنامج يتعرف على المنصة ويبدأ لوحده من غير ما تختار تبويب.'],
+                ['جودات حقيقية', 'الدقة والحجم والترميز زي ما المصدر بيقدمهم فعلًا، والحجم التقديري مكتوب عليه تقديري.'],
+                ['منشورات متعددة', 'كل الصور والفيديوهات في المنشور الواحد بترتيبها الأصلي، حدد اللي عايزه أو نزّل الكل.'],
+                ['فيديو وصوت', 'نزّل الفيديو بصوته، أو الصوت لوحده M4A، أو الاثنين معًا، حتى من منشور متعدد.'],
+                ['من غير تسجيل دخول', 'المحتوى العام بس، من غير ما تدي البرنامج حسابك أو كلمة سرك أبدًا.'],
+                ['تشخيص واضح', 'لو رابط وقف، هتعرف السبب بالعربي والخطوة الجاية، مش رسالة فشل عامة.'],
+              ].map(([title, body]) => (
+                <article key={title} className="chip rounded-[26px] border border-line/60 bg-card/85 p-6 shadow-raise">
+                  <h3 className="text-lg font-black">{title}</h3>
+                  <p className="mt-2 leading-relaxed text-muted">{body}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section className="pb-16">
+            <h2 className="text-center text-3xl font-black">بيشتغل إزاي؟</h2>
+            <ol className="mx-auto mt-8 grid max-w-4xl gap-4 md:grid-cols-3">
+              {[
+                ['انسخ الرابط', 'من أي منصة من الثمانية، أو حتى من نص طويل فيه الرابط.'],
+                ['الصقه هنا', 'المنصة بتتكتشف تلقائيًا ومراحل التحليل باينة قدامك.'],
+                ['اختر ونزّل', 'الجودة ونوع التنزيل والعناصر، من التطبيق دلوقتي ومن الموقع بعد ربط الخادم.'],
+              ].map(([title, body], i) => (
+                <li key={title} className="rounded-[26px] bg-card/85 p-6 shadow-raise">
+                  <span className="btn-brand flex h-10 w-10 items-center justify-center rounded-full font-black text-white">{i + 1}</span>
+                  <h3 className="mt-4 font-black">{title}</h3>
+                  <p className="mt-1 leading-relaxed text-muted">{body}</p>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          <section id="app" className="pb-16">
+            <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
+              <img src="/icon.png" alt="أيقونة تطبيق Vidoza" width={259} height={276} className="aspect-[259/276] h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+              <div className="flex-1">
+                <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
+                <p className="mt-2 leading-relaxed text-muted">
+                  الزر العائم، التقاط الحافظة، مدير تنزيلات بيستعيد مهامه، معاينة بصوت،
+                  وتنزيل فعلي من المنصات الثمانية. الموقع واجهة واكتشاف روابط،
+                  والاستخراج الكامل محتاج محركات التطبيق أو خادم مربوط.
+                </p>
+                <p className="mt-3 text-sm font-bold text-faint">
+                  حالة خادم استخراج الموقع: {extractionBackendConfigured ? 'مربوط' : 'لسه مش مربوط'}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section id="faq" className="pb-20">
+            <h2 className="text-center text-3xl font-black">أسئلة سريعة</h2>
+            <div className="mx-auto mt-8 max-w-3xl space-y-3">
+              {[
+                ['الموقع بينزّل فعلًا؟', 'الموقع بيكتشف المنصة وبيعرض الواجهة كاملة. التنزيل الفعلي من المتصفح ممنوع من أغلب المنصات، فبيتم من التطبيق أو من خادم استخراج يتربط بالموقع. مش هنعرض تنزيل وهمي على إنه حقيقي.'],
+                ['محتاج أسجل دخول؟', 'لا. المحتوى العام بس، ومفيش طلب كلمة سر أو حساب في أي خطوة.'],
+                ['إيه المنصات المدعومة؟', 'إنستجرام، فيسبوك، إكس، بينترست، ثريدز، تيك توك، يوتيوب، وسناب شات.'],
+                ['بياناتي بتتخزن فين؟', 'مفيش تخزين دائم عندنا لا لسجل ولا لملفات، توفيرًا للمساحة. سجل الروابط مؤقت في جلستك بس وبيتمسح تلقائيًا أول ما تقفل الصفحة.'],
+              ].map(([q, a]) => (
+                <details key={q} className="rounded-3xl bg-card/85 p-5 shadow-raise">
+                  <summary className="cursor-pointer font-black">{q}</summary>
+                  <p className="mt-2 leading-relaxed text-muted">{a}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+        </main>
+
+        <footer className="border-t border-line/60 py-10 text-center">
+          <div className="flex justify-center"><Logo /></div>
+          <p className="mt-4 text-sm text-faint">نزّل المحتوى العام اللي ليك حق تنزيله، واحترم حقوق أصحابه.</p>
+          <p className="mt-4 flex items-center justify-center gap-5 text-sm font-bold">
+            <a href="/privacy" className="text-muted hover:text-white hover:underline">سياسة الخصوصية</a>
+            <a href="/terms" className="text-muted hover:text-white hover:underline">شروط الاستخدام</a>
+          </p>
+          <p className="mt-6 text-xs text-faint">تطوير</p>
+          <a
+            href="https://www.facebook.com/share/1DmMKQmwLF/"
+            target="_blank"
+            rel="noopener noreferrer"
+            dir="ltr"
+            className="text-xl font-black text-brandlight hover:underline"
+          >
+            VANTOM
+          </a>
+        </footer>
+      </div>
+    </div>
+  )
+}

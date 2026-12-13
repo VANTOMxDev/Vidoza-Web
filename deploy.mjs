@@ -1,0 +1,100 @@
+// Deploy dist/ to Cloudflare Pages project vidoza-web via the connector CLI.
+// Usage: npm run build && node deploy.mjs
+//
+// Hard-won lessons (2026-12-13):
+// 1. A single CLI argument cannot exceed ~128 KB (E2BIG), and the execute
+//    sandbox can only reach api.cloudflare.com. NEVER fetch the JS bundle
+//    from a URL inside the sandbox: the error JSON came back and was uploaded
+//    AS the JS file (204 bytes) -> blank page while everything returned 200.
+// 2. So: two phases. Phase A uploads all non-JS assets inline (base64).
+//    Phase B sends the JS bundle gzip+base64 (~69 KB), inflates it inside
+//    the sandbox with DecompressionStream, uploads it, then creates the
+//    deployment.
+// 3. _worker.js and _headers must be separate form parts in the deployment
+//    request or uses_functions stays false and security headers disappear.
+// 4. Asset store dedupes by hash with no delete: JS bytes get a deterministic
+//    build stamp so a corrupt asset under an old hash is never reused.
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import zlib from 'node:zlib'
+import { execFileSync } from 'node:child_process'
+
+function walk(d) {
+  return fs.readdirSync(d, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])
+}
+const manifest = {}, contents = {}
+let jsRel = null
+for (const f of walk('dist')) {
+  const rel = '/' + path.relative('dist', f)
+  let buf = fs.readFileSync(f)
+  if (rel.startsWith('/assets/') && rel.endsWith('.js')) {
+    jsRel = rel
+    const stamp = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)
+    buf = Buffer.concat([buf, Buffer.from(`\n/*vidoza-build:${stamp}*/\n`)])
+  }
+  contents[rel] = buf
+  const b64 = buf.toString('base64')
+  manifest[rel] = crypto.createHash('sha256').update(b64 + path.extname(f).slice(1)).digest('hex').slice(0, 32)
+}
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
+const smallPayload = Object.entries(manifest)
+  .filter(([rel]) => rel !== jsRel)
+  .map(([rel, hash]) => ({ key: hash, value: contents[rel].toString('base64'), metadata: { contentType: types[path.extname(rel)] || 'application/octet-stream' }, base64: true }))
+const jsGzB64 = zlib.gzipSync(contents[jsRel], { level: 9 }).toString('base64')
+const worker = fs.readFileSync('dist/_worker.js', 'utf8')
+const headersFile = fs.readFileSync('dist/_headers', 'utf8')
+
+function runExecute(code, label) {
+  const arg = JSON.stringify({ code })
+  if (arg.length > 120000) throw new Error(`${label} argument too large: ${arg.length}`)
+  const out = execFileSync('/opt/hatch/bin/cloudflare', ['execute', '--arguments-json', arg], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+  console.log(label, out.slice(0, 2000))
+  return out
+}
+
+const phaseA = `async () => {
+  const manifest=${JSON.stringify(manifest)};
+  const payload=${JSON.stringify(smallPayload)};
+  const tok=await cloudflare.request({method:"GET",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/upload-token\`});
+  const H={Authorization:"Bearer "+tok.result.jwt,"Content-Type":"application/json"};
+  const cm=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/check-missing",{method:"POST",headers:H,body:JSON.stringify({hashes:Object.values(manifest)})})).json();
+  const missing=cm.result||[];
+  const toUpload=payload.filter(p=>missing.includes(p.key));
+  if(toUpload.length){
+    const up=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/upload",{method:"POST",headers:H,body:JSON.stringify(toUpload)})).json();
+    if(!up.success) return {error:"upload-small",details:up.errors};
+  }
+  return {phase:"A",uploadedSmall:toUpload.length,missingCount:missing.length};
+}`
+runExecute(phaseA, 'phaseA')
+
+const phaseB = `async () => {
+  const manifest=${JSON.stringify(manifest)};
+  const jsKey=${JSON.stringify(manifest[jsRel])};
+  const jsGzB64=${JSON.stringify(jsGzB64)};
+  const jsLen=${contents[jsRel].length};
+  const tok=await cloudflare.request({method:"GET",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/upload-token\`});
+  const H={Authorization:"Bearer "+tok.result.jwt,"Content-Type":"application/json"};
+  const cm=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/check-missing",{method:"POST",headers:H,body:JSON.stringify({hashes:[jsKey]})})).json();
+  const missing=cm.result||[];
+  if(missing.includes(jsKey)){
+    const gz=Uint8Array.from(atob(jsGzB64),c=>c.charCodeAt(0));
+    const stream=new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const buf=new Uint8Array(await new Response(stream).arrayBuffer());
+    if(buf.length!==jsLen) return {error:"js-length-mismatch",got:buf.length,want:jsLen};
+    let bin=""; for(let i=0;i<buf.length;i+=32768) bin+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));
+    const up=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/upload",{method:"POST",headers:H,body:JSON.stringify([{key:jsKey,value:btoa(bin),metadata:{contentType:"text/javascript; charset=utf-8"},base64:true}])})).json();
+    if(!up.success) return {error:"upload-js",details:up.errors};
+  }
+  await fetch("https://api.cloudflare.com/client/v4/pages/assets/upsert-hashes",{method:"POST",headers:H,body:JSON.stringify({hashes:Object.values(manifest)})});
+  const form=new FormData();
+  form.append("manifest",JSON.stringify(manifest));
+  form.append("branch","main");
+  form.append("_worker.js",new Blob([${JSON.stringify(worker)}],{type:"application/javascript+module"}),"_worker.js");
+  form.append("_headers",new Blob([${JSON.stringify(headersFile)}],{type:"text/plain"}),"_headers");
+  const dep=await cloudflare.request({method:"POST",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/deployments\`,body:form});
+  return {phase:"B",jsUploaded:missing.includes(jsKey),deploymentId:dep.result.id,url:dep.result.url};
+}`
+runExecute(phaseB, 'phaseB')

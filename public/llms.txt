@@ -1,0 +1,9 @@
+# Vidoza
+
+> Vidoza — موقع عربي لاكتشاف منصة أي رابط فيديو أو صورة تلقائيًا من 8 منصات (Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube, Snapchat)، مع اختيار الجودة ونوع التنزيل. السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.
+
+## الروابط
+
+- [الصفحة الرئيسية](https://vidoza-web.pages.dev/): الصق الرابط، اكتشف المنصة، واختر الجودة ونوع التنزيل
+- [خريطة الموقع](https://vidoza-web.pages.dev/sitemap.xml): sitemap.xml
+- [robots.txt](https://vidoza-web.pages.dev/robots.txt): تعليمات محركات البحث

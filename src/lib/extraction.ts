@@ -1,0 +1,130 @@
+import type { PlatformId } from './platforms'
+
+/**
+ * Typed client for the future backend extraction API.
+ *
+ * Why a backend is required: most platforms block browser-side extraction
+ * (CORS, login walls, signed CDN URLs). The Android app runs its own
+ * per-platform engines on-device; the website needs the same engines behind
+ * an API. Until VITE_EXTRACTION_API_URL is set, analyse() reports that
+ * honestly instead of simulating a result.
+ */
+
+export interface MediaVariant {
+  label: string
+  width?: number
+  height?: number
+  codec?: string
+  sizeBytes?: number
+  sizeEstimated?: boolean
+  url: string
+  audioUrl?: string
+}
+
+export interface MediaItem {
+  id: string
+  position: number
+  isVideo: boolean
+  thumbnailUrl?: string
+  variants: MediaVariant[]
+}
+
+export interface AnalysisResult {
+  platform: PlatformId
+  title?: string
+  account?: string
+  durationSeconds?: number
+  items: MediaItem[]
+}
+
+export type AnalyseOutcome =
+  | { status: 'ok'; result: AnalysisResult }
+  | { status: 'backend-required' }
+  | { status: 'error'; messageAr: string }
+
+const API_URL = (import.meta.env.VITE_EXTRACTION_API_URL as string | undefined)?.replace(/\/$/, '')
+
+export const extractionBackendConfigured = Boolean(API_URL)
+
+export async function analyse(url: string): Promise<AnalyseOutcome> {
+  if (!API_URL) return { status: 'backend-required' }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 30_000)
+  try {
+    const res = await fetch(`${API_URL}/analyse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+      signal: controller.signal,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    })
+    if (!res.ok) {
+      return { status: 'error', messageAr: 'تعذر تحليل الرابط من الخادم. جرّب مرة تانية أو استخدم التطبيق.' }
+    }
+    const result = sanitiseResult(await res.json())
+    if (!result) {
+      return { status: 'error', messageAr: 'رد خادم التحليل مش سليم. جرّب مرة تانية أو استخدم التطبيق.' }
+    }
+    return { status: 'ok', result }
+  } catch {
+    return { status: 'error', messageAr: 'تعذر الاتصال بخادم التحليل. تأكد من اتصالك وجرّب تاني.' }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Only https media URLs from the backend are ever rendered or linked. */
+function httpsUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 4096) return undefined
+  try {
+    const u = new URL(value)
+    return u.protocol === 'https:' ? u.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function sanitiseResult(raw: unknown): AnalysisResult | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.platform !== 'string' || !Array.isArray(r.items)) return null
+  const items: MediaItem[] = []
+  for (const entry of r.items.slice(0, 100)) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const variants: MediaVariant[] = []
+    if (Array.isArray(item.variants)) {
+      for (const v of item.variants.slice(0, 50)) {
+        if (!v || typeof v !== 'object') continue
+        const variant = v as Record<string, unknown>
+        const url = httpsUrl(variant.url)
+        if (!url || typeof variant.label !== 'string') continue
+        variants.push({
+          label: variant.label.slice(0, 64),
+          width: typeof variant.width === 'number' ? variant.width : undefined,
+          height: typeof variant.height === 'number' ? variant.height : undefined,
+          codec: typeof variant.codec === 'string' ? variant.codec.slice(0, 32) : undefined,
+          sizeBytes: typeof variant.sizeBytes === 'number' ? variant.sizeBytes : undefined,
+          sizeEstimated: variant.sizeEstimated === true,
+          url,
+          audioUrl: httpsUrl(variant.audioUrl),
+        })
+      }
+    }
+    items.push({
+      id: typeof item.id === 'string' ? item.id.slice(0, 128) : String(items.length),
+      position: typeof item.position === 'number' ? item.position : items.length,
+      isVideo: item.isVideo === true,
+      thumbnailUrl: httpsUrl(item.thumbnailUrl),
+      variants,
+    })
+  }
+  return {
+    platform: r.platform as PlatformId,
+    title: typeof r.title === 'string' ? r.title.slice(0, 300) : undefined,
+    account: typeof r.account === 'string' ? r.account.slice(0, 128) : undefined,
+    durationSeconds: typeof r.durationSeconds === 'number' ? r.durationSeconds : undefined,
+    items,
+  }
+}

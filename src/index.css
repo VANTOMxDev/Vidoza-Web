@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ink: #191b1f;
+  --card: #202126;
+  --field: #151619;
+  --brand: #c51d24;
+  --brand-dark: #951519;
+  --brand-light: #e52a30;
+  --muted: #a5a5aa;
+  --line: #373940;
+}
+
+html,
+body {
+  overflow-x: clip;
+  background: var(--ink);
+  color: #fff;
+  font-family: Tajawal, system-ui, sans-serif;
+}
+
+::selection {
+  background: var(--brand);
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-light);
+  outline-offset: 2px;
+}
+
+/* Decorative raised discs, same composition as the app background */
+.disc {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 32% 28%, #23242a 0%, #1e1f23 62%, #1b1c20 100%);
+  box-shadow:
+    18px 22px 44px rgba(0, 0, 0, 0.5),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.05);
+  pointer-events: none;
+}
+
+.btn-brand {
+  background: linear-gradient(135deg, var(--brand-light), var(--brand) 55%, var(--brand-dark));
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+.btn-brand:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+.btn-brand:active {
+  transform: translateY(1px);
+}
+
+.chip {
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.chip:hover {
+  transform: translateY(-2px);
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.rise {
+  animation: rise 0.55s ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise { animation: none; }
+  .btn-brand, .chip { transition: none; }
+}

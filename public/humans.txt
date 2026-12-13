@@ -1,0 +1,8 @@
+/* TEAM */
+Developer: VANTOM
+Site: https://vidoza-web.pages.dev/
+
+/* SITE */
+Name: Vidoza
+Description: Arabic video and audio downloader companion — platform detection for 8 platforms.
+Language: Arabic (RTL)

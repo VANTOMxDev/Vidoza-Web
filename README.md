@@ -30,7 +30,7 @@
 [**✨ المميزات**](#-المميزات) ·
 [**🔒 الخصوصية**](https://vidoza-web.pages.dev/privacy) ·
 [**📄 شروط الاستخدام**](https://vidoza-web.pages.dev/terms) ·
-[**🐞 الإبلاغ عن مشكلة**](https://github.com/vantom-404/Vidoza-Web/issues)
+[**🐞 الإبلاغ عن مشكلة**](https://github.com/VANTOMxDev/Vidoza-Web/issues)
 
 </div>
 
@@ -161,7 +161,7 @@ flowchart TD
 
 ```bash
 # 1) انسخ المستودع
-git clone https://github.com/vantom-404/Vidoza-Web.git
+git clone https://github.com/VANTOMxDev/Vidoza-Web.git
 cd Vidoza-Web
 
 # 2) ثبّت الاعتماديات
@@ -236,7 +236,7 @@ Vidoza-Web/
 1. اعمل **Fork** للمستودع وأنشئ فرعًا مستقلًا لكل تغيير.
 2. حافظ على دعم **RTL** وإمكانية الوصول وتجربة الهاتف وهوية Vidoza.
 3. اختبر التغيير محليًا قبل فتح **Pull Request**، ووضّح أثره على الخصوصية وتجربة الاستخدام.
-4. للإبلاغ عن مشكلة: [Issues](https://github.com/vantom-404/Vidoza-Web/issues)
+4. للإبلاغ عن مشكلة: [Issues](https://github.com/VANTOMxDev/Vidoza-Web/issues)
 
 ## 📄 الترخيص
 

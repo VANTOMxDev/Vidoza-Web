@@ -552,15 +552,70 @@ function facebookDashVariants(html) {
   return dedupeVariants(variants).sort((a, b) => (b.height || 0) - (a.height || 0))
 }
 
-async function extractFacebook(url) {
-  let page = null
-  for (const ua of [UA_FB_CRAWLER, UA_GOOGLEBOT]) {
-    page = await safeFetch(url, { headers: pageHeaders(ua), suffixes: ALL_PLATFORM_HOSTS, soft: true })
-    if (page && page.status < 400 &&
-        (page.text.includes('FBQualityLabel') || page.text.includes('og:video') ||
-         page.text.includes('og:image') || page.text.includes('hd_src'))) break
+function facebookPhotoItems(html, ogImage) {
+  // Public photo posts/albums embed "photo_image":{uri,height,width}
+  // blocks. Related posts further down the page embed their own, so keep
+  // only the cluster around the first occurrence of the og:image photo
+  // (the post's own cover), deduped by CDN filename id, page order kept.
+  const entries = []
+  const re = /"photo_image":\{"uri":"(https:[^"]+)","height":(\d+),"width":(\d+)\}/g
+  for (const m of html.matchAll(re)) {
+    const uri = unescapeHtml(m[1])
+    if (!/scontent|fbcdn/.test(uri)) continue
+    const id = uri.match(/\/(\d+)_\d+_\d+_n\./)?.[1] || uri
+    entries.push({ id, uri, width: Number(m[3]), height: Number(m[2]), index: m.index })
   }
-  if (!page || page.status >= 400) {
+  if (!entries.length) return []
+  const ogId = ogImage?.match(/\/(\d+)_\d+_\d+_n\./)?.[1]
+  const anchor = (ogId && entries.find((e) => e.id === ogId)) || entries[0]
+  const cluster = entries.filter(
+    (e) => e.index >= anchor.index - 60_000 && e.index <= anchor.index + 300_000)
+  const byId = new Map()
+  for (const e of cluster) {
+    const prev = byId.get(e.id)
+    if (!prev || e.width * e.height > prev.width * prev.height) byId.set(e.id, e)
+  }
+  return [...byId.values()]
+    .sort((a, b) => a.index - b.index)
+    .slice(0, 30)
+    .map((e, i) => ({
+      id: e.id, position: i, isVideo: false, thumbnailUrl: e.uri,
+      variants: [{ label: `${e.width}x${e.height}`, width: e.width, height: e.height, url: e.uri }],
+    }))
+}
+
+async function extractFacebook(url) {
+  // Facebook serves different pages per UA and per egress region: the
+  // crawler UA gets og tags, Googlebot often gets the full embedded JSON
+  // (photo_image blocks), and some regions get a login wall. Try all and
+  // keep the richest page instead of stopping at the first og:image.
+  let page = null
+  let bestScore = -1
+  const urlVariants = [url]
+  try {
+    const u = new URL(url)
+    if (u.hostname === 'www.facebook.com' || u.hostname === 'facebook.com') {
+      u.hostname = 'web.facebook.com'
+      urlVariants.push(u.toString())
+    }
+  } catch { /* keep original only */ }
+  for (const ua of [UA_GOOGLEBOT, UA_FB_CRAWLER, UA_DESKTOP]) {
+   for (const variantUrl of urlVariants) {
+    const candidate = await safeFetch(variantUrl, {
+      headers: pageHeaders(ua), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+    if (!candidate || candidate.status >= 400) continue
+    const t = candidate.text
+    const score =
+      (t.includes('FBQualityLabel') || t.includes('hd_src') ? 4 : 0) +
+      (t.includes('"photo_image"') ? 3 : 0) +
+      (t.includes('og:video') ? 2 : 0) +
+      (t.includes('og:image') ? 1 : 0)
+    if (score > bestScore) { page = candidate; bestScore = score }
+    if (bestScore >= 4) break
+   }
+   if (bestScore >= 4) break
+  }
+  if (!page) {
     throw err(502, 'تعذر فتح رابط فيسبوك. ممكن يكون المحتوى خاص أو اتحذف.')
   }
   const html = page.text
@@ -582,15 +637,47 @@ async function extractFacebook(url) {
     ogVideo && { label: 'فيديو', url: ogVideo },
   ].filter(Boolean))
   if (variants.length) {
-    return { platform: 'facebook', title, items: [
+    return { platform: 'facebook', title, account, items: [
       { id: '0', position: 0, isVideo: true, thumbnailUrl: ogImage, variants }] }
   }
+  const photos = facebookPhotoItems(html, ogImage)
+  if (photos.length) {
+    return { platform: 'facebook', title, account, items: photos }
+  }
+  // Embed fallback: datacenter egress often gets a login wall on the post
+  // page itself, but the official embed page still renders public photos.
+  const embed = await safeFetch(
+    'https://www.facebook.com/plugins/post.php?href=' +
+      encodeURIComponent(url) + '&show_text=true&width=500',
+    { headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+  if (embed && embed.status < 400) {
+    const seen = new Map()
+    for (const m of embed.text.matchAll(
+        /https:\/\/scontent[^"'\\\s]+/g)) {
+      const uri = unescapeHtml(m[0])
+      // t39.30808-1 / cp0 = profile pictures and avatars, never post media.
+      if (uri.includes('t39.30808-1') || uri.includes('cp0_')) continue
+      const id = uri.match(/\/(\d+)_\d+_\d+_n\./)?.[1]
+      if (!id) continue
+      const size = Number(uri.match(/ctp=[ps](\d+)x(\d+)/)?.[1] || 0)
+      const prev = seen.get(id)
+      if (!prev || size > prev.size) seen.set(id, { uri, size, index: m.index })
+    }
+    const items = [...seen.entries()]
+      .sort((a, b) => a[1].index - b[1].index)
+      .slice(0, 30)
+      .map(([id, e], i) => ({
+        id, position: i, isVideo: false, thumbnailUrl: e.uri,
+        variants: [{ label: 'صورة', url: e.uri }],
+      }))
+    if (items.length) return { platform: 'facebook', title, account, items }
+  }
   if (ogImage && /scontent|fbcdn/.test(ogImage)) {
-    return { platform: 'facebook', title, items: [
+    return { platform: 'facebook', title, account, items: [
       { id: '0', position: 0, isVideo: false, thumbnailUrl: ogImage,
         variants: [{ label: 'صورة', url: ogImage }] }] }
   }
-  throw err(422, 'تعذر استخراج وسائط من رابط فيسبوك ده. تأكد إن المحتوى عام (مش خاص أو داخل جروب مغلق) وجرّب تاني.')
+  throw err(422, 'تعذر استخراج وسائط من رابط فيسبوك ده. ممكن يكون المحتوى خاص أو داخل جروب مغلق، أو فيسبوك حاجب خادم الموقع مؤقتًا رغم إن المنشور عام. جرّب مرة تانية أو استخدم التطبيق.')
 }
 
 // ------------------------------------------------------------------------- X

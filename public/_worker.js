@@ -5,6 +5,7 @@
 // Handles:
 //   POST /api/analyse   {url} -> AnalysisResult | {errorAr}
 //   GET  /api/download  ?u=<media url>&name=<filename>&platform=<id>
+//   GET  /api/latest-app -> 302 to the newest GitHub release APK
 // Returns null for every other path so the caller can serve assets.
 //
 // Bundling into public/_worker.js: this file has NO imports, so it can be
@@ -1306,9 +1307,65 @@ const EXTRACTORS = {
   snapchat: extractSnapchat,
 }
 
+// ------------------------------------------------------- latest app release
+
+// The header "حمّل التطبيق" button points at /api/latest-app so it always
+// downloads the newest GitHub release APK with no manual link edit when a
+// new release is published. Asset names are versioned
+// (Vidoza-v1.0-vc28.apk), so /releases/latest/download/<name> cannot be
+// used; the GitHub API tells us the current asset name. The lookup is
+// cached briefly (in-isolate + Cache-Control) to respect GitHub's
+// unauthenticated rate limits, and any API failure falls back to the last
+// known release so the button never breaks.
+const LATEST_APP_FALLBACK =
+  'https://github.com/VANTOMxDev/Vidoza-Web/releases/download/v1.0-vc28/Vidoza-v1.0-vc28.apk'
+const LATEST_APP_CACHE_MS = 5 * 60 * 1000
+let latestAppCache = { url: null, at: 0, ttl: 0 }
+
+async function latestAppUrl() {
+  const now = Date.now()
+  if (latestAppCache.url && now - latestAppCache.at < latestAppCache.ttl) {
+    return latestAppCache.url
+  }
+  let url = LATEST_APP_FALLBACK
+  let ttl = 60 * 1000 // retry soon after a failed lookup
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    const res = await fetch(
+      'https://api.github.com/repos/VANTOMxDev/Vidoza-Web/releases/latest',
+      { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Vidoza-Web' },
+        signal: controller.signal })
+    clearTimeout(timer)
+    if (res.ok) {
+      const data = await res.json()
+      const apks = (Array.isArray(data.assets) ? data.assets : []).filter(
+        (a) => a && typeof a.name === 'string' && /\.apk$/i.test(a.name) &&
+          typeof a.browser_download_url === 'string' &&
+          a.browser_download_url.startsWith('https://github.com/'))
+      const asset = apks.find((a) => /vidoza/i.test(a.name)) || apks[0]
+      if (asset) { url = asset.browser_download_url; ttl = LATEST_APP_CACHE_MS }
+    }
+  } catch { /* fall back to the last known release */ }
+  latestAppCache = { url, at: now, ttl }
+  return url
+}
+
+async function handleLatestApp() {
+  const url = await latestAppUrl()
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: url,
+      'Cache-Control': 'public, max-age=300, s-maxage=300',
+    },
+  })
+}
+
 export async function handleApi(request, env) {
   const { pathname } = new URL(request.url)
-  if (pathname !== '/api/analyse' && pathname !== '/api/download') return null
+  if (pathname !== '/api/analyse' && pathname !== '/api/download' &&
+      pathname !== '/api/latest-app') return null
   try {
     const origin = corsOrigin(request)
     if (origin === '') throw err(403, 'الطلب ده مش مسموح من الموقع ده.')
@@ -1334,6 +1391,13 @@ export async function handleApi(request, env) {
       if (!result.items?.length) throw err(422, 'ملقيتش وسائط قابلة للتحميل في الرابط ده.')
       return jsonResponse(request, 200, result)
     }
+    if (pathname === '/api/latest-app') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        throw err(405, 'طريقة الطلب مش صحيحة.')
+      }
+      rateLimit(ip, 'latest-app', 30)
+      return await handleLatestApp()
+    }
     // /api/download
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       throw err(405, 'طريقة الطلب مش صحيحة.')
@@ -1351,8 +1415,8 @@ export async function handleApi(request, env) {
 // is the reliable path. No user URL is fetched here — assets only.
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; " +
-    "style-src-attr 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; " +
+    "default-src 'self'; script-src 'self'; style-src 'self'; " +
+    "style-src-attr 'unsafe-inline'; font-src 'self'; " +
     "img-src 'self' data: https:; connect-src 'self'; object-src 'none'; " +
     "base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
   'X-Content-Type-Options': 'nosniff',

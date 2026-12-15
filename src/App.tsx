@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
-import { analyse, downloadProxyUrl, extractionBackendConfigured, type AnalysisResult } from './lib/extraction'
+import { analyse, downloadProxyUrl, type AnalysisResult } from './lib/extraction'
 import PlatformIcon from './components/PlatformIcon'
 import { buildZip } from './lib/zip'
 
 const HISTORY_KEY = 'vidoza-session-history'
-const APP_DOWNLOAD_URL = 'https://github.com/VANTOMxDev/Vidoza-Web/releases/download/v1.0-vc26/Vidoza-v1.0-vc26.apk'
-const APP_RELEASE_URL = 'https://github.com/VANTOMxDev/Vidoza-Web/releases/tag/v1.0-vc26'
 
 interface SessionEntry { url: string; platform: string }
 
@@ -283,7 +281,7 @@ export default function App() {
             <a className="hover:text-white" href="#features">المميزات</a>
             <a className="hover:text-white" href="#faq">الأسئلة</a>
           </nav>
-          <a href={APP_DOWNLOAD_URL} className="btn-brand btn-float rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
+          <a href="/api/latest-app" className="btn-brand btn-float rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
             حمّل التطبيق
           </a>
         </header>
@@ -617,9 +615,6 @@ export default function App() {
                   وتنزيل فعلي من المنصات الثمانية. الموقع بيحلل وبينزّل من المتصفح، والتطبيق بيضيف الزر العائم ومدير التنزيلات ودمج الصوت تلقائيًا.
                 </p>
                 <div className="mt-4 flex flex-wrap gap-3">
-                  <a href={APP_DOWNLOAD_URL} className="btn-brand btn-float rounded-full px-6 py-3 font-black text-white shadow-glow">
-                    حمّل أحدث إصدار v1.0-vc26
-                  </a>
                   <a
                     href={urls[0] ? `intent://${urls[0].replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.vidoza.app;end` : '#tool'}
                     className="btn-brand rounded-full px-6 py-3 font-black text-white shadow-glow"
@@ -630,12 +625,6 @@ export default function App() {
                     جرّب من الموقع
                   </a>
                 </div>
-                <p className="mt-3 text-sm font-bold text-faint">
-                  <a href={APP_RELEASE_URL} target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline">تفاصيل إصدار v1.0-vc26 على GitHub</a>
-                </p>
-                <p className="mt-3 text-sm font-bold text-faint">
-                  حالة خادم استخراج الموقع: {extractionBackendConfigured ? 'مربوط وشغال' : 'لسه مش مربوط'}
-                </p>
               </div>
             </div>
           </section>

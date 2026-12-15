@@ -40,7 +40,7 @@ for (const f of walk('dist')) {
   const b64 = buf.toString('base64')
   manifest[rel] = crypto.createHash('sha256').update(b64 + path.extname(f).slice(1)).digest('hex').slice(0, 32)
 }
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.webp': 'image/webp', '.css': 'text/css; charset=utf-8' }
 const smallPayload = Object.entries(manifest)
   .filter(([rel]) => rel !== jsRel && rel !== '/_worker.js' && rel !== '/_headers')
   .map(([rel, hash]) => ({ key: hash, value: contents[rel].toString('base64'), metadata: { contentType: types[path.extname(rel)] || 'application/octet-stream' }, base64: true }))

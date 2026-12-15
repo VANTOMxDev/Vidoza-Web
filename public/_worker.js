@@ -793,6 +793,9 @@ async function extractX(rawUrl) {
 // ----------------------------------------------------------------- Pinterest
 
 async function extractPinterest(url) {
+  // Normalize share/feedback links to the canonical pin page.
+  const pinId = String(url).match(/\/pin\/(\d+)/)?.[1]
+  if (pinId) url = `https://www.pinterest.com/pin/${pinId}/`
   const page = await safeFetch(url, {
     headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
   if (!page || page.status >= 400) {
@@ -809,15 +812,40 @@ async function extractPinterest(url) {
     videoVariants.push({ label: `${m[1]}p`, height: Number(m[1]), codec: 'H.264', url: m[2] })
   }
   if (!videoVariants.length) {
+    // Current format: v1.pinimg.com/videos/iht/<codec>/<hash path>_<width>w.mp4
+    // expMp4 is the H.264+AAC progressive encode; other folders are HEVC/AV1.
+    const byHash = new Map()
+    for (const m of clean.matchAll(
+      /https:\/\/v1\.pinimg\.com\/videos\/iht\/[\w-]+\/((?:[0-9a-f]{2}\/){3}([0-9a-f]{32}))_(\d+)w(?:_t1)?\.mp4/g)) {
+      const entry = byHash.get(m[2]) || { path: m[1], widths: new Set(), count: 0 }
+      entry.widths.add(Number(m[3])); entry.count++
+      byHash.set(m[2], entry)
+    }
+    const main = [...byHash.values()].sort((a, b) => b.count - a.count)[0]
+    if (main) {
+      // expMp4 serves the standard width ladder up to the largest listed.
+      const maxW = Math.max(...main.widths)
+      for (const w of [720, 540, 360, 240].filter((x) => x <= maxW)) {
+        videoVariants.push({ label: `${w}w`, height: w, codec: 'H.264',
+          url: `https://v1.pinimg.com/videos/iht/expMp4/${main.path}_${w}w.mp4` })
+      }
+    }
+  }
+  if (!videoVariants.length) {
     const anyMp4 = clean.match(/https:\/\/(?:v1\.pinimg\.com|i\.pinimg\.com)\/videos\/[^"'\s]+\.mp4[^"'\s]*/)?.[0]
-    if (anyMp4 && clean.includes('"is_video":true')) {
+    if (anyMp4) {
       videoVariants.push({ label: 'فيديو', codec: 'H.264', url: anyMp4 })
     }
   }
   if (videoVariants.length) {
-    return { platform: 'pinterest', title, items: [
+    const items = [
       { id: '0', position: 0, isVideo: true, thumbnailUrl: ogImage,
-        variants: dedupeVariants(videoVariants).sort((a, b) => (b.height || 0) - (a.height || 0)) }] }
+        variants: dedupeVariants(videoVariants).sort((a, b) => (b.height || 0) - (a.height || 0)) }]
+    if (ogImage) {
+      items.push({ id: '1', position: 1, isVideo: false, thumbnailUrl: ogImage,
+        variants: [{ label: 'صورة الغلاف', url: ogImage.replace('/736x/', '/originals/') }] })
+    }
+    return { platform: 'pinterest', title, items }
   }
   // Image pins: images.orig, else first large sized pinimg -> /originals/.
   let orig = clean.match(/"orig"\s*:\s*\{[^}]*?"url"\s*:\s*"(https:\/\/i\.pinimg\.com\/originals\/[^"]+)"/)?.[1]

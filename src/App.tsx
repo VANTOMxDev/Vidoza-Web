@@ -6,6 +6,8 @@ import PlatformIcon from './components/PlatformIcon'
 import SocialIcon, { SOCIAL_META, type SocialId } from './components/SocialIcon'
 import { buildZip } from './lib/zip'
 import { DEFAULT_CONTENT, fetchContent, type SiteContent } from './lib/content'
+import { EN_HOME, LANG_KEY, PLATFORM_HINT_EN, STRINGS, initialLang, type Lang, type Strings } from './lib/i18n'
+import { registerServiceWorker, useInstallPrompt } from './lib/pwa'
 
 const HISTORY_KEY = 'vidoza-session-history'
 
@@ -33,13 +35,12 @@ function pushSessionHistory(entry: SessionEntry): SessionEntry[] {
   return next
 }
 
-const STAGES = ['فحص الرابط', 'التعرف على المحتوى', 'استخراج الوسائط', 'تجهيز خيارات التنزيل']
 type Mode = 'video' | 'audio' | 'both'
 
-function Logo({ float = true }: { float?: boolean }) {
+function Logo({ float = true, alt = 'أيقونة Vidoza' }: { float?: boolean; alt?: string }) {
   return (
     <span className="flex items-center gap-3">
-      <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt="أيقونة Vidoza" width={88} height={88} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
+      <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
       <span dir="ltr" className="text-2xl font-black tracking-tight">
         Vido<span className="text-brandlight">za</span>
       </span>
@@ -47,11 +48,11 @@ function Logo({ float = true }: { float?: boolean }) {
   )
 }
 
-function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
+function PlatformMark({ p, active, t, lang }: { p: Platform; active: boolean; t: Strings; lang: Lang }) {
   return (
     <a
       href={`/${p.id}`}
-      aria-label={`تنزيل ${p.nameAr} - دليل وخطوات`}
+      aria-label={t.guideAria(lang === 'en' ? p.nameEn : p.nameAr)}
       className={`chip flex flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center transition hover:border-brand/60 ${
         active ? 'border-brand bg-card shadow-glow' : 'border-line/60 bg-card/70 shadow-raise'
       }`}
@@ -64,8 +65,8 @@ function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
       >
         <PlatformIcon id={p.id} className="h-6 w-6" />
       </span>
-      <span className="text-sm font-bold">{p.nameAr}</span>
-      <span className="text-xs text-faint">{p.hint}</span>
+      <span className="text-sm font-bold">{lang === 'en' ? p.nameEn : p.nameAr}</span>
+      <span className="text-xs text-faint">{lang === 'en' ? PLATFORM_HINT_EN[p.id] : p.hint}</span>
     </a>
   )
 }
@@ -76,7 +77,7 @@ function PlatformMark({ p, active }: { p: Platform; active: boolean }) {
  *  even at the very top of the page); the pressed arrow lights up with
  *  a red glow in the site's brand colour. Compact on mobile, honours
  *  prefers-reduced-motion. */
-function ScrollArrows() {
+function ScrollArrows({ t }: { t: Strings }) {
   const [lit, setLit] = useState<'up' | 'down' | null>(null)
   const litTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(litTimer.current), [])
@@ -95,7 +96,7 @@ function ScrollArrows() {
     <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 sm:bottom-6 sm:right-6">
       <button
         type="button"
-        aria-label="الطلوع لأول الصفحة"
+        aria-label={t.scrollUp}
         className={btn('up')}
         onClick={() => {
           light('up')
@@ -109,7 +110,7 @@ function ScrollArrows() {
       </button>
       <button
         type="button"
-        aria-label="النزول بالصفحة"
+        aria-label={t.scrollDown}
         className={btn('down')}
         onClick={() => {
           light('down')
@@ -130,7 +131,7 @@ function ScrollArrows() {
  *  (inline + Range), true aspect ratio, never squashed. Combined
  *  (video+sound) variant preferred; separate-audio qualities preview
  *  muted with an honest note plus a separate audio preview. */
-function PreviewPlayer({ item, platform, sourceUrl }: { item: MediaItem; platform: string; sourceUrl?: string }) {
+function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; platform: string; sourceUrl?: string; t: Strings }) {
   const [failed, setFailed] = useState(false)
   const combined = item.variants.find((v) => !v.audioUrl)
   const variant = combined ?? item.variants[0]
@@ -141,7 +142,7 @@ function PreviewPlayer({ item, platform, sourceUrl }: { item: MediaItem; platfor
     <div className="overflow-hidden rounded-3xl bg-black shadow-raise">
       {failed ? (
         <div className="flex aspect-video w-full items-center justify-center px-6 text-center text-sm leading-relaxed text-muted">
-          المعاينة مش متاحة للرابط ده من المتصفح، لكن التنزيل شغال عادي من الأزرار تحت.
+          {t.previewUnavailable}
         </div>
       ) : (
         <video
@@ -157,8 +158,7 @@ function PreviewPlayer({ item, platform, sourceUrl }: { item: MediaItem; platfor
       )}
       <div className="space-y-2 bg-ink2 px-4 py-3">
         <p className="text-sm font-bold text-muted">
-          معاينة الفيديو {item.position + 1} — جودة {variant.label}
-          {separateAudio ? ' (الجودة دي صوتها منفصل، فالمعاينة من غير صوت)' : ''}
+          {t.previewOf(item.position + 1, variant.label, separateAudio)}
         </p>
         {variant.audioUrl && (
           <audio
@@ -166,7 +166,7 @@ function PreviewPlayer({ item, platform, sourceUrl }: { item: MediaItem; platfor
             preload="none"
             src={previewProxyUrl(variant.audioUrl, platform, sourceUrl)}
             className="w-full"
-            aria-label="معاينة الصوت"
+            aria-label={t.audioPreview}
           />
         )}
       </div>
@@ -201,7 +201,21 @@ export default function App() {
     void fetchContent().then((c) => { if (live) setContent(c) })
     return () => { live = false }
   }, [])
-  const home = content.home
+  const [lang, setLang] = useState<Lang>(() => initialLang())
+  const t = STRINGS[lang]
+  const installPrompt = useInstallPrompt()
+  useEffect(() => { registerServiceWorker() }, [])
+  useEffect(() => {
+    document.documentElement.lang = lang
+    document.documentElement.dir = lang === 'en' ? 'ltr' : 'rtl'
+    document.title =
+      lang === 'en'
+        ? 'Vidoza - Online Video Downloader for 8 Platforms'
+        : 'Vidoza - تنزيل الفيديو والصوت بسهولة'
+    try { localStorage.setItem(LANG_KEY, lang) } catch { /* ignore */ }
+  }, [lang])
+  // Dashboard-edited Arabic content applies in AR; EN uses built-in English.
+  const home = lang === 'en' ? EN_HOME : content.home
 
   const urls = useMemo(() => extractUrls(input), [input])
   const detected = useMemo(() => (urls[0] ? detectPlatform(urls[0]) : null), [urls])
@@ -222,9 +236,9 @@ export default function App() {
     try {
       const text = await navigator.clipboard.readText()
       if (text) setInput(text)
-      else setNotice('الحافظة فاضية. انسخ رابط الأول وبعدين الصقه هنا.')
+      else setNotice(t.clipboardEmpty)
     } catch {
-      setNotice('المتصفح منع قراءة الحافظة. الصق الرابط يدويًا في الحقل.')
+      setNotice(t.clipboardBlocked)
     }
   }
 
@@ -242,11 +256,11 @@ export default function App() {
     }
     const timer = setTimeout(() => {
       if (!urls.length) {
-        if (text.length >= 8) setNotice('الصق رابط فيديو أو صورة من أي منصة مدعومة الأول.')
+        if (text.length >= 8) setNotice(t.noticePasteFirst)
         return
       }
       if (!detected) {
-        setNotice('الرابط ده مش من المنصات الثمانية المدعومة. تأكد من الرابط وجرّب تاني.')
+        setNotice(t.noticeUnsupported)
         return
       }
       const url = normaliseUrl(urls[0])
@@ -262,11 +276,11 @@ export default function App() {
     setNotice(null)
     setResult(null)
     if (!urls.length) {
-      setNotice('الصق رابط فيديو أو صورة من أي منصة مدعومة الأول.')
+      setNotice(t.noticePasteFirst)
       return
     }
     if (!detected) {
-      setNotice('الرابط ده مش من المنصات الثمانية المدعومة. تأكد من الرابط وجرّب تاني.')
+      setNotice(t.noticeUnsupported)
       return
     }
     const url = normaliseUrl(urls[0])
@@ -283,14 +297,10 @@ export default function App() {
       setSelected(new Set(outcome.result.items.map((i) => i.id)))
     } else if (outcome.status === 'backend-required') {
       setStage(1)
-      setNotice(
-        `اتعرفنا على الرابط: ${detected.nameAr}. استخراج الوسائط من المتصفح مباشرة مش متاح لأن المنصات بتمنعه، ` +
-          'فالتنزيل الفعلي بيتم من تطبيق Vidoza على أندرويد، أو من خادم الاستخراج لما يتربط بالموقع. ' +
-          'مفيش تنزيل وهمي هنا.',
-      )
+      setNotice(t.backendRequired(lang === 'en' ? detected.nameEn : detected.nameAr))
     } else {
       setStage(-1)
-      setNotice(outcome.messageAr)
+      setNotice(t.serverError(outcome.messageAr))
     }
   }
 
@@ -307,18 +317,18 @@ export default function App() {
       const blob = await convertAudioToMp3(
         downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0]),
         (stage, ratio) => {
-          const label = stage === 'fetch' ? 'جاري جلب الصوت' : stage === 'decode' ? 'جاري فك الصوت' : 'جاري التحويل إلى MP3'
-          setMp3State(`${label}… ${Math.round(ratio * 100)}٪`)
+          const label = stage === 'fetch' ? t.mp3Fetch : stage === 'decode' ? t.mp3Decode : t.mp3Convert
+          setMp3State(`${label}… ${Math.round(ratio * 100)}${lang === 'en' ? '%' : '٪'}`)
         },
       )
       saveBlob(blob, `${base}.mp3`)
-      setMp3State('اتنزّل الصوت MP3 بنجاح.')
+      setMp3State(t.mp3Done)
     } catch {
       const a = document.createElement('a')
       a.href = downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0])
       a.download = `${base}.m4a`
       a.click()
-      setMp3State('تعذر تحويل الصوت إلى MP3، فاتنزّل بالصيغة الأصلية M4A.')
+      setMp3State(t.mp3Fallback)
     } finally {
       setMp3Busy(false)
     }
@@ -337,7 +347,7 @@ export default function App() {
       for (let idx = 0; idx < items.length; idx++) {
         const item = items[idx]
         const v = item.variants[0]
-        setZipState(`جاري تجهيز ZIP: عنصر ${idx + 1} من ${items.length}…`)
+        setZipState(t.zipPreparing(idx + 1, items.length))
         const ext = item.isVideo ? 'mp4' : 'jpg'
         try {
           const res = await fetch(downloadProxyUrl(v.url, result.platform, `item.${ext}`, urls[0]), { signal: ctrl.signal })
@@ -347,7 +357,7 @@ export default function App() {
             try {
               const mp3 = await convertAudioToMp3(
                 downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0]),
-                (_stage, ratio) => setZipState(`جاري تجهيز ZIP: تحويل صوت عنصر ${idx + 1} إلى MP3… ${Math.round(ratio * 100)}٪`),
+                (_stage, ratio) => setZipState(t.zipAudio(idx + 1, Math.round(ratio * 100))),
                 ctrl.signal,
               )
               entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.mp3`, data: new Uint8Array(await mp3.arrayBuffer()) })
@@ -359,19 +369,19 @@ export default function App() {
           }
         } catch {
           if (ctrl.signal.aborted) throw new Error('aborted')
-          failures.push(`عنصر ${item.position + 1}`)
+          failures.push(t.zipItem(item.position + 1))
         }
       }
-      if (!entries.length) { setZipState('تعذر تجهيز أي عنصر في ZIP. جرّب التنزيل الفردي أو التطبيق.'); return }
+      if (!entries.length) { setZipState(t.zipNone); return }
       const blob = buildZip(entries)
       const aEl = document.createElement('a')
       aEl.href = URL.createObjectURL(blob)
       aEl.download = `vidoza-${result.platform}.zip`
       aEl.click()
       setTimeout(() => URL.revokeObjectURL(aEl.href), 4000)
-      setZipState(failures.length ? `تم تنزيل ZIP، وفشل: ${failures.join('، ')}` : 'تم تنزيل ZIP بنجاح.')
+      setZipState(failures.length ? t.zipPartial(failures.join(lang === 'en' ? ', ' : '، ')) : t.zipDone)
     } catch {
-      setZipState('اتلغى تجهيز ZIP.')
+      setZipState(t.zipCancelled)
     } finally {
       zipAbort.current = null
     }
@@ -400,24 +410,53 @@ export default function App() {
 
       <div className="relative mx-auto w-full max-w-6xl px-5">
         <header className="flex flex-wrap items-center justify-between gap-y-3 py-6">
-          <Logo />
-          <nav className="order-3 flex w-full flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold text-muted md:order-none md:w-auto md:gap-7 md:font-medium" aria-label="أقسام الموقع">
-            <a className="hover:text-white" href="/">الرئيسية</a>
-            <a className="hover:text-white" href="#tool">الأداة</a>
-            <a className="hover:text-white" href="#platforms">المنصات</a>
-            <a className="hover:text-white" href="#features">المميزات</a>
-            <a className="hover:text-white" href="#faq">الأسئلة</a>
+          <Logo alt={t.logoAlt} />
+          <nav className="order-3 flex w-full flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold text-muted md:order-none md:w-auto md:gap-7 md:font-medium" aria-label={t.navLabel}>
+            <a className="hover:text-white" href="/">{t.home}</a>
+            <a className="hover:text-white" href="#tool">{t.tool}</a>
+            <a className="hover:text-white" href="#platforms">{t.platforms}</a>
+            <a className="hover:text-white" href="#features">{t.features}</a>
+            <a className="hover:text-white" href="#faq">{t.faq}</a>
           </nav>
-          <a href="/api/latest-app" className="btn-brand btn-float rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
-            حمّل التطبيق
-          </a>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}
+              aria-label={lang === 'en' ? 'التبديل للعربية' : 'Switch to English'}
+              className="rounded-full border border-line bg-ink2 px-4 py-2.5 text-sm font-bold text-white shadow-raise"
+            >
+              {t.langToggle}
+            </button>
+            {installPrompt.canInstall && (
+              <span className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void installPrompt.install()}
+                  className="rounded-full border border-brand/60 bg-ink2 px-4 py-2.5 text-sm font-bold text-white shadow-raise"
+                >
+                  {t.installPwa}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t.installDismiss}
+                  onClick={installPrompt.dismiss}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-ink2 text-muted hover:text-white"
+                >
+                  ✕
+                </button>
+              </span>
+            )}
+            <a href="/api/latest-app" className="btn-brand btn-float rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
+              {t.downloadApp}
+            </a>
+          </div>
         </header>
 
         <main>
           <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
             <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
-              {home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
-                <>الصق الرابط، وخلّي <span dir="ltr">Vido<span className="text-brandlight">za</span></span> يتعرف عليه</>
+              {lang === 'en' || home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
+                <>{t.heroPre}<span dir="ltr">Vido<span className="text-brandlight">za</span></span>{t.heroPost}</>
               ) : (
                 home.heroTitle
               )}
@@ -428,7 +467,7 @@ export default function App() {
 
             <div className="mx-auto mt-10 max-w-3xl rounded-[28px] border border-line/70 bg-card/90 p-4 shadow-raise backdrop-blur md:p-6">
               <label htmlFor="link" className="mb-3 block text-start text-sm font-bold text-muted">
-                رابط الفيديو أو الصورة
+                {t.linkLabel}
               </label>
               <div className="flex flex-col gap-3 md:flex-row">
                 <div className="relative flex-1">
@@ -446,7 +485,7 @@ export default function App() {
                   {input && (
                     <button
                       type="button"
-                      aria-label="مسح الرابط"
+                      aria-label={t.clearLink}
                       onClick={() => { setInput(''); setNotice(null); setResult(null); setStage(-1); lastAutoUrl.current = null }}
                       className="absolute end-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-ink2 text-muted hover:text-white"
                     >
@@ -455,10 +494,10 @@ export default function App() {
                   )}
                 </div>
                 <button type="button" onClick={pasteFromClipboard} className="rounded-2xl border border-line bg-ink2 px-6 py-4 font-bold text-white shadow-raise">
-                  الصق الرابط
+                  {t.paste}
                 </button>
                 <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} disabled={busy} className="btn-brand rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">
-                  {busy ? 'جاري التحليل…' : 'تحليل الرابط'}
+                  {busy ? t.analysing : t.analyse}
                 </button>
               </div>
 
@@ -466,20 +505,20 @@ export default function App() {
                 {detected ? (
                   <span className="flex items-center gap-2 rounded-full border border-brand/60 bg-ink2 px-4 py-1.5 font-bold">
                     <PlatformIcon id={detected.id} className="h-5 w-5 text-brandtext" />
-                    المنصة المكتشفة: <span className="text-brandtext">{detected.nameAr}</span>
+                    {t.detected}<span className="text-brandtext">{lang === 'en' ? detected.nameEn : detected.nameAr}</span>
                   </span>
                 ) : (
-                  <span className="text-faint">المنصة هتتكتشف تلقائيًا أول ما تلصق الرابط.</span>
+                  <span className="text-faint">{t.autoDetect}</span>
                 )}
-                {urls.length > 1 && <span className="text-muted">لقينا {urls.length} روابط، هنحلل الأول.</span>}
-                <span className="text-faint">السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.</span>
+                {urls.length > 1 && <span className="text-muted">{t.foundLinks(urls.length)}</span>}
+                <span className="text-faint">{t.tempHistory}</span>
               </div>
 
               {history.length > 0 && (
                 <div className="mt-4 text-start">
                   <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-muted">
-                    آخر روابط في الجلسة دي
-                    <span className="text-xs font-medium text-faint">مؤقت، بيتمسح تلقائيًا عند قفل الصفحة توفيرًا للمساحة</span>
+                    {t.recentLinks}
+                    <span className="text-xs font-medium text-faint">{t.recentNote}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -488,7 +527,7 @@ export default function App() {
                       }}
                       className="rounded-full border border-line px-3 py-1 text-xs font-bold text-muted hover:text-white"
                     >
-                      مسح السجل
+                      {t.clearHistory}
                     </button>
                   </p>
                   <ul className="mt-2 space-y-1.5">
@@ -509,8 +548,8 @@ export default function App() {
               )}
 
               {stage >= 0 && (
-                <ol className="mt-6 grid grid-cols-2 gap-2 text-start md:grid-cols-4" aria-label="مراحل التحليل">
-                  {STAGES.map((s, i) => (
+                <ol className="mt-6 grid grid-cols-2 gap-2 text-start md:grid-cols-4" aria-label={t.stagesLabel}>
+                  {t.stages.map((s, i) => (
                     <li
                       key={s}
                       className={`rounded-2xl px-3 py-2.5 text-sm font-bold ${
@@ -529,7 +568,7 @@ export default function App() {
                   <p>{notice}</p>
                   {detected && !busy && (
                     <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} className="mt-2 font-black text-brandtext hover:underline">
-                      إعادة المحاولة
+                      {t.retry}
                     </button>
                   )}
                 </div>
@@ -538,19 +577,19 @@ export default function App() {
               {result && (
                 <div className="mt-6 space-y-5 text-start">
                   <div className="rounded-3xl bg-ink2 p-5 shadow-sink">
-                    <h2 className="font-black">المصدر</h2>
+                    <h2 className="font-black">{t.source}</h2>
                     <p className="mt-1 text-muted">
-                      {result.account ?? 'حساب غير معروف'} — {PLATFORMS.find((p) => p.id === result.platform)?.nameAr}
+                      {result.account ?? t.unknownAccount} — {lang === 'en' ? PLATFORMS.find((p) => p.id === result.platform)?.nameEn : PLATFORMS.find((p) => p.id === result.platform)?.nameAr}
                     </p>
-                    <h2 className="mt-4 font-black">المحتوى</h2>
+                    <h2 className="mt-4 font-black">{t.content}</h2>
                     <p className="mt-1 text-muted">
-                      {result.title ?? 'من غير عنوان'} — {result.items.length} عنصر
+                      {result.title ?? t.noTitle} — {t.items(result.items.length)}
                     </p>
                   </div>
 
                   <div>
                     <div className="mb-3 flex items-center justify-between">
-                      <h2 className="font-black">العناصر</h2>
+                      <h2 className="font-black">{t.itemsTitle}</h2>
                       <button
                         type="button"
                         className="text-sm font-bold text-brandtext"
@@ -562,7 +601,7 @@ export default function App() {
                           )
                         }
                       >
-                        {selected.size === result.items.length ? 'إلغاء تحديد الكل' : 'تحديد الكل'}
+                        {selected.size === result.items.length ? t.deselectAll : t.selectAll}
                       </button>
                     </div>
                     <div className="grid grid-cols-3 gap-3 md:grid-cols-4">
@@ -586,11 +625,11 @@ export default function App() {
                                 setSelected(next)
                               }}
                             />
-                            {item.isVideo ? 'فيديو' : 'صورة'} {item.position + 1}
+                            {item.isVideo ? t.video : t.photo} {item.position + 1}
                           </span>
                           {item.variants.length > 0 && (
                             <span className="mt-1 block text-xs text-faint">
-                              الجودات: {item.variants.map((v) => v.label).join('، ')}
+                              {t.qualities}{item.variants.map((v) => v.label).join(lang === 'en' ? ', ' : '، ')}
                             </span>
                           )}
                         </label>
@@ -599,13 +638,13 @@ export default function App() {
                   </div>
 
                   {result.items.filter((i) => selected.has(i.id) && i.isVideo && i.variants.length).slice(0, 1).map((item) => (
-                    <PreviewPlayer key={item.id} item={item} platform={result.platform} sourceUrl={urls[0]} />
+                    <PreviewPlayer key={item.id} item={item} platform={result.platform} sourceUrl={urls[0]} t={t} />
                   ))}
 
                   <div className="rounded-3xl bg-ink2 p-5 shadow-sink">
-                    <h2 className="font-black">التنزيل</h2>
-                    <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="نوع التنزيل">
-                      {([['video', 'فيديو فقط'], ['audio', 'صوت فقط MP3'], ['both', 'الاثنان معًا']] as [Mode, string][]).map(
+                    <h2 className="font-black">{t.download}</h2>
+                    <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.downloadType}>
+                      {([['video', t.modeVideo], ['audio', t.modeAudio], ['both', t.modeBoth]] as [Mode, string][]).map(
                         ([m, label]) => (
                           <button
                             key={m}
@@ -628,7 +667,7 @@ export default function App() {
                         .map((item) => (
                           <div key={item.id}>
                             <p className="mb-2 text-sm font-bold text-muted">
-                              {item.isVideo ? 'فيديو' : 'صورة'} {item.position + 1} — اختر الجودة للتنزيل:
+                              {t.pickQuality(item.isVideo ? t.video : t.photo, item.position + 1)}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               {item.variants.map((v, vi) => {
@@ -638,11 +677,11 @@ export default function App() {
                                 if (!item.isVideo) {
                                   links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`, urls[0]) })
                                 } else if (mode === 'audio') {
-                                  if (v.audioUrl) links.push({ label: `صوت MP3 ${v.label}`, audioUrl: v.audioUrl, base })
+                                  if (v.audioUrl) links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, base })
                                 } else {
                                   links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0]) })
                                   if (mode === 'both' && v.audioUrl)
-                                    links.push({ label: `صوت MP3 ${v.label}`, audioUrl: v.audioUrl, base })
+                                    links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, base })
                                 }
                                 return links.map((l) =>
                                   l.audioUrl ? (
@@ -653,7 +692,7 @@ export default function App() {
                                       onClick={() => void downloadAudioMp3(l.audioUrl!, l.base!)}
                                       className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow disabled:opacity-60"
                                     >
-                                      تنزيل {l.label}
+                                      {t.downloadBtn(l.label)}
                                     </button>
                                   ) : (
                                     <a
@@ -662,37 +701,37 @@ export default function App() {
                                       download
                                       className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow"
                                     >
-                                      تنزيل {l.label}
-                                      {v.sizeBytes ? ` (${(v.sizeBytes / 1048576).toFixed(1)} MB${v.sizeEstimated ? ' تقريبي' : ''})` : ''}
+                                      {t.downloadBtn(l.label)}
+                                      {v.sizeBytes ? ` (${(v.sizeBytes / 1048576).toFixed(1)} MB${v.sizeEstimated ? t.approx : ''})` : ''}
                                     </a>
                                   ),
                                 )
                               })}
                               {item.variants.length === 0 && (
-                                <span className="text-sm text-faint">مفيش جودات متاحة للعنصر ده من الموقع، جرّب التطبيق.</span>
+                                <span className="text-sm text-faint">{t.noQualities}</span>
                               )}
                               {item.isVideo && mode === 'audio' && item.variants.every((v) => !v.audioUrl) && (
-                                <span className="text-sm text-faint">الصوت المنفصل مش متاح للعنصر ده من الموقع، نزّل الفيديو أو استخدم التطبيق لاستخراج الصوت.</span>
+                                <span className="text-sm text-faint">{t.noSeparateAudio}</span>
                               )}
                             </div>
                           </div>
                         ))}
-                      {selected.size === 0 && <p className="text-sm text-faint">حدد عنصر واحد على الأقل للتنزيل.</p>}
+                      {selected.size === 0 && <p className="text-sm text-faint">{t.selectOne}</p>}
                     </div>
                     <p className="mt-3 text-sm text-faint">
-                      لو الجودة العالية جت من غير صوت، نزّل الصوت معاها، أو استخدم التطبيق للدمج التلقائي في ملف واحد.
+                      {t.silentNote}
                     </p>
                     {mp3State && <p role="status" className="mt-2 text-sm font-bold text-muted">{mp3State}</p>}
                     {result.items.length > 1 && (
                       <div className="mt-4 flex flex-wrap items-center gap-3">
                         <button type="button" onClick={() => void downloadZip()} className="rounded-2xl border border-line bg-field px-5 py-3 font-black text-white shadow-sink">
-                          تنزيل المحدد ZIP
+                          {t.zipBtn}
                         </button>
                         {zipState && (
                           <>
                             <span role="status" className="text-sm text-muted">{zipState}</span>
                             {zipAbort.current && (
-                              <button type="button" onClick={() => zipAbort.current?.abort()} className="text-sm font-bold text-brandtext">إلغاء</button>
+                              <button type="button" onClick={() => zipAbort.current?.abort()} className="text-sm font-bold text-brandtext">{t.cancel}</button>
                             )}
                           </>
                         )}
@@ -711,7 +750,7 @@ export default function App() {
             </p>
             <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
               {PLATFORMS.map((p) => (
-                <PlatformMark key={p.id} p={p} active={detected?.id === p.id} />
+                <PlatformMark key={p.id} p={p} active={detected?.id === p.id} t={t} lang={lang} />
               ))}
             </div>
           </section>
@@ -743,7 +782,7 @@ export default function App() {
 
           <section id="app" className="pb-16">
             <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
-              <img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt="أيقونة تطبيق Vidoza" width={224} height={224} className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+              <img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt={t.appIconAlt} width={224} height={224} className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
               <div className="flex-1">
                 <h2 className="text-3xl font-black">{home.appTitle}</h2>
                 <p className="mt-2 leading-relaxed text-muted">
@@ -754,10 +793,10 @@ export default function App() {
                     href={openInAppHref}
                     className="btn-brand rounded-full px-6 py-3 font-black text-white shadow-glow"
                   >
-                    افتح الرابط في تطبيق Vidoza
+                    {t.openInApp}
                   </a>
                   <a href="#tool" className="rounded-full border border-line bg-ink2 px-6 py-3 font-bold text-white shadow-raise">
-                    جرّب من الموقع
+                    {t.trySite}
                   </a>
                 </div>
               </div>
@@ -778,14 +817,14 @@ export default function App() {
         </main>
 
         <footer className="border-t border-line/60 py-10 text-center">
-          <div className="flex justify-center"><Logo float /></div>
+          <div className="flex justify-center"><Logo float alt={t.logoAlt} /></div>
           <p className="mt-4 text-sm text-faint">{home.footerTagline}</p>
           {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some(
             (k) =>
               content.linksVisibility?.[k] !== false &&
               (k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]),
           ) && (
-            <nav aria-label="روابط التواصل" className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <nav aria-label={t.socialLabel} className="mt-5 flex flex-wrap items-center justify-center gap-2">
               {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const)
                 .map((k) => [k, k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]] as [SocialId, string])
                 .filter(([k, href]) => href && content.linksVisibility?.[k] !== false)
@@ -810,10 +849,11 @@ export default function App() {
             </nav>
           )}
           <p className="mt-4 flex items-center justify-center gap-5 text-sm font-bold">
-            <a href="/privacy" className="text-muted hover:text-white hover:underline">سياسة الخصوصية</a>
-            <a href="/terms" className="text-muted hover:text-white hover:underline">شروط الاستخدام</a>
+            <a href="/privacy" className="text-muted hover:text-white hover:underline">{t.privacy}</a>
+            <a href="/terms" className="text-muted hover:text-white hover:underline">{t.terms}</a>
           </p>
-          <p className="mt-6 text-xs text-faint">تطوير</p>
+          {t.guidesNote && <p className="mt-3 text-xs text-faint">{t.guidesNote}</p>}
+          <p className="mt-6 text-xs text-faint">{t.developedBy}</p>
           <a
             href={content.links.facebook || DEFAULT_CONTENT.links.facebook}
             target="_blank"
@@ -824,7 +864,7 @@ export default function App() {
             VANTOM
           </a>
         </footer>
-        <ScrollArrows />
+        <ScrollArrows t={t} />
       </div>
     </div>
   )

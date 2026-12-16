@@ -142,3 +142,17 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}
 .status-line{color:#C9C9CE;line-height:1.9;font-size:.92rem}
 .status-line b{color:#fff}
 @media(prefers-reduced-motion:reduce){.bar-fill{transition:none}}
+
+/* Link icon visibility eye + account security tab */
+.link-eye{display:inline-flex;align-items:center;justify-content:center;width:2.4rem;height:2.4rem;margin-inline-start:.35rem;border:1px solid #373940;border-radius:9999px;background:#151619;color:#fff;cursor:pointer;vertical-align:middle}
+.link-eye:hover{border-color:rgba(229,42,48,.55)}
+.link-eye svg{width:1.3rem;height:1.3rem}
+.link-eye .eye-slash{display:none}
+.link-eye.is-hidden{color:#6E7076;opacity:.65}
+.link-eye.is-hidden .eye-slash{display:block}
+.pv-social{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin:.75rem 0}
+.pv-social-chip{border-radius:9999px;padding:.35rem 1rem;font-weight:800;font-size:.88rem;color:#fff;border:1px solid rgba(255,255,255,.16)}
+#security-status{font-weight:800;color:#A5A5AA}
+#security-status.ok,.sec-ok{color:#4ADE80;font-weight:800}
+#security-status.err{color:#FF5A60}
+.sec-ok{min-height:1.5rem}

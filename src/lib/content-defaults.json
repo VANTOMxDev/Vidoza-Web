@@ -99,6 +99,15 @@
     "x": "",
     "youtube": ""
   },
+  "linksVisibility": {
+    "facebook": true,
+    "instagram": true,
+    "telegram": true,
+    "tiktok": true,
+    "whatsapp": true,
+    "x": true,
+    "youtube": true
+  },
   "pages": {
     "instagram": {
       "heroTitle": "تنزيل إنستجرام بسهولة",

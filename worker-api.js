@@ -1495,6 +1495,9 @@ async function handleLatestApp(env) {
 //   GET  /api/admin/app-announcement  authed: current notice state
 //   POST /api/admin/app-announcement  authed+CSRF: send (new id) / toggle
 //   GET  /api/admin/stats?days=7|30   authed: aggregate stats + status
+//   GET  /api/admin/security          authed: sessions + failed logins
+//   POST /api/admin/security/change-password  authed+CSRF
+//   POST /api/admin/security/sessions/close   authed+CSRF
 // Password is stored only as a salted PBKDF2-SHA256 hash in D1. Sessions
 // are random ids in D1 with an HMAC-signed cookie (HttpOnly, Secure,
 // SameSite=Strict, 12h). Editable texts are plain text only; the site
@@ -1604,6 +1607,15 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
     "whatsapp": "",
     "x": "",
     "youtube": ""
+  },
+  "linksVisibility": {
+    "facebook": true,
+    "instagram": true,
+    "telegram": true,
+    "tiktok": true,
+    "whatsapp": true,
+    "x": true,
+    "youtube": true
   },
   "pages": {
     "instagram": {
@@ -2106,18 +2118,30 @@ async function requireSession(request, db) {
   if (!timingSafeEqual(sig, expected)) return null
   const sessionRaw = await storeGet(db, 'session:' + sid)
   if (!sessionRaw) return null
+  let session
   try {
-    const session = JSON.parse(sessionRaw)
+    session = JSON.parse(sessionRaw)
     if (!session.expiresAt || session.expiresAt < Date.now()) return null
   } catch { return null }
-  return { sid, auth }
+  // Last-seen for the «أمان الحساب» sessions list, refreshed at most
+  // every 5 minutes so normal requests stay read-only. Times only —
+  // no IP or device data is stored for sessions.
+  const now = Date.now()
+  if (!session.lastSeenAt || now - session.lastSeenAt > 5 * 60 * 1000) {
+    session.lastSeenAt = now
+    try {
+      await storePut(db, 'session:' + sid, JSON.stringify(session),
+        Math.max(60, Math.floor((session.expiresAt - now) / 1000)))
+    } catch { /* last-seen is informational; never block the request */ }
+  }
+  return { sid, auth, session }
 }
 
 async function createSession(db, auth) {
   const sid = randomHex(24)
   const now = Date.now()
   await storePut(db, 'session:' + sid,
-    JSON.stringify({ createdAt: now, expiresAt: now + SESSION_TTL_S * 1000 }),
+    JSON.stringify({ createdAt: now, lastSeenAt: now, expiresAt: now + SESSION_TTL_S * 1000 }),
     SESSION_TTL_S)
   const sig = await hmacHex(auth.sessionSecret, 'session:' + sid)
   return { sid, cookie: sessionCookie(`${sid}.${sig}`, SESSION_TTL_S) }
@@ -2135,6 +2159,74 @@ async function requireAdmin(request, db) {
     throw err(403, 'رمز الحماية مش صالح. حدّث الصفحة وجرّب تاني.')
   }
   return session
+}
+
+// ------------------------------------------------- account security
+// «أمان الحساب»: change password, open sessions, failed-login log.
+// Privacy: only timestamps are stored/shown — no IPs or device data.
+// Session rows are identified to the dashboard by an opaque ref (a
+// truncated SHA-256 of the sid); the raw sid never leaves the server.
+
+const LOGIN_FAIL_LOG_KEY = 'loginfail-log'
+const LOGIN_LOCK_THRESHOLD = 5
+
+async function sessionRef(sid) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('session-ref:' + sid))
+  return bytesToHex(new Uint8Array(digest)).slice(0, 16)
+}
+
+async function listSessions(db, currentSid) {
+  const keys = await storeKeys(db, 'session:')
+  const out = []
+  for (const key of keys) {
+    const sid = key.slice('session:'.length)
+    const raw = await storeGet(db, key)
+    if (!raw) continue
+    let rec
+    try { rec = JSON.parse(raw) } catch { continue }
+    if (!rec.expiresAt || rec.expiresAt < Date.now()) continue
+    out.push({
+      ref: await sessionRef(sid),
+      createdAt: rec.createdAt || null,
+      lastSeenAt: rec.lastSeenAt || rec.createdAt || null,
+      expiresAt: rec.expiresAt,
+      current: sid === currentSid,
+    })
+  }
+  out.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0))
+  return out
+}
+
+async function revokeOtherSessions(db, keepSid) {
+  const keys = await storeKeys(db, 'session:')
+  let revoked = 0
+  for (const key of keys) {
+    if (key === 'session:' + keepSid) continue
+    await storeDelete(db, key)
+    revoked++
+  }
+  return revoked
+}
+
+async function recordFailedLogin(db) {
+  try {
+    const raw = await storeGet(db, LOGIN_FAIL_LOG_KEY)
+    const log = raw ? JSON.parse(raw) : []
+    const list = Array.isArray(log) ? log.filter((t) => typeof t === 'number') : []
+    list.push(Date.now())
+    await storePut(db, LOGIN_FAIL_LOG_KEY,
+      JSON.stringify(list.slice(-50)), 30 * 24 * 3600)
+  } catch { /* the log must never break the login response */ }
+}
+
+async function readFailedLogins(db) {
+  try {
+    const raw = await storeGet(db, LOGIN_FAIL_LOG_KEY)
+    const log = raw ? JSON.parse(raw) : []
+    return Array.isArray(log)
+      ? log.filter((t) => typeof t === 'number').sort((a, b) => b - a)
+      : []
+  } catch { return [] }
 }
 
 // ------------------------------------------------- content validation
@@ -2198,6 +2290,13 @@ function validateContent(input) {
       })).filter((f) => f.q && f.a),
       footerTagline: cleanStr(h.footerTagline ?? '', 300, 'نص الفوتر'),
     },
+    // Footer icon visibility per platform (eye toggle in «الروابط»).
+    // Absent key = visible, so content saved before this feature (and
+    // old backups) keeps every configured icon shown. The stored URL
+    // is untouched when an icon is hidden.
+    linksVisibility: Object.fromEntries(
+      ['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp']
+        .map((k) => [k, !(input.linksVisibility && input.linksVisibility[k] === false)])),
     links: {
       facebook: cleanUrl(l.facebook, 'فيسبوك'),
       instagram: cleanUrl(l.instagram, 'إنستجرام'),
@@ -2561,7 +2660,10 @@ async function handleAdmin(request, env, pathname) {
     rateLimit(ip, 'admin-login', 20)
     const failKey = 'loginfail:' + ip
     const fails = Number((await storeGet(db, failKey)) || 0)
-    if (fails >= 5) throw err(429, 'محاولات دخول كتير غلط. استنى ربع ساعة وجرّب تاني.')
+    if (fails >= LOGIN_LOCK_THRESHOLD) {
+      await recordFailedLogin(db)
+      throw err(429, 'محاولات دخول كتير غلط. استنى ربع ساعة وجرّب تاني.')
+    }
     const auth = await getAuth(db)
     if (!auth) throw err(409, 'لسه ما اتعينتش كلمة سر. اعمل الإعداد الأول.')
     const body = await readJsonBody(request, 16 * 1024)
@@ -2569,19 +2671,21 @@ async function handleAdmin(request, env, pathname) {
     const hash = await pbkdf2Hex(password, auth.salt, auth.iterations)
     if (!timingSafeEqual(hash, auth.hash)) {
       await storePut(db, failKey, String(fails + 1), 900)
+      await recordFailedLogin(db)
       throw err(401, 'كلمة السر غلط.')
     }
     await storeDelete(db, failKey)
     // Transparent work-factor upgrade: rehash at the current iteration
     // count now that the password is proven. Best-effort — a failure here
     // must never block a valid login.
-    if ((auth.iterations || 0) < PBKDF2_ITERATIONS) {
-      try {
+    try {
+      if ((auth.iterations || 0) < PBKDF2_ITERATIONS) {
         auth.hash = await pbkdf2Hex(password, auth.salt, PBKDF2_ITERATIONS)
         auth.iterations = PBKDF2_ITERATIONS
-        await storePut(db, 'auth', JSON.stringify(auth))
-      } catch { /* keep the old hash; retry on next login */ }
-    }
+      }
+      auth.lastLoginAt = Date.now()
+      await storePut(db, 'auth', JSON.stringify(auth))
+    } catch { /* keep the old hash; retry on next login */ }
     const { sid, cookie } = await createSession(db, auth)
     return adminJson(request, 200,
       { ok: true, csrf: await csrfToken(auth, sid) }, { 'Set-Cookie': cookie })
@@ -2685,6 +2789,79 @@ async function handleAdmin(request, env, pathname) {
       ...(await readStats(db, days)),
       csrf: await csrfToken(session.auth, session.sid),
     })
+  }
+
+  if (pathname === '/api/admin/security') {
+    if (request.method !== 'GET') throw err(405, 'طريقة الطلب مش صحيحة.')
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    const fails = Number((await storeGet(db, 'loginfail:' + ip)) || 0)
+    return adminJson(request, 200, {
+      sessions: await listSessions(db, session.sid),
+      failedLogins: await readFailedLogins(db),
+      lockout: {
+        fails,
+        threshold: LOGIN_LOCK_THRESHOLD,
+        locked: fails >= LOGIN_LOCK_THRESHOLD,
+      },
+      passwordChangedAt: session.auth.passwordChangedAt || null,
+      lastLoginAt: session.auth.lastLoginAt || null,
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/security/change-password') {
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    rateLimit(ip, 'admin-change-password', 10)
+    const session = await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    const current = typeof body?.currentPassword === 'string' ? body.currentPassword : ''
+    const next = typeof body?.newPassword === 'string' ? body.newPassword : ''
+    if (next.length < 8 || next.length > 200) {
+      throw err(400, 'كلمة السر الجديدة لازم تكون 8 حروف على الأقل.')
+    }
+    if (next === current) {
+      throw err(400, 'كلمة السر الجديدة هي نفس الحالية. اختر واحدة مختلفة.')
+    }
+    const auth = session.auth
+    const hash = await pbkdf2Hex(current, auth.salt, auth.iterations)
+    if (!timingSafeEqual(hash, auth.hash)) {
+      await recordFailedLogin(db)
+      throw err(401, 'كلمة السر الحالية غلط. ما اتغيرش حاجة.')
+    }
+    const salt = randomHex(16)
+    auth.salt = salt
+    auth.hash = await pbkdf2Hex(next, salt, PBKDF2_ITERATIONS)
+    auth.iterations = PBKDF2_ITERATIONS
+    auth.passwordChangedAt = Date.now()
+    // sessionSecret is kept, so the current session (and its CSRF
+    // token) stays valid; every other session is revoked.
+    await storePut(db, 'auth', JSON.stringify(auth))
+    const revoked = await revokeOtherSessions(db, session.sid)
+    return adminJson(request, 200, { ok: true, revokedSessions: revoked })
+  }
+
+  if (pathname === '/api/admin/security/sessions/close') {
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    const session = await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    if (body?.allOthers === true) {
+      const revoked = await revokeOtherSessions(db, session.sid)
+      return adminJson(request, 200, { ok: true, revokedSessions: revoked })
+    }
+    const ref = typeof body?.ref === 'string' ? body.ref : ''
+    if (!/^[0-9a-f]{16}$/.test(ref)) throw err(400, 'الجلسة مش صالحة.')
+    if (ref === await sessionRef(session.sid)) {
+      throw err(400, 'دي جلستك الحالية. استخدم «تسجيل خروج» لقفلها.')
+    }
+    const keys = await storeKeys(db, 'session:')
+    for (const key of keys) {
+      if (await sessionRef(key.slice('session:'.length)) === ref) {
+        await storeDelete(db, key)
+        return adminJson(request, 200, { ok: true, revokedSessions: 1 })
+      }
+    }
+    throw err(404, 'الجلسة دي مش موجودة أو اتقفلت أصلًا.')
   }
 
   throw err(404, 'المسار ده مش موجود.')

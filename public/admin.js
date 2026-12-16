@@ -302,6 +302,20 @@ function renderPreview() {
     steps.append(c)
   })
   box.append(steps)
+  box.append(el('h3', null, 'أيقونات روابط التواصل في الفوتر'))
+  ensureLinksVisibility()
+  const socialRow = el('div', 'pv-social')
+  let anySocial = false
+  for (const [k, label] of Object.entries(LINK_LABELS)) {
+    const href = k === 'facebook'
+      ? (draft.links.facebook || defaults?.links?.facebook || '')
+      : (draft.links[k] || '')
+    if (!href || draft.linksVisibility[k] === false) continue
+    anySocial = true
+    socialRow.append(el('span', 'pv-social-chip social-' + k, label))
+  }
+  if (!anySocial) socialRow.append(el('span', 'muted', 'مفيش أيقونات ظاهرة في الفوتر.'))
+  box.append(socialRow)
   box.append(el('h3', null, draft.home.appTitle))
   box.append(el('p', 'pv-desc', draft.home.appDesc))
   box.append(el('h3', null, draft.home.faqTitle))
@@ -312,8 +326,47 @@ function renderPreview() {
   }
 }
 
+/* Footer icon visibility (eye toggle beside each link). Default is
+ * visible; content saved before this feature has no map at all. */
+const LINK_LABELS = {
+  facebook: 'فيسبوك', instagram: 'إنستجرام', x: 'إكس', youtube: 'يوتيوب',
+  tiktok: 'تيك توك', telegram: 'تيليجرام', whatsapp: 'واتساب',
+}
+function ensureLinksVisibility() {
+  if (!draft.linksVisibility || typeof draft.linksVisibility !== 'object') {
+    draft.linksVisibility = {}
+  }
+  for (const k of Object.keys(LINK_LABELS)) {
+    if (draft.linksVisibility[k] !== false) draft.linksVisibility[k] = true
+  }
+}
+function renderLinkEyes() {
+  ensureLinksVisibility()
+  document.querySelectorAll('[data-link-eye]').forEach((btn) => {
+    const k = btn.getAttribute('data-link-eye')
+    const visible = draft.linksVisibility[k] !== false
+    btn.classList.toggle('is-hidden', !visible)
+    btn.setAttribute('aria-pressed', String(visible))
+    btn.setAttribute('aria-label',
+      (visible ? 'إخفاء أيقونة ' : 'إظهار أيقونة ') + (LINK_LABELS[k] || k))
+  })
+}
+function initLinkEyes() {
+  document.querySelectorAll('[data-link-eye]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!draft) return
+      ensureLinksVisibility()
+      const k = btn.getAttribute('data-link-eye')
+      draft.linksVisibility[k] = draft.linksVisibility[k] === false
+      renderLinkEyes()
+      setStatus('في تعديلات لسه ما اتحفظتش.', '')
+    }
+  })
+}
+
 function refreshEditors() {
   bindInputs()
+  renderLinkEyes()
   renderCards('features-editor', draft.home.features, 'ميزة')
   renderCards('steps-editor', draft.home.steps, 'خطوة')
   renderFaq()
@@ -595,6 +648,152 @@ function initStats() {
   $('#status-refresh').onclick = loadStats
 }
 
+/* ---------------------------------------------------------- account security */
+
+let securityLoaded = false
+
+function secStatus(text, kind) {
+  const s = $('#security-status')
+  s.textContent = text
+  s.className = kind || ''
+}
+
+function renderSecurity(data) {
+  const meta = []
+  if (data.lastLoginAt) meta.push('آخر تسجيل دخول ناجح: ' + fmtWhen(data.lastLoginAt))
+  if (data.passwordChangedAt) {
+    meta.push('آخر تغيير لكلمة السر: ' + fmtWhen(data.passwordChangedAt))
+  }
+  $('#security-password-meta').textContent = meta.join(' · ')
+
+  const list = $('#sessions-list')
+  list.replaceChildren()
+  if (!data.sessions.length) {
+    list.append(el('p', 'muted', 'مفيش جلسات مفتوحة.'))
+  }
+  for (const sess of data.sessions) {
+    const row = el('div', 'backup-row')
+    const info = el('span', null,
+      (sess.current ? 'جلستك الحالية' : 'جلسة مفتوحة') +
+      ' · بدأت ' + fmtWhen(sess.createdAt) +
+      ' · آخر نشاط ' + fmtWhen(sess.lastSeenAt) +
+      ' · تنتهي ' + fmtWhen(sess.expiresAt))
+    row.append(info)
+    if (!sess.current) {
+      const btn = el('button', 'btn-ghost', 'قفل الجلسة')
+      btn.type = 'button'
+      btn.onclick = async () => {
+        if (!confirm('قفل الجلسة دي؟ اللي مسجل بيها هيخرج فورًا.')) return
+        btn.disabled = true
+        try {
+          await api('/api/admin/security/sessions/close',
+            { method: 'POST', body: { ref: sess.ref } })
+          secStatus('اتقفلت الجلسة.', 'ok')
+          loadSecurity()
+        } catch (e) {
+          if (e.status === 401) { show('login-view'); return }
+          secStatus(e.message, 'err')
+          btn.disabled = false
+        }
+      }
+      row.append(btn)
+    }
+    list.append(row)
+  }
+  $('#sessions-close-others').disabled =
+    !data.sessions.some((sess) => !sess.current)
+
+  const lock = data.lockout || {}
+  $('#lockout-state').textContent = lock.locked
+    ? 'الدخول مقفول مؤقتًا بعد ' + fmtNum(lock.fails) +
+      ' محاولات فاشلة. القفل بيترفع لوحده بعد ربع ساعة من آخر محاولة.'
+    : 'حالة القفل: مفيش قفل شغال. المحاولات الفاشلة الحالية: ' +
+      fmtNum(lock.fails || 0) + ' من ' + fmtNum(lock.threshold || 5) +
+      ' (القفل ربع ساعة بعدها).'
+
+  const failed = $('#failed-logins-list')
+  failed.replaceChildren()
+  if (!data.failedLogins.length) {
+    failed.append(el('p', 'muted', 'مفيش محاولات دخول فاشلة متسجلة.'))
+  } else {
+    for (const ts of data.failedLogins.slice(0, 20)) {
+      failed.append(el('p', 'status-line', 'محاولة فاشلة: ' + fmtWhen(ts)))
+    }
+    if (data.failedLogins.length > 20) {
+      failed.append(el('p', 'muted',
+        'و' + fmtNum(data.failedLogins.length - 20) + ' محاولة أقدم من كده.'))
+    }
+  }
+}
+
+async function loadSecurity() {
+  secStatus('جاري التحميل…', '')
+  try {
+    const data = await api('/api/admin/security')
+    if (data.csrf) csrf = data.csrf
+    renderSecurity(data)
+    securityLoaded = true
+    secStatus('', '')
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    secStatus(e.message, 'err')
+  }
+}
+
+function initSecurity() {
+  $('#security-refresh').onclick = loadSecurity
+  $('#sessions-close-others').onclick = async () => {
+    if (!confirm('قفل كل الجلسات التانية؟ جلستك الحالية هتفضل شغالة.')) return
+    try {
+      const data = await api('/api/admin/security/sessions/close',
+        { method: 'POST', body: { allOthers: true } })
+      secStatus('اتقفلت ' + fmtNum(data.revokedSessions || 0) + ' جلسة.', 'ok')
+      loadSecurity()
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      secStatus(e.message, 'err')
+    }
+  }
+  $('#change-pass-form').onsubmit = async (e) => {
+    e.preventDefault()
+    const error = $('#change-pass-error')
+    const ok = $('#change-pass-ok')
+    error.textContent = ''
+    ok.textContent = ''
+    const current = $('#sec-pass-current').value
+    const next = $('#sec-pass-new').value
+    const next2 = $('#sec-pass-new2').value
+    if (next !== next2) { error.textContent = 'كلمتين السر الجديدتين مش زي بعض.'; return }
+    if (next.length < 8) {
+      error.textContent = 'كلمة السر الجديدة لازم تكون 8 حروف على الأقل.'
+      return
+    }
+    if (!confirm('تغيير كلمة السر؟ كل الجلسات التانية المفتوحة هتتقفل.')) return
+    const btn = $('#change-pass-btn')
+    btn.disabled = true
+    try {
+      const data = await api('/api/admin/security/change-password', {
+        method: 'POST',
+        body: { currentPassword: current, newPassword: next },
+      })
+      $('#sec-pass-current').value = ''
+      $('#sec-pass-new').value = ''
+      $('#sec-pass-new2').value = ''
+      ok.textContent = 'اتغيرت كلمة السر. اتقفلت ' +
+        fmtNum(data.revokedSessions || 0) + ' جلسة تانية، وجلستك الحالية شغالة.'
+      loadSecurity()
+    } catch (err) {
+      if (err.status === 401 && err.message.includes('تسجل دخول')) {
+        show('login-view')
+        return
+      }
+      error.textContent = err.message
+    } finally {
+      btn.disabled = false
+    }
+  }
+}
+
 /* ---------------------------------------------------------- password eye */
 
 function initEyeToggles() {
@@ -621,6 +820,7 @@ function initTabs() {
       if (tab.getAttribute('data-tab') === 'preview') renderPreview()
       if ((tab.getAttribute('data-tab') === 'stats' ||
            tab.getAttribute('data-tab') === 'platform-status') && !statsLoaded) loadStats()
+      if (tab.getAttribute('data-tab') === 'security' && !securityLoaded) loadSecurity()
     }
   })
 }
@@ -700,6 +900,8 @@ async function init() {
   initEyeToggles()
   initAppAnnouncement()
   initStats()
+  initSecurity()
+  initLinkEyes()
   try {
     const state = await api('/api/admin/state')
     if (state.setupRequired) show('setup-view')

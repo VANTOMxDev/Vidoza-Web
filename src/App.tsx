@@ -781,12 +781,14 @@ export default function App() {
           <div className="flex justify-center"><Logo float /></div>
           <p className="mt-4 text-sm text-faint">{home.footerTagline}</p>
           {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some(
-            (k) => (k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]),
+            (k) =>
+              content.linksVisibility?.[k] !== false &&
+              (k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]),
           ) && (
             <nav aria-label="روابط التواصل" className="mt-5 flex flex-wrap items-center justify-center gap-2">
               {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const)
                 .map((k) => [k, k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]] as [SocialId, string])
-                .filter(([, href]) => href)
+                .filter(([k, href]) => href && content.linksVisibility?.[k] !== false)
                 .map(([k, href]) => (
                   <a
                     key={k}

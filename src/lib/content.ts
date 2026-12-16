@@ -34,6 +34,9 @@ export interface SiteContent {
     telegram: string
     whatsapp: string
   }
+  /** Footer icon visibility per platform (dashboard eye toggle).
+   *  Missing key = visible; hiding never deletes the stored URL. */
+  linksVisibility: Record<string, boolean>
   pages: Record<string, unknown>
 }
 
@@ -110,6 +113,12 @@ export function mergeContent(overrides: unknown): SiteContent {
       tiktok: link(l.tiktok, ''),
       telegram: link(l.telegram, ''),
       whatsapp: link(l.whatsapp, ''),
+    }
+  }
+  if (isObj(overrides.linksVisibility)) {
+    const v = overrides.linksVisibility
+    for (const k of Object.keys(out.linksVisibility)) {
+      out.linksVisibility[k] = v[k] !== false
     }
   }
   return out

@@ -172,3 +172,10 @@ input[type=datetime-local]{display:block;width:100%;margin-top:.45rem;border:1px
 .ann-state.maint-on{color:#FF5A60}
 input[type=number],input[type=file]{display:block;width:100%;margin-top:.45rem;border:1px solid #373940;border-radius:16px;background:#151619;color:#fff;font-family:inherit;font-size:1rem;padding:.8rem 1rem;box-shadow:inset 6px 6px 14px rgba(0,0,0,.55),inset -4px -4px 10px rgba(255,255,255,.025)}
 #import-preview{white-space:pre-line;margin-top:1rem}
+
+/* Change log + system diagnostics tabs */
+#changelog-status,#diagnostics-status{font-weight:800;color:#A5A5AA}
+#changelog-status.ok,#diagnostics-status.ok{color:#4ADE80}
+#changelog-status.err,#diagnostics-status.err{color:#FF5A60}
+#diagnostics-summary{margin:1rem 0}
+#diagnostics-list .status-line{margin:.25rem 0 0}

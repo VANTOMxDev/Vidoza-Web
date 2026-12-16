@@ -90,13 +90,14 @@ const PLATFORM_REFERER = {
 }
 
 class ApiError extends Error {
-  constructor(status, errorAr) {
+  constructor(status, errorAr, headers) {
     super(errorAr)
     this.status = status
     this.errorAr = errorAr
+    this.headers = headers || null
   }
 }
-const err = (status, ar) => new ApiError(status, ar)
+const err = (status, ar, headers) => new ApiError(status, ar, headers)
 
 // ---------------------------------------------------------------- helpers
 
@@ -1500,6 +1501,19 @@ async function handleLatestApp(env) {
 //   POST /api/admin/security/sessions/close   authed+CSRF
 //   GET  /api/admin/seo               authed: SEO overrides + defaults
 //   POST /api/admin/seo               authed+CSRF: save SEO overrides
+//   GET  /api/admin/maintenance       authed: maintenance mode state
+//   POST /api/admin/maintenance       authed+CSRF: toggle + message
+//   GET  /api/admin/alerts            authed: alert center + threshold
+//   POST /api/admin/alerts/config     authed+CSRF: failure threshold
+//   POST /api/admin/export            authed+CSRF: content export JSON
+//   POST /api/admin/import            authed+CSRF: preview / import JSON
+// Maintenance mode (off by default): public pages serve a 503
+// maintenance page and analyse/download pause with an honest error,
+// while /admin + admin APIs, /api/content, /api/app-announcement and
+// /api/latest-app keep working so the owner can turn it off and app
+// users still get notices/updates. Alerts are in-dashboard only (no
+// external channel chosen yet): a platform failing N times in a row
+// opens an alert that auto-resolves on its next success.
 // Announcement bar scheduling: content.announcement may carry startAt /
 // endAt (epoch ms, entered as Africa/Cairo wall time in the dashboard);
 // /api/content evaluates the window server-side and returns the effective
@@ -2024,6 +2038,13 @@ function ensureSchema(db) {
         'platform TEXT PRIMARY KEY, last_success_at INTEGER, last_failure_at INTEGER, ' +
         'last_failure_reason TEXT, last_event_at INTEGER, ' +
         'consecutive_failures INTEGER NOT NULL DEFAULT 0)').run()
+      // In-dashboard failure alerts (aggregate platform state only).
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS alerts (' +
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, ' +
+        'started_at INTEGER NOT NULL, resolved_at INTEGER, reason TEXT, ' +
+        'peak_failures INTEGER NOT NULL DEFAULT 0, ' +
+        'threshold INTEGER NOT NULL DEFAULT 5)').run()
     })().catch((e) => { schemaReady = null; throw e })
   }
   return schemaReady
@@ -2515,6 +2536,7 @@ function recordStat(env, ctx, platform, kind, ok, category) {
           ' consecutive_failures = consecutive_failures + 1')
           .bind(platform, now, FAILURE_LABELS[category] ? category : 'other', now).run()
       }
+      await evaluatePlatformAlert(db, platform)
       if (Math.random() < 0.02) {
         await db.prepare('DELETE FROM stats_daily WHERE day < ?')
           .bind(cairoDay(now - 180 * 86400000)).run()
@@ -2598,11 +2620,14 @@ async function readStats(db, days) {
   }
 }
 
-async function backupCurrentContent(db) {
+async function backupCurrentContent(db, fallbackToDefaults = false) {
   const current = await storeGet(db, 'content')
-  if (!current) return
+  if (!current && !fallbackToDefaults) return
   const id = new Date().toISOString()
-  await storePut(db, 'backup:' + id, JSON.stringify({ savedAt: id, content: JSON.parse(current) }))
+  await storePut(db, 'backup:' + id, JSON.stringify({
+    savedAt: id,
+    content: current ? JSON.parse(current) : validateContent(CONTENT_DEFAULTS),
+  }))
   const keys = (await storeKeys(db, 'backup:')).sort()
   for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BACKUPS))) {
     await storeDelete(db, key)
@@ -2752,6 +2777,267 @@ const SEO_PATHS = {
   '/privacy': 'privacy', '/privacy.html': 'privacy',
   '/terms': 'terms', '/terms.html': 'terms',
 }
+
+// ------------------------------------------------- maintenance mode
+// «وضع الصيانة»: dashboard toggle + custom message, OFF by default and
+// never enabled by anything except the owner in /admin. When ON:
+// public pages serve a 503 maintenance page (Retry-After), and
+// /api/analyse + /api/download pause with an honest Arabic error.
+// /admin and the admin APIs stay reachable (so it can be turned off),
+// and /api/content, /api/app-announcement and /api/latest-app keep
+// working — app users still receive notices and update downloads.
+
+const MAINTENANCE_KEY = 'maintenance'
+const MAINTENANCE_DEFAULT_MESSAGE =
+  'الموقع في صيانة مؤقتة دلوقتي. هنرجع قريب، شكرًا لصبرك.'
+const MAINTENANCE_PATHS = new Set([
+  ...Object.keys(SEO_PATHS), '/install', '/install.html',
+])
+
+async function readMaintenance(db) {
+  const off = { enabled: false, message: MAINTENANCE_DEFAULT_MESSAGE, updatedAt: null }
+  if (!db) return off
+  try {
+    const raw = await storeGet(db, MAINTENANCE_KEY)
+    if (!raw) return off
+    const m = JSON.parse(raw)
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return off
+    return {
+      enabled: m.enabled === true,
+      message: typeof m.message === 'string' && m.message.trim()
+        ? m.message : MAINTENANCE_DEFAULT_MESSAGE,
+      updatedAt: Number(m.updatedAt) || null,
+    }
+  } catch { return off }
+}
+
+function validateMaintenance(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw err(400, 'بيانات وضع الصيانة مش سليمة.')
+  }
+  const message = cleanStr(input.message ?? '', 500, 'رسالة الصيانة')
+  return {
+    enabled: input.enabled === true,
+    message: message || MAINTENANCE_DEFAULT_MESSAGE,
+  }
+}
+
+function maintenanceResponse(request, maint) {
+  const message = escapeHtmlText(maint.message)
+  const html = '<!doctype html>\n<html lang="ar" dir="rtl">\n<head>\n' +
+    '<meta charset="UTF-8" />\n' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />\n' +
+    '<meta name="robots" content="noindex, nofollow" />\n' +
+    '<meta name="theme-color" content="#191B1F" />\n' +
+    '<link rel="icon" type="image/png" href="/icon.png" />\n' +
+    '<link href="/fonts.css" rel="stylesheet" />\n' +
+    '<title>Vidoza — صيانة مؤقتة</title>\n</head>\n' +
+    '<body style="margin:0;min-height:100vh;background:#191B1F;color:#fff;' +
+    'font-family:Tajawal,system-ui,sans-serif;display:flex;align-items:center;' +
+    'justify-content:center;padding:1.5rem;box-sizing:border-box">\n' +
+    '<main style="max-width:32rem;width:100%;text-align:center;' +
+    'border:1px solid rgba(55,57,64,.7);border-radius:28px;' +
+    'background:rgba(32,33,38,.92);padding:2.5rem 2rem;' +
+    'box-shadow:8px 8px 20px rgba(0,0,0,.45)">\n' +
+    '<img src="/icon-88.webp" alt="أيقونة Vidoza" width="72" height="72" ' +
+    'style="border-radius:20px;box-shadow:8px 8px 20px rgba(0,0,0,.45)" />\n' +
+    '<p dir="ltr" style="margin:1rem 0 0;font-size:1.6rem;font-weight:900">' +
+    'Vido<span style="color:#E52A30">za</span></p>\n' +
+    '<h1 style="margin:1.25rem 0 0;font-size:1.7rem;font-weight:900">صيانة مؤقتة</h1>\n' +
+    '<p style="margin:1rem 0 0;color:#C9C9CE;line-height:2;font-size:1.05rem">' +
+    message + '</p>\n' +
+    '<p style="margin:1.5rem 0 0;color:#92959D;line-height:1.9;font-size:.92rem">' +
+    'التحليل والتنزيل من الموقع واقفين مؤقتًا، وتطبيق أندرويد شغال زي ما هو.</p>\n' +
+    '</main>\n</body>\n</html>\n'
+  return new Response(request.method === 'HEAD' ? null : html, {
+    status: 503,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Retry-After': '3600',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  })
+}
+
+// ------------------------------------------------- failure alerts
+// «التنبيهات»: in-dashboard alert center fed by platform_status. When a
+// platform fails N times consecutively (threshold configurable in the
+// dashboard, default 5) an alert opens; it auto-resolves on the next
+// success. Aggregate platform state only — no visitor data. External
+// notification (email/Telegram) is NOT wired: no channel has been
+// chosen yet, and the dashboard says so honestly.
+
+const ALERTS_CONFIG_KEY = 'alertsConfig'
+const ALERTS_DEFAULT_THRESHOLD = 5
+
+async function readAlertsThreshold(db) {
+  try {
+    const raw = await storeGet(db, ALERTS_CONFIG_KEY)
+    const cfg = raw ? JSON.parse(raw) : null
+    const n = Number(cfg?.threshold)
+    if (Number.isInteger(n) && n >= 2 && n <= 50) return n
+  } catch { /* fall through to default */ }
+  return ALERTS_DEFAULT_THRESHOLD
+}
+
+function validateAlertsThreshold(input) {
+  const n = Number(input?.threshold)
+  if (!Number.isInteger(n) || n < 2 || n > 50) {
+    throw err(400, 'حد التنبيه لازم يكون رقم صحيح من 2 لـ 50.')
+  }
+  return n
+}
+
+/** Open/update/resolve the alert for one platform from its current
+ *  platform_status row. Idempotent; safe to call on every event/read. */
+async function evaluatePlatformAlert(db, platform) {
+  if (!STATS_PLATFORMS.includes(platform)) return
+  await ensureSchema(db)
+  const threshold = await readAlertsThreshold(db)
+  const status = await db.prepare(
+    'SELECT last_success_at, last_failure_at, last_failure_reason,' +
+    ' consecutive_failures FROM platform_status WHERE platform = ?')
+    .bind(platform).first()
+  const active = await db.prepare(
+    'SELECT id, peak_failures FROM alerts' +
+    ' WHERE platform = ? AND resolved_at IS NULL ORDER BY id DESC LIMIT 1')
+    .bind(platform).first()
+  const consecutive = status?.consecutive_failures || 0
+  if (active && consecutive === 0) {
+    // Auto-resolve on the next success (consecutive resets to 0).
+    await db.prepare('UPDATE alerts SET resolved_at = ? WHERE id = ?')
+      .bind(status?.last_success_at || Date.now(), active.id).run()
+    return
+  }
+  if (consecutive >= threshold) {
+    const reason = FAILURE_LABELS[status?.last_failure_reason]
+      ? status.last_failure_reason : 'other'
+    if (active) {
+      await db.prepare(
+        'UPDATE alerts SET peak_failures = ?, reason = ? WHERE id = ?')
+        .bind(Math.max(active.peak_failures || 0, consecutive), reason, active.id).run()
+    } else {
+      await db.prepare(
+        'INSERT INTO alerts (platform, started_at, resolved_at, reason,' +
+        ' peak_failures, threshold) VALUES (?, ?, NULL, ?, ?, ?)')
+        .bind(platform, status?.last_failure_at || Date.now(), reason,
+          consecutive, threshold).run()
+    }
+  }
+}
+
+async function syncAlerts(db) {
+  for (const platform of STATS_PLATFORMS) {
+    await evaluatePlatformAlert(db, platform)
+  }
+}
+
+async function readAlerts(db) {
+  await ensureSchema(db)
+  await syncAlerts(db)
+  const { results } = await db.prepare(
+    'SELECT id, platform, started_at, resolved_at, reason, peak_failures,' +
+    ' threshold FROM alerts ORDER BY started_at DESC, id DESC LIMIT 50').all()
+  const alerts = (results || []).map((r) => ({
+    id: r.id,
+    platform: r.platform,
+    startedAt: r.started_at,
+    resolvedAt: r.resolved_at || null,
+    active: !r.resolved_at,
+    reason: r.reason || 'other',
+    reasonAr: FAILURE_LABELS[r.reason] || FAILURE_LABELS.other,
+    peakFailures: r.peak_failures || 0,
+    threshold: r.threshold || ALERTS_DEFAULT_THRESHOLD,
+  }))
+  return {
+    threshold: await readAlertsThreshold(db),
+    activeCount: alerts.filter((a) => a.active).length,
+    alerts,
+  }
+}
+
+// ------------------------------------------------- export / import
+// «تصدير واستيراد المحتوى»: one JSON file with everything editable —
+// the content document (texts, FAQ, pages, links + visibility,
+// announcement + schedule), SEO overrides and the app-announcement
+// draft state. Password, sessions and stats are NEVER exported.
+// Import validates through the same whitelists as normal saves, shows
+// a preview summary first, and takes an automatic backup of the
+// current content before applying. An imported app announcement is
+// stored DISABLED so importing can never blast users by accident;
+// the owner re-enables/sends it from «إشعار التطبيق» when ready.
+
+const EXPORT_KIND = 'vidoza-content-export'
+
+async function buildExport(db) {
+  const raw = await storeGet(db, 'content')
+  const content = validateContent(raw ? JSON.parse(raw) : CONTENT_DEFAULTS)
+  const seo = validateSeo(await readSeo(db))
+  const ann = await readAppAnnouncement(db)
+  return {
+    app: 'vidoza',
+    kind: EXPORT_KIND,
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    content,
+    seo,
+    appAnnouncement: ann
+      ? {
+          enabled: ann.enabled === true,
+          title: String(ann.title || ''),
+          text: String(ann.text || ''),
+          url: String(ann.url || ''),
+        }
+      : null,
+  }
+}
+
+function validateImport(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw err(400, 'الملف مش سليم. اختر ملف تصدير محتوى Vidoza بصيغة JSON.')
+  }
+  if (input.kind !== EXPORT_KIND || input.version !== 1) {
+    throw err(400, 'الملف ده مش ملف تصدير محتوى Vidoza صالح (أو إصداره مش مدعوم).')
+  }
+  if (!input.content || typeof input.content !== 'object') {
+    throw err(400, 'الملف مفيهوش محتوى. ما اتغيرش حاجة.')
+  }
+  const content = validateContent(input.content)
+  const seo = input.seo == null ? {} : validateSeo(input.seo)
+  let appAnnouncement = null
+  if (input.appAnnouncement != null) {
+    const a = input.appAnnouncement
+    if (typeof a !== 'object' || Array.isArray(a)) {
+      throw err(400, 'بيانات إشعار التطبيق في الملف مش سليمة.')
+    }
+    if (String(a.title || '').trim() || String(a.text || '').trim()) {
+      appAnnouncement = {
+        ...validateAppAnnouncement(a),
+        wasEnabled: a.enabled === true,
+      }
+    }
+  }
+  return { content, seo, appAnnouncement }
+}
+
+function importPreview(v) {
+  const links = Object.values(v.content.links)
+  return {
+    faqCount: v.content.home.faq.length,
+    pagesCount: Object.keys(v.content.pages).length,
+    linksSet: links.filter(Boolean).length,
+    linksHidden: Object.values(v.content.linksVisibility)
+      .filter((visible) => visible === false).length,
+    announcementEnabled: v.content.announcement.enabled === true,
+    announcementScheduled: v.content.announcement.startAt != null ||
+      v.content.announcement.endAt != null,
+    seoOverrides: Object.keys(v.seo).length,
+    appAnnouncement: !!v.appAnnouncement,
+    appAnnouncementWasEnabled: v.appAnnouncement?.wasEnabled === true,
+  }
+}
+
 
 function adminJson(request, status, obj, extraHeaders = {}) {
   const res = jsonResponse(request, status, obj)
@@ -3078,6 +3364,79 @@ async function handleAdmin(request, env, pathname) {
     return adminJson(request, 200, { ok: true, seo })
   }
 
+if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      maintenance: await readMaintenance(db),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/maintenance' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    const maint = { ...validateMaintenance(body), updatedAt: Date.now() }
+    await storePut(db, MAINTENANCE_KEY, JSON.stringify(maint))
+    return adminJson(request, 200, { ok: true, maintenance: maint })
+  }
+
+  if (pathname === '/api/admin/alerts' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      ...(await readAlerts(db)),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/alerts/config' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    const threshold = validateAlertsThreshold(body)
+    await storePut(db, ALERTS_CONFIG_KEY, JSON.stringify({ threshold }))
+    return adminJson(request, 200, { ok: true, ...(await readAlerts(db)) })
+  }
+
+  if (pathname === '/api/admin/export' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    return adminJson(request, 200, { ok: true, export: await buildExport(db) })
+  }
+
+  if (pathname === '/api/admin/import' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 512 * 1024)
+    const validated = validateImport(body?.data)
+    const preview = importPreview(validated)
+    if (body?.dryRun === true) {
+      return adminJson(request, 200, { ok: true, dryRun: true, preview })
+    }
+    // Automatic backup of the current content before anything changes
+    // (the defaults, if nothing was ever saved).
+    await backupCurrentContent(db, true)
+    await storePut(db, 'content', JSON.stringify(validated.content))
+    await storePut(db, SEO_KEY, JSON.stringify(validated.seo))
+    let appAnnouncementImported = false
+    if (validated.appAnnouncement) {
+      const prev = await readAppAnnouncement(db)
+      await storePut(db, APP_ANN_KEY, JSON.stringify({
+        // Imported disabled on purpose: importing must never send a
+        // notice to app users by accident.
+        enabled: false,
+        id: prev?.id ? String(prev.id) : randomHex(8),
+        title: validated.appAnnouncement.title,
+        text: validated.appAnnouncement.text,
+        url: validated.appAnnouncement.url,
+        updatedAt: Date.now(),
+      }))
+      appAnnouncementImported = true
+    }
+    return adminJson(request, 200, {
+      ok: true, preview, appAnnouncementImported,
+      backups: await listBackups(db),
+    })
+  }
+
   throw err(404, 'المسار ده مش موجود.')
 }
 
@@ -3085,6 +3444,14 @@ async function handleAdmin(request, env, pathname) {
  *  static pages are handled here too (see phase 2 section below). */
 export async function handlePage(request, env) {
   const { pathname } = new URL(request.url)
+  // Maintenance mode: public pages pause with a 503 page. /admin is
+  // deliberately not in MAINTENANCE_PATHS, so the dashboard (and the
+  // way to turn this off) always stays reachable.
+  if ((request.method === 'GET' || request.method === 'HEAD') &&
+      MAINTENANCE_PATHS.has(pathname)) {
+    const maint = await readMaintenance(dbOf(env))
+    if (maint.enabled) return maintenanceResponse(request, maint)
+  }
   // SEO overrides: only pages with a stored override are rewritten;
   // everything else falls through to the untouched static asset.
   const seoPageId = SEO_PATHS[pathname]
@@ -3139,6 +3506,13 @@ export async function handleApi(request, env, ctx) {
         pathname.startsWith('/api/admin/')) {
       return await handleAdmin(request, env, pathname)
     }
+    if (pathname === '/api/analyse' || pathname === '/api/download') {
+      const maint = await readMaintenance(dbOf(env))
+      if (maint.enabled) {
+        throw err(503, 'الموقع في وضع الصيانة دلوقتي. ' + maint.message,
+          { 'Retry-After': '3600' })
+      }
+    }
     if (pathname === '/api/analyse') {
       if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
       rateLimit(ip, 'analyse', 20)
@@ -3191,7 +3565,11 @@ export async function handleApi(request, env, ctx) {
       throw e
     }
   } catch (e) {
-    if (e instanceof ApiError) return jsonResponse(request, e.status, { errorAr: e.errorAr })
+    if (e instanceof ApiError) {
+      const res = jsonResponse(request, e.status, { errorAr: e.errorAr })
+      if (e.headers) for (const [k, v] of Object.entries(e.headers)) res.headers.set(k, v)
+      return res
+    }
     return jsonResponse(request, 500, { errorAr: 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.' })
   }
 }

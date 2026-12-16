@@ -83,8 +83,11 @@
               <button type="button" data-tab="app-ann" class="tab">إشعار التطبيق</button>
               <button type="button" data-tab="stats" class="tab">الإحصائيات</button>
               <button type="button" data-tab="platform-status" class="tab">حالة المنصات</button>
+              <button type="button" data-tab="alerts" class="tab">التنبيهات <span id="alerts-badge" class="tab-badge" hidden></span></button>
               <button type="button" data-tab="preview" class="tab">معاينة</button>
               <button type="button" data-tab="backups" class="tab">النسخ الاحتياطية</button>
+              <button type="button" data-tab="maintenance" class="tab">وضع الصيانة</button>
+              <button type="button" data-tab="export-import" class="tab">تصدير واستيراد</button>
               <button type="button" data-tab="security" class="tab">أمان الحساب</button>
             </nav>
 
@@ -279,6 +282,89 @@
                 <span id="status-status" role="status"></span>
               </div>
               <div id="platform-status-list" class="status-grid"></div>
+            </div>
+
+<div id="tab-alerts" class="tab-panel panel" hidden>
+              <h2>التنبيهات</h2>
+              <p class="muted">
+                لو منصة فشلت كذا مرة ورا بعض، بيفتح تنبيه هنا تلقائيًا وبيتقفل
+                لوحده أول ما المنصة تنجح تاني. التنبيهات دي جوه الداشبورد بس
+                دلوقتي — التنبيه الخارجي (إيميل أو تيليجرام) لسه محتاج تختار
+                القناة ونظبطها، فمش هيوصلك إشعار بره الداشبورد لحد ما نعمل كده.
+                مفيش أي بيانات زوار في التنبيهات.
+              </p>
+              <div class="stats-controls">
+                <button type="button" class="btn-ghost" id="alerts-refresh">تحديث</button>
+                <span id="alerts-status" role="status"></span>
+              </div>
+              <label>يفتح التنبيه بعد كام فشل متتالي؟ (من 2 لـ 50)
+                <input type="number" id="alerts-threshold" min="2" max="50" step="1" />
+              </label>
+              <div class="ann-actions">
+                <button type="button" class="btn-brand btn-solid" id="alerts-threshold-save">حفظ حد التنبيه</button>
+              </div>
+              <h3 class="stats-subtitle">تنبيهات شغالة دلوقتي</h3>
+              <div id="alerts-active"></div>
+              <h3 class="stats-subtitle">سجل التنبيهات</h3>
+              <div id="alerts-history"></div>
+            </div>
+
+            <div id="tab-maintenance" class="tab-panel panel" hidden>
+              <h2>وضع الصيانة</h2>
+              <p class="muted">
+                زر يقفل الموقع مؤقتًا وقت أي تحديث كبير: الزوار هيشوفوا صفحة
+                صيانة برسالتك، والتحليل والتنزيل من الموقع هيقفوا. الداشبورد
+                دي هتفضل مفتوحة عشان تقدر تقفله، وإشعار التطبيق وتنزيل أحدث
+                إصدار من التطبيق هيكملوا شغالين عادي.
+              </p>
+              <p id="maint-state" class="ann-state" role="status">جاري تحميل حالة الصيانة…</p>
+              <label class="check">
+                <input type="checkbox" id="maint-enabled" />
+                تفعيل وضع الصيانة (قفل الموقع مؤقتًا)
+              </label>
+              <label>رسالة الصيانة اللي هتظهر للزوار
+                <textarea id="maint-message" rows="3" maxlength="500" placeholder="مثال: بنعمل تحديث كبير وهنرجع قريب."></textarea>
+              </label>
+              <h3 class="ann-preview-title">معاينة صفحة الصيانة</h3>
+              <div class="ann-preview" aria-label="معاينة رسالة الصيانة">
+                <strong>صيانة مؤقتة</strong>
+                <p id="maint-pv-message"></p>
+              </div>
+              <div class="ann-actions">
+                <button type="button" class="btn-brand btn-solid" id="maint-save">حفظ وضع الصيانة</button>
+                <span id="maint-status" role="status"></span>
+              </div>
+            </div>
+
+            <div id="tab-export-import" class="tab-panel panel" hidden>
+              <h2>تصدير واستيراد المحتوى</h2>
+              <p class="muted">
+                نزّل نسخة من كل تعديلاتك في ملف JSON واحد (النصوص والأسئلة
+                والصفحات والروابط وأيقوناتها وشريط الإعلان وجدولته وSEO
+                ومسودة إشعار التطبيق)، وارجع بيها أي وقت بالاستيراد.
+                كلمة السر والجلسات والإحصائيات مش بتتصدر أبدًا.
+              </p>
+              <h3 class="stats-subtitle">تصدير</h3>
+              <div class="ann-actions">
+                <button type="button" class="btn-brand btn-solid" id="export-btn">تنزيل ملف التصدير</button>
+                <span id="export-status" role="status"></span>
+              </div>
+              <h3 class="stats-subtitle">استيراد</h3>
+              <p class="muted">
+                اختر ملف تصدير، وهنعرض لك ملخصه الأول قبل أي تغيير. الاستيراد
+                بياخد نسخة احتياطية من المحتوى الحالي تلقائيًا قبل ما يبدله،
+                وإشعار التطبيق المستورد بيتحفظ موقوف عشان ما يتبعتش للمستخدمين
+                بالغلط — فعّله أو ابعته بنفسك من تبويب «إشعار التطبيق».
+                لو الملف مفيهوش إشعار تطبيق، الإشعار الحالي هيفضل زي ما هو.
+              </p>
+              <label>ملف التصدير (JSON)
+                <input type="file" id="import-file" accept=".json,application/json" />
+              </label>
+              <div id="import-preview" class="ann-state" role="status" hidden></div>
+              <div class="ann-actions">
+                <button type="button" class="btn-brand btn-solid" id="import-btn" disabled>تأكيد الاستيراد</button>
+                <span id="import-status" role="status"></span>
+              </div>
             </div>
 
             <div id="tab-preview" class="tab-panel panel" hidden>

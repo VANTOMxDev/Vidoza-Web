@@ -390,6 +390,7 @@ async function loadDashboard() {
   refreshEditors()
   show('dash-view')
   loadAppAnnouncement()
+  loadAlerts()
 }
 
 /* ---------------------------------------------------------- app announcement */
@@ -1031,6 +1032,277 @@ function initSeo() {
   }
 }
 
+/* ---------------------------------------------------------- alerts */
+
+let alertsLoaded = false
+
+function updateAlertsBadge(count) {
+  const badge = $('#alerts-badge')
+  badge.hidden = !count
+  badge.textContent = count ? fmtNum(count) : ''
+  badge.setAttribute('aria-label', count ? `${count} تنبيه شغال` : '')
+}
+
+function alertRow(a) {
+  const row = el('div', 'alert-row' + (a.active ? ' is-active' : ''))
+  const head = el('div', 'stat-row-head')
+  head.append(el('strong', '', PLATFORM_LABELS[a.platform] || a.platform))
+  head.append(el('span', 'state-pill ' + (a.active ? 'state-down' : 'state-ok'),
+    a.active ? 'شغال دلوقتي' : 'اتقفل'))
+  row.append(head)
+  row.append(el('p', 'status-line',
+    `بدأ: ${fmtWhen(a.startedAt)} • فشل متتالي وصل لـ ${fmtNum(a.peakFailures)} ` +
+    `(الحد ${fmtNum(a.threshold)})`))
+  row.append(el('p', 'status-line', `السبب: ${a.reasonAr}`))
+  if (!a.active) {
+    row.append(el('p', 'status-line', `اتقفل تلقائيًا مع أول نجاح: ${fmtWhen(a.resolvedAt)}`))
+  }
+  return row
+}
+
+function renderAlerts(data) {
+  updateAlertsBadge(data.activeCount || 0)
+  $('#alerts-threshold').value = data.threshold || 5
+  const active = (data.alerts || []).filter((a) => a.active)
+  const history = data.alerts || []
+  const activeBox = $('#alerts-active')
+  activeBox.replaceChildren()
+  if (!active.length) {
+    activeBox.append(el('p', 'muted', 'مفيش تنبيهات شغالة. كل المنصات تحت حد الفشل المتتالي.'))
+  } else {
+    for (const a of active) activeBox.append(alertRow(a))
+  }
+  const historyBox = $('#alerts-history')
+  historyBox.replaceChildren()
+  if (!history.length) {
+    historyBox.append(el('p', 'muted', 'لسه مفيش تنبيهات اتسجلت.'))
+  } else {
+    for (const a of history) historyBox.append(alertRow(a))
+  }
+}
+
+async function loadAlerts() {
+  const status = $('#alerts-status')
+  status.textContent = 'جاري التحميل…'
+  status.className = ''
+  try {
+    const data = await api('/api/admin/alerts')
+    if (data.csrf) csrf = data.csrf
+    renderAlerts(data)
+    alertsLoaded = true
+    status.textContent = ''
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    status.textContent = e.message
+    status.className = 'err'
+  }
+}
+
+function initAlerts() {
+  $('#alerts-refresh').onclick = loadAlerts
+  $('#alerts-threshold-save').onclick = async () => {
+    const status = $('#alerts-status')
+    const threshold = Number($('#alerts-threshold').value)
+    if (!Number.isInteger(threshold) || threshold < 2 || threshold > 50) {
+      status.textContent = 'حد التنبيه لازم يكون رقم صحيح من 2 لـ 50.'
+      status.className = 'err'
+      return
+    }
+    try {
+      const data = await api('/api/admin/alerts/config', {
+        method: 'POST', body: { threshold },
+      })
+      renderAlerts(data)
+      status.textContent = 'اتحفظ حد التنبيه.'
+      status.className = 'ok'
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      status.textContent = e.message
+      status.className = 'err'
+    }
+  }
+}
+
+/* ---------------------------------------------------------- maintenance */
+
+let maintenanceLoaded = false
+let maintenanceWasEnabled = false
+
+function maintStatus(text, kind) {
+  const s = $('#maint-status')
+  s.textContent = text
+  s.className = kind || ''
+}
+
+function renderMaintenancePreview() {
+  $('#maint-pv-message').textContent = $('#maint-message').value.trim() ||
+    'الموقع في صيانة مؤقتة دلوقتي. هنرجع قريب، شكرًا لصبرك.'
+}
+
+function renderMaintenanceState(maint) {
+  maintenanceWasEnabled = maint?.enabled === true
+  const state = $('#maint-state')
+  state.textContent = maintenanceWasEnabled
+    ? 'وضع الصيانة شغال دلوقتي: الموقع مقفول للزوار، والداشبورد دي مفتوحة عشان تقدر تقفله.'
+    : 'وضع الصيانة مقفول: الموقع شغال للزوار عادي.'
+  state.className = 'ann-state' + (maintenanceWasEnabled ? ' maint-on' : '')
+  $('#maint-enabled').checked = maintenanceWasEnabled
+  $('#maint-message').value = maint?.message || ''
+  renderMaintenancePreview()
+}
+
+async function loadMaintenance() {
+  try {
+    const data = await api('/api/admin/maintenance')
+    if (data.csrf) csrf = data.csrf
+    renderMaintenanceState(data.maintenance)
+    maintenanceLoaded = true
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    $('#maint-state').textContent = 'تعذر تحميل حالة الصيانة. حدّث الصفحة وجرّب تاني.'
+  }
+}
+
+function initMaintenance() {
+  $('#maint-message').oninput = renderMaintenancePreview
+  $('#maint-save').onclick = async () => {
+    const enabled = $('#maint-enabled').checked
+    if (enabled && !maintenanceWasEnabled &&
+        !confirm('تفعيل وضع الصيانة هيقفل الموقع للزوار فورًا ويوقف التحليل والتنزيل من الموقع. الداشبورد هتفضل مفتوحة. متأكد؟')) {
+      return
+    }
+    const btn = $('#maint-save')
+    btn.disabled = true
+    maintStatus('جاري الحفظ…', '')
+    try {
+      const data = await api('/api/admin/maintenance', {
+        method: 'POST',
+        body: { enabled, message: $('#maint-message').value.trim() },
+      })
+      renderMaintenanceState(data.maintenance)
+      maintStatus(enabled
+        ? 'اتفعّل وضع الصيانة. الموقع مقفول للزوار دلوقتي.'
+        : 'اتقفل وضع الصيانة. الموقع رجع شغال للزوار.', 'ok')
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      maintStatus(e.message, 'err')
+    } finally {
+      btn.disabled = false
+    }
+  }
+}
+
+/* ---------------------------------------------------------- export / import */
+
+let importData = null
+
+function ioStatus(id, text, kind) {
+  const s = $(id)
+  s.textContent = text
+  s.className = kind || ''
+}
+
+function importPreviewText(p) {
+  const lines = [
+    'ملخص الملف قبل الاستيراد:',
+    `أسئلة شائعة: ${fmtNum(p.faqCount)} • صفحات منصات وقانونية: ${fmtNum(p.pagesCount)}`,
+    `روابط تواصل ممتلئة: ${fmtNum(p.linksSet)} • أيقونات مخفية: ${fmtNum(p.linksHidden)}`,
+    `شريط الإعلان: ${p.announcementEnabled ? 'مفعّل' : 'موقوف'}` +
+      (p.announcementScheduled ? ' (بجدولة)' : ''),
+    `تعديلات SEO: ${fmtNum(p.seoOverrides)} صفحة`,
+    p.appAnnouncement
+      ? 'إشعار التطبيق: موجود في الملف وهيتحفظ موقوف لحد ما تفعّله بنفسك.'
+      : 'إشعار التطبيق: مش موجود في الملف، والحالي هيفضل زي ما هو.',
+    'الاستيراد هيبدل المحتوى الحالي، مع نسخة احتياطية تلقائية منه الأول.',
+  ]
+  return lines.join('\n')
+}
+
+function initExportImport() {
+  $('#export-btn').onclick = async () => {
+    const btn = $('#export-btn')
+    btn.disabled = true
+    ioStatus('#export-status', 'جاري تجهيز الملف…', '')
+    try {
+      const data = await api('/api/admin/export', { method: 'POST', body: {} })
+      const blob = new Blob([JSON.stringify(data.export, null, 2)],
+        { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `vidoza-content-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.append(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      ioStatus('#export-status', 'اتنزّل ملف التصدير.', 'ok')
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      ioStatus('#export-status', e.message, 'err')
+    } finally {
+      btn.disabled = false
+    }
+  }
+
+  $('#import-file').onchange = async (e) => {
+    importData = null
+    $('#import-btn').disabled = true
+    const preview = $('#import-preview')
+    preview.hidden = true
+    const file = e.target.files?.[0]
+    if (!file) return
+    ioStatus('#import-status', 'جاري فحص الملف…', '')
+    try {
+      if (file.size > 512 * 1024) {
+        throw new Error('الملف أكبر من الحد المسموح (512KB).')
+      }
+      let parsed
+      try {
+        parsed = JSON.parse(await file.text())
+      } catch {
+        throw new Error('الملف مش JSON سليم. اختر ملف التصدير زي ما نزل من هنا.')
+      }
+      const data = await api('/api/admin/import', {
+        method: 'POST', body: { data: parsed, dryRun: true },
+      })
+      importData = parsed
+      preview.textContent = importPreviewText(data.preview)
+      preview.hidden = false
+      $('#import-btn').disabled = false
+      ioStatus('#import-status', 'الملف سليم. راجع الملخص ودوس تأكيد الاستيراد.', 'ok')
+    } catch (err) {
+      if (err.status === 401) { show('login-view'); return }
+      ioStatus('#import-status', err.message, 'err')
+    }
+  }
+
+  $('#import-btn').onclick = async () => {
+    if (!importData) return
+    if (!confirm('استيراد الملف ده هيبدل محتوى الموقع الحالي (مع نسخة احتياطية تلقائية منه). متأكد؟')) return
+    const btn = $('#import-btn')
+    btn.disabled = true
+    ioStatus('#import-status', 'جاري الاستيراد…', '')
+    try {
+      const data = await api('/api/admin/import', {
+        method: 'POST', body: { data: importData },
+      })
+      importData = null
+      $('#import-file').value = ''
+      $('#import-preview').hidden = true
+      seoLoaded = false
+      await loadDashboard()
+      ioStatus('#import-status',
+        'اتستورد المحتوى واتنشر. النسخة الاحتياطية من اللي قبله موجودة في «النسخ الاحتياطية».', 'ok')
+      return data
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      ioStatus('#import-status', e.message, 'err')
+      btn.disabled = false
+    }
+  }
+}
+
+
 /* ---------------------------------------------------------- password eye */
 
 function initEyeToggles() {
@@ -1059,6 +1331,8 @@ function initTabs() {
            tab.getAttribute('data-tab') === 'platform-status') && !statsLoaded) loadStats()
       if (tab.getAttribute('data-tab') === 'security' && !securityLoaded) loadSecurity()
       if (tab.getAttribute('data-tab') === 'seo' && !seoLoaded) loadSeo()
+      if (tab.getAttribute('data-tab') === 'alerts' && !alertsLoaded) loadAlerts()
+      if (tab.getAttribute('data-tab') === 'maintenance' && !maintenanceLoaded) loadMaintenance()
     }
   })
 }
@@ -1142,6 +1416,9 @@ async function init() {
   initAnnouncementSchedule()
   initSeo()
   initLinkEyes()
+  initAlerts()
+  initMaintenance()
+  initExportImport()
   try {
     const state = await api('/api/admin/state')
     if (state.setupRequired) show('setup-view')

@@ -159,3 +159,16 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}
 input[type=datetime-local]{display:block;width:100%;margin-top:.45rem;border:1px solid #373940;border-radius:16px;background:#151619;color:#fff;font-family:inherit;font-size:1rem;padding:.8rem 1rem;box-shadow:inset 6px 6px 14px rgba(0,0,0,.55),inset -4px -4px 10px rgba(255,255,255,.025);color-scheme:dark}
 .seo-counter{color:#A5A5AA;font-size:.9rem;margin:.35rem 0 0}
 .seo-counter.warn{color:#FBBF24;font-weight:700}
+
+/* Alerts badge/rows, maintenance, export-import */
+.tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:1.45rem;height:1.45rem;padding:0 .4rem;margin-inline-start:.35rem;border-radius:9999px;background:#E52A30;color:#fff;font-size:.8rem;font-weight:900;vertical-align:middle}
+.tab.is-active .tab-badge{background:#fff;color:#C51D24}
+.alert-row{border:1px solid rgba(55,57,64,.6);border-radius:18px;background:rgba(30,31,35,.85);padding:.85rem 1.1rem;margin:.6rem 0}
+.alert-row.is-active{border-color:rgba(229,42,48,.55);background:rgba(197,29,36,.1)}
+.alert-row .status-line{margin:.25rem 0 0}
+#alerts-status,#maint-status,#export-status,#import-status{font-weight:800;color:#A5A5AA}
+#alerts-status.ok,#maint-status.ok,#export-status.ok,#import-status.ok{color:#4ADE80}
+#alerts-status.err,#maint-status.err,#export-status.err,#import-status.err{color:#FF5A60}
+.ann-state.maint-on{color:#FF5A60}
+input[type=number],input[type=file]{display:block;width:100%;margin-top:.45rem;border:1px solid #373940;border-radius:16px;background:#151619;color:#fff;font-family:inherit;font-size:1rem;padding:.8rem 1rem;box-shadow:inset 6px 6px 14px rgba(0,0,0,.55),inset -4px -4px 10px rgba(255,255,255,.025)}
+#import-preview{white-space:pre-line;margin-top:1rem}

@@ -121,7 +121,7 @@ export default function BatchPanel({
       if (!item.isVideo || mode !== 'audio') {
         const ext = item.isVideo ? 'mp4' : 'jpg'
         const blob = await fetchWithProgress(
-          downloadProxyUrl(variant.url, result.platform, `${base}.${ext}`, url),
+          downloadProxyUrl(variant.url, result.platform, `${base}.${ext}`, url, variant.sig),
           index,
           ctrl.signal,
         )
@@ -135,7 +135,7 @@ export default function BatchPanel({
           patch(index, { state: 'downloading', pct: null })
           try {
             const mp3 = await convertAudioToMp3(
-              downloadProxyUrl(variant.audioUrl, result.platform, `${base}.m4a`, url),
+              downloadProxyUrl(variant.audioUrl, result.platform, `${base}.m4a`, url, variant.audioSig),
               (_stage, ratio) => patch(index, { pct: Math.round(ratio * 100) }),
               ctrl.signal,
             )
@@ -143,7 +143,7 @@ export default function BatchPanel({
           } catch (e) {
             if (cancelRef.current || ctrl.signal.aborted) throw e
             const blob = await fetchWithProgress(
-              downloadProxyUrl(variant.audioUrl, result.platform, `${base}.m4a`, url),
+              downloadProxyUrl(variant.audioUrl, result.platform, `${base}.m4a`, url, variant.audioSig),
               index,
               ctrl.signal,
             )

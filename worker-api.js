@@ -48,6 +48,20 @@ const PAGE_CAP_BYTES = 4 * 1024 * 1024
 const MAX_REDIRECTS = 5
 const FETCH_TIMEOUT_MS = 15_000
 const DOWNLOAD_MAX_BYTES = 500 * 1024 * 1024
+// SEC-W01: signed download authorizations live this long (reusable for
+// Range/preview until expiry, then the user re-analyses).
+const DOWNLOAD_SIG_TTL_S = 60 * 60
+// SEC-W02: overall stream deadline + inactivity limit for downloads.
+const DOWNLOAD_DEADLINE_MS = 10 * 60 * 1000
+const DOWNLOAD_INACTIVITY_MS = 30 * 1000
+
+/** Integer env override, clamped. Used for limits so staging/tests can
+ *  tighten (never loosen past the hard caps) without code edits. */
+function envInt(env, name, def, min, max) {
+  const v = Number(env && env[name])
+  if (!Number.isFinite(v) || v <= 0) return def
+  return Math.min(max, Math.max(min, Math.floor(v)))
+}
 
 const UA_DESKTOP =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
@@ -156,7 +170,9 @@ function rateLimit(ip, kind, limit) {
   const key = kind + ':' + ip
   const arr = (rateBuckets.get(key) || []).filter((t) => now - t < 60_000)
   if (arr.length >= limit) {
-    throw err(429, 'طلبات كتير في وقت قصير. استنى دقيقة وجرّب تاني.')
+    const retryAfter = Math.max(1, Math.ceil((60_000 - (now - arr[0])) / 1000))
+    throw err(429, 'طلبات كتير في وقت قصير. استنى دقيقة وجرّب تاني.',
+      { 'Retry-After': String(retryAfter) })
   }
   arr.push(now)
   rateBuckets.set(key, arr)
@@ -166,9 +182,69 @@ function rateLimit(ip, kind, limit) {
 }
 
 function clientIp(request) {
-  return request.headers.get('cf-connecting-ip') ||
-    (request.headers.get('x-forwarded-for') || '').split(',')[0].trim() ||
-    'local'
+  // SEC-W03: only Cloudflare's own header is trusted. X-Forwarded-For is
+  // client-spoofable and is never used for limiting decisions.
+  return request.headers.get('cf-connecting-ip') || 'local'
+}
+
+// SEC-W03 durable rate limiting: fixed 60s windows in D1 so the limit
+// holds across isolates/colos (the in-memory limiter above stays as a
+// cheap first layer). Buckets are keyed by a truncated SHA-256 of the
+// IP — raw IPs are never stored. If D1 is absent or errors, limiting
+// degrades to the in-memory layer only (documented residual risk).
+let rateSchemaReady = null
+function ensureRateSchema(db) {
+  if (!rateSchemaReady) {
+    rateSchemaReady = db.prepare(
+      'CREATE TABLE IF NOT EXISTS rate_limits (' +
+      'bucket TEXT PRIMARY KEY, window_start INTEGER NOT NULL, ' +
+      'count INTEGER NOT NULL DEFAULT 0)').run()
+      .catch((e) => { rateSchemaReady = null; throw e })
+  }
+  return rateSchemaReady
+}
+async function ipBucketKey(ip) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip))
+  return [...new Uint8Array(digest)].slice(0, 12)
+    .map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+const RATE_LIMIT_DEFAULTS = {
+  analyse: 20, download: 30, 'app-stats': 120, 'crash-report': 10,
+  'admin-login': 20, 'admin-setup': 10, 'admin-change-password': 10,
+}
+async function durableRateLimit(env, ip, kind) {
+  const limit = envInt(env, 'RATE_LIMIT_' + kind.toUpperCase().replace(/-/g, '_'),
+    RATE_LIMIT_DEFAULTS[kind] || 60, 1, 100000)
+  rateLimit(ip, kind, limit) // in-memory first layer (also 429s)
+  const db = dbOf(env)
+  if (!db) return
+  const now = Date.now()
+  const windowStart = Math.floor(now / 60_000) * 60_000
+  try {
+    await ensureRateSchema(db)
+    const bucket = kind + ':' + (await ipBucketKey(ip))
+    const row = await db.prepare(
+      'INSERT INTO rate_limits (bucket, window_start, count) VALUES (?, ?, 1) ' +
+      'ON CONFLICT(bucket) DO UPDATE SET ' +
+      'count = CASE WHEN rate_limits.window_start < ? THEN 1 ELSE rate_limits.count + 1 END, ' +
+      'window_start = CASE WHEN rate_limits.window_start < ? THEN ? ELSE rate_limits.window_start END ' +
+      'RETURNING count, window_start')
+      .bind(bucket, windowStart, windowStart, windowStart, windowStart).first()
+    if (row && row.count > limit) {
+      const retryAfter = Math.max(1, Math.ceil((windowStart + 60_000 - now) / 1000))
+      throw err(429, 'طلبات كتير في وقت قصير. استنى دقيقة وجرّب تاني.',
+        { 'Retry-After': String(retryAfter) })
+    }
+    // Opportunistic cleanup of stale buckets (bounded, best-effort).
+    if (Math.random() < 0.01) {
+      await db.prepare('DELETE FROM rate_limits WHERE window_start < ?')
+        .bind(now - 3600_000).run()
+    }
+  } catch (e) {
+    if (e instanceof ApiError) throw e
+    // D1 hiccup: in-memory layer already applied; never fail the request
+    // solely because the durable counter is unavailable.
+  }
 }
 
 function corsOrigin(request) {
@@ -189,14 +265,20 @@ function jsonResponse(request, status, obj) {
 }
 
 /** Read a response body as text, stream-capped; partial body is kept. */
-async function readCappedText(response, cap = PAGE_CAP_BYTES) {
+async function readCappedText(response, cap = PAGE_CAP_BYTES, deadlineMs = FETCH_TIMEOUT_MS) {
   if (!response.body) return ''
   const reader = response.body.getReader()
   const chunks = []
   let total = 0
+  const deadline = Date.now() + deadlineMs
   try {
     for (;;) {
-      const { done, value } = await reader.read()
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) { try { await reader.cancel() } catch { /* ignore */ } break }
+      const { done, value } = await Promise.race([
+        reader.read(),
+        new Promise((resolve) => setTimeout(() => resolve({ done: true, value: undefined, timedOut: true }), remaining)),
+      ])
       if (done) break
       total += value.byteLength
       if (total > cap) {
@@ -275,7 +357,7 @@ async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes,
       }
       continue
     }
-    const text = await readCappedText(response, cap)
+    const text = await readCappedText(response, cap, timeoutMs)
     return { status: response.status, headers: response.headers, finalUrl: url.toString(), text, cookies }
   }
   if (soft) return null
@@ -1283,10 +1365,108 @@ function sanitiseFilename(name, contentType) {
   return base
 }
 
-async function handleDownload(request) {
+// SEC-W01 signed download authorization. The analyse response carries a
+// per-media-URL token `exp.hmacHex` where the HMAC (server secret from
+// env DOWNLOAD_SIGNING_SECRET, never in code/frontend) binds the exact
+// media URL + platform + expiry. Reusable until expiry so Range and
+// preview keep working; tampering with u/platform/exp fails.
+async function hmacTextHex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+function downloadSecret(env) {
+  const secret = env && env.DOWNLOAD_SIGNING_SECRET
+  return typeof secret === 'string' && secret.length >= 32 ? secret : null
+}
+async function signDownloadUrl(env, platform, mediaUrl, nowMs = Date.now()) {
+  const secret = downloadSecret(env)
+  if (!secret) return null
+  const exp = Math.floor(nowMs / 1000) + DOWNLOAD_SIG_TTL_S
+  const sig = await hmacTextHex(secret, `v1\n${platform}\n${exp}\n${mediaUrl}`)
+  return `${exp}.${sig}`
+}
+async function verifyDownloadSig(env, platform, mediaUrl, token, nowMs = Date.now()) {
+  const secret = downloadSecret(env)
+  if (!secret) throw err(503, 'خدمة التحميل مش مهيأة دلوقتي. جرّب بعد شوية أو استخدم التطبيق.')
+  const m = typeof token === 'string' && token.match(/^(\d{10})\.([0-9a-f]{64})$/)
+  if (!m) throw err(403, 'رابط التحميل مش مصرح. حلّل الرابط من جديد وجرّب التحميل من النتيجة.')
+  const exp = Number(m[1])
+  if (exp * 1000 < nowMs) {
+    throw err(403, 'رابط التحميل انتهت صلاحيته. حلّل الرابط من جديد وجرّب تاني.')
+  }
+  const expected = await hmacTextHex(secret, `v1\n${platform}\n${exp}\n${mediaUrl}`)
+  if (!timingSafeEqual(expected, m[2])) {
+    throw err(403, 'رابط التحميل مش مصرح. حلّل الرابط من جديد وجرّب التحميل من النتيجة.')
+  }
+}
+/** Sign every variant url/audioUrl in an analysis result (in place). */
+async function signAnalysisResult(env, result) {
+  if (!downloadSecret(env)) {
+    throw err(503, 'خدمة التحميل مش مهيأة دلوقتي. جرّب بعد شوية أو استخدم التطبيق.')
+  }
+  for (const item of result.items || []) {
+    for (const v of item.variants || []) {
+      if (v.url) v.sig = await signDownloadUrl(env, result.platform, v.url)
+      if (v.audioUrl) v.audioSig = await signDownloadUrl(env, result.platform, v.audioUrl)
+    }
+  }
+  return result
+}
+
+// SEC-W02 actual streaming cap: counts real bytes delivered, aborts the
+// upstream fetch past the cap / overall deadline / inactivity limit,
+// bounded memory (chunk-at-a-time, no buffering of the whole file).
+function cappedDownloadStream(upstreamBody, controller, { maxBytes, deadlineMs, inactivityMs }) {
+  const reader = upstreamBody.getReader()
+  let delivered = 0
+  const startedAt = Date.now()
+  let lastChunkAt = startedAt
+  const stopUpstream = async () => {
+    try { controller.abort() } catch { /* ignore */ }
+    try { await reader.cancel() } catch { /* ignore */ }
+  }
+  return new ReadableStream({
+    async pull(out) {
+      const now = Date.now()
+      const wait = Math.min(
+        deadlineMs - (now - startedAt),
+        inactivityMs - (now - lastChunkAt))
+      if (wait <= 0) { await stopUpstream(); out.error(new Error('download stream timeout')); return }
+      let timer
+      try {
+        const { done, value } = await Promise.race([
+          reader.read(),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('download stream timeout')), wait) }),
+        ])
+        clearTimeout(timer)
+        if (done) { out.close(); return }
+        delivered += value.byteLength
+        lastChunkAt = Date.now()
+        if (delivered > maxBytes) {
+          await stopUpstream()
+          out.error(new Error('download exceeds size cap'))
+          return
+        }
+        out.enqueue(value)
+      } catch (e) {
+        clearTimeout(timer)
+        await stopUpstream()
+        out.error(e)
+      }
+    },
+    async cancel() { await stopUpstream() },
+  })
+}
+
+async function handleDownload(request, env) {
   const params = new URL(request.url).searchParams
   const target = params.get('u') || ''
   const platform = (params.get('platform') || '').toLowerCase()
+  if (!PLATFORM_HOSTS[platform]) throw err(400, 'المنصة مش معروفة.')
+  await verifyDownloadSig(env, platform, target, params.get('sig'))
   let url = validateFetchUrl(target, CDN_SUFFIXES,
     'رابط التحميل مش من شبكة وسائط معروفة، فمش هقدر أنزّله.')
   const headers = {
@@ -1328,6 +1508,7 @@ async function handleDownload(request) {
     }
   }
 
+  const streamController = new AbortController()
   let response = null
   for (const candidate of candidates) {
     url = candidate
@@ -1339,7 +1520,7 @@ async function handleDownload(request) {
   async function fetchCandidate() {
   let response = null
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const controller = new AbortController()
+    const controller = streamController
     const timer = setTimeout(() => controller.abort(), 20_000)
     try {
       response = await fetch(url.toString(), { headers, redirect: 'manual', signal: controller.signal })
@@ -1375,7 +1556,9 @@ async function handleDownload(request) {
   const contentRange = response.headers.get('content-range')
   const totalFromRange = contentRange?.match(/\/(\d+)$/)?.[1]
   const declared = Number(totalFromRange || response.headers.get('content-length')) || 0
-  if (declared > DOWNLOAD_MAX_BYTES) {
+  const maxBytes = envInt(env, 'VIDOZA_DOWNLOAD_MAX_BYTES',
+    DOWNLOAD_MAX_BYTES, 1024, DOWNLOAD_MAX_BYTES)
+  if (declared > maxBytes) {
     try { await response.body?.cancel() } catch { /* ignore */ }
     throw err(413, 'الملف أكبر من الحد المسموح للتحميل من الموقع (500MB). استخدم التطبيق للملفات الكبيرة.')
   }
@@ -1394,7 +1577,16 @@ async function handleDownload(request) {
   if (!out.has('accept-ranges')) out.set('Accept-Ranges', 'bytes')
   const origin = corsOrigin(request)
   if (origin) { out.set('Access-Control-Allow-Origin', origin); out.set('Vary', 'Origin') }
-  return new Response(response.body, { status: response.status, headers: out })
+  const body = response.body
+    ? cappedDownloadStream(response.body, streamController, {
+        maxBytes,
+        deadlineMs: envInt(env, 'VIDOZA_DOWNLOAD_DEADLINE_MS',
+          DOWNLOAD_DEADLINE_MS, 100, DOWNLOAD_DEADLINE_MS),
+        inactivityMs: envInt(env, 'VIDOZA_DOWNLOAD_INACTIVITY_MS',
+          DOWNLOAD_INACTIVITY_MS, 100, DOWNLOAD_INACTIVITY_MS),
+      })
+    : null
+  return new Response(body, { status: response.status, headers: out })
 }
 
 // -------------------------------------------------------------------- router
@@ -3625,7 +3817,7 @@ async function handleAdmin(request, env, pathname, ctx) {
     // Nothing identifying is accepted or stored — no IPs, user
     // agents, URLs or device ids; extra fields are ignored.
     if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
-    rateLimit(ip, 'app-stats', 120)
+    await durableRateLimit(env, ip, 'app-stats')
     const body = await readJsonBody(request, 1024)
     const platform = body?.platform
     const kind = body?.kind
@@ -3648,7 +3840,7 @@ async function handleAdmin(request, env, pathname, ctx) {
   if (pathname === '/api/crash-report') {
     // Opt-in crash report from the app (vc44; toggle default OFF).
     if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
-    rateLimit(ip, 'crash-report', 10)
+    await durableRateLimit(env, ip, 'crash-report')
     const report = validateCrashReport(await readJsonBody(request, 8192))
     if (!report) throw err(400, 'بيانات تقرير العطل مش سليمة.')
     if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه.')
@@ -3678,7 +3870,7 @@ async function handleAdmin(request, env, pathname, ctx) {
 
   if (pathname === '/api/admin/setup') {
     if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
-    rateLimit(ip, 'admin-setup', 10)
+    await durableRateLimit(env, ip, 'admin-setup')
     if (await getAuth(db)) throw err(409, 'كلمة السر متعينة أصلًا. سجل دخول بيها.')
     const body = await readJsonBody(request, 16 * 1024)
     const password = typeof body?.password === 'string' ? body.password : ''
@@ -3703,7 +3895,7 @@ async function handleAdmin(request, env, pathname, ctx) {
 
   if (pathname === '/api/admin/login') {
     if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
-    rateLimit(ip, 'admin-login', 20)
+    await durableRateLimit(env, ip, 'admin-login')
     const failKey = 'loginfail:' + ip
     const fails = Number((await storeGet(db, failKey)) || 0)
     if (fails >= LOGIN_LOCK_THRESHOLD) {
@@ -3874,7 +4066,7 @@ async function handleAdmin(request, env, pathname, ctx) {
 
   if (pathname === '/api/admin/security/change-password') {
     if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
-    rateLimit(ip, 'admin-change-password', 10)
+    await durableRateLimit(env, ip, 'admin-change-password')
     const session = await requireAdmin(request, db)
     const body = await readJsonBody(request, 16 * 1024)
     const current = typeof body?.currentPassword === 'string' ? body.currentPassword : ''
@@ -4158,7 +4350,7 @@ export async function handleApi(request, env, ctx) {
     }
     if (pathname === '/api/analyse') {
       if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
-      rateLimit(ip, 'analyse', 20)
+      await durableRateLimit(env, ip, 'analyse')
       const raw = await readCappedText(request, 16 * 1024)
       let body
       try { body = JSON.parse(raw) } catch { throw err(400, 'بيانات الطلب مش سليمة.') }
@@ -4171,7 +4363,7 @@ export async function handleApi(request, env, ctx) {
         const result = await EXTRACTORS[platform](url.toString())
         if (!result.items?.length) throw err(422, 'ملقيتش وسائط قابلة للتحميل في الرابط ده.')
         recordStat(env, ctx, platform, 'analyse', true)
-        return jsonResponse(request, 200, result)
+        return jsonResponse(request, 200, await signAnalysisResult(env, result))
       } catch (e) {
         recordStat(env, ctx, platform, 'analyse', false, failureCategory(e))
         throw e
@@ -4188,7 +4380,7 @@ export async function handleApi(request, env, ctx) {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       throw err(405, 'طريقة الطلب مش صحيحة.')
     }
-    rateLimit(ip, 'download', 30)
+    await durableRateLimit(env, ip, 'download')
     // Count real download starts only: preview streams (inline=1), HEAD
     // and range continuations are not downloads. Platform is whitelisted
     // inside recordStat; nothing about the visitor or file is stored.
@@ -4198,7 +4390,7 @@ export async function handleApi(request, env, ctx) {
       dlParams.get('inline') !== '1' && (!dlRange || /^bytes=0-/.test(dlRange))
     const dlPlatform = (dlParams.get('platform') || '').toLowerCase()
     try {
-      const res = await handleDownload(request)
+      const res = await handleDownload(request, env)
       if (countDownload) recordStat(env, ctx, dlPlatform, 'download', true)
       return res
     } catch (e) {
@@ -4215,4 +4407,11 @@ export async function handleApi(request, env, ctx) {
     }
     return jsonResponse(request, 500, { errorAr: 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.' })
   }
+}
+
+// Local security-test hooks (no secrets, pure functions). Used by
+// tests/security-phase21.test.mjs; harmless in production.
+export const __securityTest = {
+  signDownloadUrl, verifyDownloadSig, cappedDownloadStream,
+  durableRateLimit, clientIp, readCappedText, DOWNLOAD_MAX_BYTES,
 }

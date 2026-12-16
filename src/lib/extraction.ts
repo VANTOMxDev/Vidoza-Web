@@ -19,6 +19,9 @@ export interface MediaVariant {
   sizeEstimated?: boolean
   url: string
   audioUrl?: string
+  /** SEC-W01 short-lived server signature binding url+platform. */
+  sig?: string
+  audioSig?: string
 }
 
 export interface MediaItem {
@@ -49,16 +52,18 @@ export const extractionBackendConfigured =
   API_URL === '' || /^https:\/\/[^\s]+$/.test(API_URL)
 
 /** Same-origin download proxy URL (adds platform headers server-side). */
-export function downloadProxyUrl(mediaUrl: string, platform: string, filename: string, sourceUrl?: string): string {
+export function downloadProxyUrl(mediaUrl: string, platform: string, filename: string, sourceUrl?: string, sig?: string): string {
   const q = new URLSearchParams({ u: mediaUrl, platform, name: filename })
+  if (sig) q.set('sig', sig)
   if (sourceUrl) q.set('src', sourceUrl)
   return `${API_URL}/api/download?${q.toString()}`
 }
 
 /** Same protected proxy, inline disposition: streams into the preview
  *  player (Range passthrough) instead of downloading. */
-export function previewProxyUrl(mediaUrl: string, platform: string, sourceUrl?: string): string {
+export function previewProxyUrl(mediaUrl: string, platform: string, sourceUrl?: string, sig?: string): string {
   const q = new URLSearchParams({ u: mediaUrl, platform, name: 'preview', inline: '1' })
+  if (sig) q.set('sig', sig)
   if (sourceUrl) q.set('src', sourceUrl)
   return `${API_URL}/api/download?${q.toString()}`
 }
@@ -99,7 +104,8 @@ function httpsUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 4096) return undefined
   try {
     const u = new URL(value)
-    return u.protocol === 'https:' ? u.toString() : undefined
+    // Return the exact string: the server signature binds it byte-for-byte.
+    return u.protocol === 'https:' ? value : undefined
   } catch {
     return undefined
   }
@@ -132,6 +138,8 @@ function sanitiseResult(raw: unknown): AnalysisResult | null {
           sizeEstimated: variant.sizeEstimated === true,
           url,
           audioUrl: httpsUrl(variant.audioUrl),
+          sig: typeof variant.sig === 'string' && /^\d{10}\.[0-9a-f]{64}$/.test(variant.sig) ? variant.sig : undefined,
+          audioSig: typeof variant.audioSig === 'string' && /^\d{10}\.[0-9a-f]{64}$/.test(variant.audioSig) ? variant.audioSig : undefined,
         })
       }
     }

@@ -162,7 +162,7 @@ function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; plat
           playsInline
           preload="metadata"
           poster={item.thumbnailUrl}
-          src={previewProxyUrl(variant.url, platform, sourceUrl)}
+          src={previewProxyUrl(variant.url, platform, sourceUrl, variant.sig)}
           onError={() => setFailed(true)}
           className="mx-auto block max-h-[70vh] w-full bg-black object-contain"
           style={ratio ? { aspectRatio: ratio } : undefined}
@@ -176,7 +176,7 @@ function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; plat
           <audio
             controls
             preload="none"
-            src={previewProxyUrl(variant.audioUrl, platform, sourceUrl)}
+            src={previewProxyUrl(variant.audioUrl, platform, sourceUrl, variant.audioSig)}
             className="w-full"
             aria-label={t.audioPreview}
           />
@@ -385,12 +385,12 @@ export default function App() {
 
   /** Audio downloads are MP3 by default: convert in the browser with
    *  progress; on any failure save the original M4A with a clear note. */
-  async function downloadAudioMp3(audioUrl: string, base: string) {
+  async function downloadAudioMp3(audioUrl: string, base: string, audioSig?: string) {
     if (!result || mp3Busy) return
     setMp3Busy(true)
     try {
       const blob = await convertAudioToMp3(
-        downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0]),
+        downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0], audioSig),
         (stage, ratio) => {
           const label = stage === 'fetch' ? t.mp3Fetch : stage === 'decode' ? t.mp3Decode : t.mp3Convert
           setMp3State(`${label}… ${Math.round(ratio * 100)}${lang === 'en' ? '%' : '٪'}`)
@@ -400,7 +400,7 @@ export default function App() {
       setMp3State(t.mp3Done)
     } catch {
       const a = document.createElement('a')
-      a.href = downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0])
+      a.href = downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0], audioSig)
       a.download = `${base}.m4a`
       a.click()
       setMp3State(t.mp3Fallback)
@@ -425,20 +425,20 @@ export default function App() {
         setZipState(t.zipPreparing(idx + 1, items.length))
         const ext = item.isVideo ? 'mp4' : 'jpg'
         try {
-          const res = await fetch(downloadProxyUrl(v.url, result.platform, `item.${ext}`, urls[0]), { signal: ctrl.signal })
+          const res = await fetch(downloadProxyUrl(v.url, result.platform, `item.${ext}`, urls[0], v.sig), { signal: ctrl.signal })
           if (!res.ok) throw new Error(String(res.status))
           entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.${ext}`, data: new Uint8Array(await res.arrayBuffer()) })
           if (mode !== 'video' && v.audioUrl) {
             try {
               const mp3 = await convertAudioToMp3(
-                downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0]),
+                downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0], v.audioSig),
                 (_stage, ratio) => setZipState(t.zipAudio(idx + 1, Math.round(ratio * 100))),
                 ctrl.signal,
               )
               entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.mp3`, data: new Uint8Array(await mp3.arrayBuffer()) })
             } catch {
               if (ctrl.signal.aborted) throw new Error('aborted')
-              const ar = await fetch(downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0]), { signal: ctrl.signal })
+              const ar = await fetch(downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0], v.audioSig), { signal: ctrl.signal })
               if (ar.ok) entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.m4a`, data: new Uint8Array(await ar.arrayBuffer()) })
             }
           }
@@ -774,15 +774,15 @@ export default function App() {
                               {item.variants.map((v, vi) => {
                                 const ext = item.isVideo ? 'mp4' : 'jpg'
                                 const base = `vidoza-${result.platform}-${item.position + 1}-${v.label.replace(/[^\w]+/g, '-')}`
-                                const links: { label: string; href?: string; audioUrl?: string; base?: string }[] = []
+                                const links: { label: string; href?: string; audioUrl?: string; audioSig?: string; base?: string }[] = []
                                 if (!item.isVideo) {
-                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`, urls[0]) })
+                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`, urls[0], v.sig) })
                                 } else if (mode === 'audio') {
-                                  if (v.audioUrl) links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, base })
+                                  if (v.audioUrl) links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, audioSig: v.audioSig, base })
                                 } else {
-                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0]) })
+                                  links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0], v.sig) })
                                   if (mode === 'both' && v.audioUrl)
-                                    links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, base })
+                                    links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, audioSig: v.audioSig, base })
                                 }
                                 return links.map((l) =>
                                   l.audioUrl ? (
@@ -790,7 +790,7 @@ export default function App() {
                                       key={`${vi}-${l.label}`}
                                       type="button"
                                       disabled={mp3Busy}
-                                      onClick={() => { rememberQuality(v.label); void downloadAudioMp3(l.audioUrl!, l.base!) }}
+                                      onClick={() => { rememberQuality(v.label); void downloadAudioMp3(l.audioUrl!, l.base!, l.audioSig) }}
                                       className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow disabled:opacity-60"
                                     >
                                       {t.downloadBtn(l.label)}{rememberedQuality === v.label ? ` · ${t.lastQualityBadge}` : ''}

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#191B1F" />
+    <title>داشبورد أدمن Vidoza</title>
+    <link href="/fonts.css" rel="stylesheet" />
+    <link rel="stylesheet" href="/admin.css" />
+  </head>
+  <body>
+    <div class="page">
+      <div class="disc" style="width:52vw;height:52vw;top:-22vw;inset-inline-start:-18vw"></div>
+      <div class="disc" style="width:42vw;height:42vw;bottom:-24vw;inset-inline-start:-16vw"></div>
+      <div class="shell">
+        <header>
+          <a class="logo" href="/" aria-label="Vidoza - الصفحة الرئيسية">
+            <img src="/icon-88.webp" srcset="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt="أيقونة Vidoza" width="88" height="88" />
+            <span class="word" dir="ltr">Vido<span>za</span></span>
+          </a>
+          <span class="kicker">داشبورد الأدمن</span>
+        </header>
+
+        <main>
+          <p id="loading" class="status">جاري التحميل…</p>
+
+          <!-- First-run setup -->
+          <section id="setup-view" class="panel" hidden>
+            <h1>إعداد كلمة سر الأدمن</h1>
+            <p class="muted">
+              دي أول مرة تدخل الداشبورد. اختر كلمة سر خاصة بيك (8 حروف على الأقل)
+              واحفظها في مكان آمن، لأنها مفتاح تعديل محتوى الموقع ومفيش استرجاع
+              تلقائي ليها. بعد الحفظ، الإعداد ده هيتقفل ومش هيظهر تاني.
+            </p>
+            <form id="setup-form">
+              <label>كلمة السر الجديدة
+                <input type="password" id="setup-pass" autocomplete="new-password" required minlength="8" />
+              </label>
+              <label>تأكيد كلمة السر
+                <input type="password" id="setup-pass2" autocomplete="new-password" required minlength="8" />
+              </label>
+              <button type="submit" class="btn-brand btn-solid">حفظ كلمة السر والدخول</button>
+              <p class="form-error" id="setup-error" role="alert"></p>
+            </form>
+          </section>
+
+          <!-- Login -->
+          <section id="login-view" class="panel" hidden>
+            <h1>دخول الأدمن</h1>
+            <form id="login-form">
+              <label>كلمة السر
+                <input type="password" id="login-pass" autocomplete="current-password" required />
+              </label>
+              <button type="submit" class="btn-brand btn-solid">دخول</button>
+              <p class="form-error" id="login-error" role="alert"></p>
+            </form>
+          </section>
+
+          <!-- Dashboard -->
+          <section id="dash-view" hidden>
+            <div class="dash-head">
+              <h1>تعديل محتوى الموقع</h1>
+              <div class="dash-actions">
+                <a class="btn-ghost" href="/" target="_blank" rel="noopener">فتح الموقع</a>
+                <button type="button" class="btn-ghost" id="logout-btn">تسجيل خروج</button>
+              </div>
+            </div>
+            <p class="muted">
+              عدّل أي نص وبعدين دوس «حفظ ونشر». التعديلات بتسري على الموقع فورًا،
+              وكل حفظ بياخد نسخة احتياطية من اللي قبله تقدر ترجع لها.
+              زر «حمّل التطبيق» مربوط تلقائيًا بأحدث إصدار ومش بيتعدل من هنا.
+            </p>
+
+            <nav class="tabs" aria-label="أقسام الداشبورد">
+              <button type="button" data-tab="announcement" class="tab is-active">شريط الإعلان</button>
+              <button type="button" data-tab="home" class="tab">الصفحة الرئيسية</button>
+              <button type="button" data-tab="faq" class="tab">الأسئلة الشائعة</button>
+              <button type="button" data-tab="pages" class="tab">صفحات المنصات والقانونية</button>
+              <button type="button" data-tab="links" class="tab">الروابط</button>
+              <button type="button" data-tab="preview" class="tab">معاينة</button>
+              <button type="button" data-tab="backups" class="tab">النسخ الاحتياطية</button>
+            </nav>
+
+            <div id="tab-announcement" class="tab-panel panel">
+              <h2>شريط الإعلان أعلى الموقع</h2>
+              <label class="check">
+                <input type="checkbox" data-path="announcement.enabled" />
+                إظهار شريط الإعلان
+              </label>
+              <label>نص الإعلان
+                <input type="text" data-path="announcement.text" maxlength="300" placeholder="مثال: إصدار جديد من التطبيق متاح دلوقتي" />
+              </label>
+              <label>رابط الإعلان (اختياري، لازم يبدأ بـ https://)
+                <input type="url" dir="ltr" data-path="announcement.url" placeholder="https://…" />
+              </label>
+            </div>
+
+            <div id="tab-home" class="tab-panel panel" hidden>
+              <h2>نصوص الصفحة الرئيسية</h2>
+              <label>العنوان الرئيسي
+                <input type="text" data-path="home.heroTitle" maxlength="300" />
+              </label>
+              <label>الوصف تحت العنوان
+                <textarea data-path="home.heroDesc" rows="3" maxlength="1000"></textarea>
+              </label>
+              <label>عنوان قسم المنصات
+                <input type="text" data-path="home.platformsTitle" maxlength="300" />
+              </label>
+              <label>وصف قسم المنصات
+                <textarea data-path="home.platformsDesc" rows="2" maxlength="1000"></textarea>
+              </label>
+              <label>عنوان قسم المميزات
+                <input type="text" data-path="home.featuresTitle" maxlength="300" />
+              </label>
+              <div id="features-editor"></div>
+              <label>عنوان قسم «بيشتغل إزاي؟»
+                <input type="text" data-path="home.howTitle" maxlength="300" />
+              </label>
+              <div id="steps-editor"></div>
+              <label>عنوان قسم التطبيق
+                <input type="text" data-path="home.appTitle" maxlength="300" />
+              </label>
+              <label>وصف قسم التطبيق
+                <textarea data-path="home.appDesc" rows="4" maxlength="1500"></textarea>
+              </label>
+              <label>عنوان الأسئلة الشائعة
+                <input type="text" data-path="home.faqTitle" maxlength="300" />
+              </label>
+              <label>نص الفوتر
+                <input type="text" data-path="home.footerTagline" maxlength="300" />
+              </label>
+            </div>
+
+            <div id="tab-faq" class="tab-panel panel" hidden>
+              <h2>الأسئلة الشائعة</h2>
+              <p class="muted">ضيف سؤال، احذف، أو بدّل الترتيب بالأسهم. الأسئلة بتظهر في الصفحة الرئيسية بنفس الترتيب ده.</p>
+              <div id="faq-editor"></div>
+              <button type="button" class="btn-ghost" id="faq-add">+ إضافة سؤال</button>
+            </div>
+
+            <div id="tab-pages" class="tab-panel panel" hidden>
+              <h2>صفحات المنصات والخصوصية والشروط</h2>
+              <p class="muted">اختر الصفحة وعدّل عناوينها ونصوصها وأسئلتها. النصوص الافتراضية هي نفس اللي على الموقع دلوقتي، وأي تعديل بيظهر بعد «حفظ ونشر».</p>
+              <label>الصفحة
+                <select id="page-select"></select>
+              </label>
+              <div id="page-editor"></div>
+            </div>
+
+            <div id="tab-links" class="tab-panel panel" hidden>
+              <h2>روابط التواصل</h2>
+              <p class="muted">
+                رابط فيسبوك هو اللي بيفتح من توقيع VANTOM في الفوتر.
+                باقي الروابط بتظهر في الفوتر بس لو مليتها. كل الروابط لازم تبدأ بـ https://
+              </p>
+              <label>فيسبوك <input type="url" dir="ltr" data-path="links.facebook" placeholder="https://…" /></label>
+              <label>إنستجرام <input type="url" dir="ltr" data-path="links.instagram" placeholder="https://…" /></label>
+              <label>إكس <input type="url" dir="ltr" data-path="links.x" placeholder="https://…" /></label>
+              <label>يوتيوب <input type="url" dir="ltr" data-path="links.youtube" placeholder="https://…" /></label>
+              <label>تيك توك <input type="url" dir="ltr" data-path="links.tiktok" placeholder="https://…" /></label>
+              <label>تيليجرام <input type="url" dir="ltr" data-path="links.telegram" placeholder="https://…" /></label>
+              <label>واتساب <input type="url" dir="ltr" data-path="links.whatsapp" placeholder="https://…" /></label>
+              <p class="muted">زر «حمّل التطبيق» في أعلى الموقع بينزّل أحدث إصدار APK تلقائيًا من GitHub، فمش محتاج رابط يدوي.</p>
+            </div>
+
+            <div id="tab-preview" class="tab-panel panel" hidden>
+              <h2>معاينة قبل النشر</h2>
+              <p class="muted">دي معاينة للنصوص الحالية في المحرر (لسه ما اتنشرتش). دوس «حفظ ونشر» عشان تسري على الموقع.</p>
+              <div id="preview-box" class="preview"></div>
+            </div>
+
+            <div id="tab-backups" class="tab-panel panel" hidden>
+              <h2>النسخ الاحتياطية</h2>
+              <p class="muted">كل حفظ بيخزن نسخة من المحتوى اللي قبله (آخر 10 نسخ). الاسترجاع بيبدل المحتوى الحالي بالنسخة المختارة، وبياخد نسخة احتياطية من الحالي الأول.</p>
+              <div id="backups-list"></div>
+            </div>
+
+            <div class="save-bar">
+              <button type="button" class="btn-brand btn-solid" id="save-btn">حفظ ونشر</button>
+              <button type="button" class="btn-ghost" id="reset-btn">إعادة تعيين للنصوص الافتراضية</button>
+              <span id="save-status" role="status"></span>
+            </div>
+          </section>
+        </main>
+
+        <footer>
+          <p class="dev">تطوير</p>
+          <span class="sig" dir="ltr">VANTOM</span>
+        </footer>
+      </div>
+    </div>
+    <script src="/admin.js"></script>
+  </body>
+</html>

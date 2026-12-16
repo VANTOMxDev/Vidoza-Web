@@ -55,6 +55,14 @@ export function downloadProxyUrl(mediaUrl: string, platform: string, filename: s
   return `${API_URL}/api/download?${q.toString()}`
 }
 
+/** Same protected proxy, inline disposition: streams into the preview
+ *  player (Range passthrough) instead of downloading. */
+export function previewProxyUrl(mediaUrl: string, platform: string, sourceUrl?: string): string {
+  const q = new URLSearchParams({ u: mediaUrl, platform, name: 'preview', inline: '1' })
+  if (sourceUrl) q.set('src', sourceUrl)
+  return `${API_URL}/api/download?${q.toString()}`
+}
+
 export async function analyse(url: string): Promise<AnalyseOutcome> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 30_000)

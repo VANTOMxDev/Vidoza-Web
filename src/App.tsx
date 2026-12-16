@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
-import { analyse, downloadProxyUrl, type AnalysisResult } from './lib/extraction'
+import { analyse, downloadProxyUrl, previewProxyUrl, type AnalysisResult, type MediaItem } from './lib/extraction'
+import { convertAudioToMp3, saveBlob } from './lib/mp3'
 import PlatformIcon from './components/PlatformIcon'
 import { buildZip } from './lib/zip'
+import { DEFAULT_CONTENT, fetchContent, type SiteContent } from './lib/content'
 
 const HISTORY_KEY = 'vidoza-session-history'
 
@@ -122,6 +124,55 @@ function ScrollArrows() {
   )
 }
 
+
+/** In-page preview player: streams through the same protected proxy
+ *  (inline + Range), true aspect ratio, never squashed. Combined
+ *  (video+sound) variant preferred; separate-audio qualities preview
+ *  muted with an honest note plus a separate audio preview. */
+function PreviewPlayer({ item, platform, sourceUrl }: { item: MediaItem; platform: string; sourceUrl?: string }) {
+  const [failed, setFailed] = useState(false)
+  const combined = item.variants.find((v) => !v.audioUrl)
+  const variant = combined ?? item.variants[0]
+  if (!variant) return null
+  const separateAudio = !combined && !!variant.audioUrl
+  const ratio = variant.width && variant.height ? `${variant.width} / ${variant.height}` : undefined
+  return (
+    <div className="overflow-hidden rounded-3xl bg-black shadow-raise">
+      {failed ? (
+        <div className="flex aspect-video w-full items-center justify-center px-6 text-center text-sm leading-relaxed text-muted">
+          المعاينة مش متاحة للرابط ده من المتصفح، لكن التنزيل شغال عادي من الأزرار تحت.
+        </div>
+      ) : (
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          poster={item.thumbnailUrl}
+          src={previewProxyUrl(variant.url, platform, sourceUrl)}
+          onError={() => setFailed(true)}
+          className="mx-auto block max-h-[70vh] w-full bg-black object-contain"
+          style={ratio ? { aspectRatio: ratio } : undefined}
+        />
+      )}
+      <div className="space-y-2 bg-ink2 px-4 py-3">
+        <p className="text-sm font-bold text-muted">
+          معاينة الفيديو {item.position + 1} — جودة {variant.label}
+          {separateAudio ? ' (الجودة دي صوتها منفصل، فالمعاينة من غير صوت)' : ''}
+        </p>
+        {variant.audioUrl && (
+          <audio
+            controls
+            preload="none"
+            src={previewProxyUrl(variant.audioUrl, platform, sourceUrl)}
+            className="w-full"
+            aria-label="معاينة الصوت"
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   // A link shared into the page address (?url=…) is analysed automatically,
   // exactly like pasting it: same validation, dedupe and stale guards apply.
@@ -140,9 +191,31 @@ export default function App() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<SessionEntry[]>(() => loadSessionHistory())
+  // Editable content from the admin dashboard (KV overrides over built-in
+  // defaults). Starts as defaults so first paint is unchanged; overrides
+  // swap in when /api/content answers. Any failure keeps the defaults.
+  const [content, setContent] = useState<SiteContent>(DEFAULT_CONTENT)
+  useEffect(() => {
+    let live = true
+    void fetchContent().then((c) => { if (live) setContent(c) })
+    return () => { live = false }
+  }, [])
+  const home = content.home
 
   const urls = useMemo(() => extractUrls(input), [input])
   const detected = useMemo(() => (urls[0] ? detectPlatform(urls[0]) : null), [urls])
+
+  // "افتح الرابط في تطبيق Vidoza": on Android an intent URL opens the app
+  // with the entered link automatically; if the app is not installed the
+  // browser fallback lands on /install, which asks the user to install
+  // first (never a silent APK dump). Non-Android goes straight to the
+  // same install prompt with an honest note.
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
+  const installUrl = urls[0] ? `/install?url=${encodeURIComponent(urls[0])}` : '/install'
+  const openInAppHref =
+    urls[0] && isAndroid
+      ? `intent://${urls[0].replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.vidoza.app;S.browser_fallback_url=${encodeURIComponent(window.location.origin + installUrl)};end`
+      : installUrl
 
   async function pasteFromClipboard() {
     try {
@@ -221,6 +294,34 @@ export default function App() {
   }
 
   const [zipState, setZipState] = useState<string | null>(null)
+  const [mp3State, setMp3State] = useState<string | null>(null)
+  const [mp3Busy, setMp3Busy] = useState(false)
+
+  /** Audio downloads are MP3 by default: convert in the browser with
+   *  progress; on any failure save the original M4A with a clear note. */
+  async function downloadAudioMp3(audioUrl: string, base: string) {
+    if (!result || mp3Busy) return
+    setMp3Busy(true)
+    try {
+      const blob = await convertAudioToMp3(
+        downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0]),
+        (stage, ratio) => {
+          const label = stage === 'fetch' ? 'جاري جلب الصوت' : stage === 'decode' ? 'جاري فك الصوت' : 'جاري التحويل إلى MP3'
+          setMp3State(`${label}… ${Math.round(ratio * 100)}٪`)
+        },
+      )
+      saveBlob(blob, `${base}.mp3`)
+      setMp3State('اتنزّل الصوت MP3 بنجاح.')
+    } catch {
+      const a = document.createElement('a')
+      a.href = downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0])
+      a.download = `${base}.m4a`
+      a.click()
+      setMp3State('تعذر تحويل الصوت إلى MP3، فاتنزّل بالصيغة الأصلية M4A.')
+    } finally {
+      setMp3Busy(false)
+    }
+  }
   const zipAbort = useRef<AbortController | null>(null)
 
   async function downloadZip() {
@@ -242,8 +343,18 @@ export default function App() {
           if (!res.ok) throw new Error(String(res.status))
           entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.${ext}`, data: new Uint8Array(await res.arrayBuffer()) })
           if (mode !== 'video' && v.audioUrl) {
-            const ar = await fetch(downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0]), { signal: ctrl.signal })
-            if (ar.ok) entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.m4a`, data: new Uint8Array(await ar.arrayBuffer()) })
+            try {
+              const mp3 = await convertAudioToMp3(
+                downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0]),
+                (_stage, ratio) => setZipState(`جاري تجهيز ZIP: تحويل صوت عنصر ${idx + 1} إلى MP3… ${Math.round(ratio * 100)}٪`),
+                ctrl.signal,
+              )
+              entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.mp3`, data: new Uint8Array(await mp3.arrayBuffer()) })
+            } catch {
+              if (ctrl.signal.aborted) throw new Error('aborted')
+              const ar = await fetch(downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0]), { signal: ctrl.signal })
+              if (ar.ok) entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.m4a`, data: new Uint8Array(await ar.arrayBuffer()) })
+            }
           }
         } catch {
           if (ctrl.signal.aborted) throw new Error('aborted')
@@ -272,10 +383,23 @@ export default function App() {
       <div className="disc" style={{ width: '42vw', height: '42vw', bottom: '-24vw', insetInlineStart: '-16vw' }} />
       <div className="disc" style={{ width: '62vw', height: '62vw', bottom: '-38vw', insetInlineEnd: '-24vw' }} />
 
+      {content.announcement.enabled && content.announcement.text.trim() && (
+        <div className="relative bg-brand px-5 py-2.5 text-center text-sm font-bold text-white">
+          {content.announcement.url ? (
+            <a href={content.announcement.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+              {content.announcement.text}
+            </a>
+          ) : (
+            content.announcement.text
+          )}
+        </div>
+      )}
+
       <div className="relative mx-auto w-full max-w-6xl px-5">
-        <header className="flex items-center justify-between py-6">
+        <header className="flex flex-wrap items-center justify-between gap-y-3 py-6">
           <Logo />
-          <nav className="hidden items-center gap-7 text-sm font-medium text-muted md:flex" aria-label="أقسام الموقع">
+          <nav className="order-3 flex w-full flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold text-muted md:order-none md:w-auto md:gap-7 md:font-medium" aria-label="أقسام الموقع">
+            <a className="hover:text-white" href="/">الرئيسية</a>
             <a className="hover:text-white" href="#tool">الأداة</a>
             <a className="hover:text-white" href="#platforms">المنصات</a>
             <a className="hover:text-white" href="#features">المميزات</a>
@@ -289,11 +413,14 @@ export default function App() {
         <main>
           <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
             <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
-              الصق الرابط، وخلّي <span dir="ltr">Vido<span className="text-brandlight">za</span></span> يتعرف عليه
+              {home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
+                <>الصق الرابط، وخلّي <span dir="ltr">Vido<span className="text-brandlight">za</span></span> يتعرف عليه</>
+              ) : (
+                home.heroTitle
+              )}
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-muted">
-              فيديو وصور وصوت من 8 منصات، باكتشاف تلقائي للمنصة وجودات حقيقية
-              واختيار فيديو أو صوت أو الاثنين، من غير تسجيل دخول.
+              {home.heroDesc}
             </p>
 
             <div className="mx-auto mt-10 max-w-3xl rounded-[28px] border border-line/70 bg-card/90 p-4 shadow-raise backdrop-blur md:p-6">
@@ -468,10 +595,14 @@ export default function App() {
                     </div>
                   </div>
 
+                  {result.items.filter((i) => selected.has(i.id) && i.isVideo && i.variants.length).slice(0, 1).map((item) => (
+                    <PreviewPlayer key={item.id} item={item} platform={result.platform} sourceUrl={urls[0]} />
+                  ))}
+
                   <div className="rounded-3xl bg-ink2 p-5 shadow-sink">
                     <h2 className="font-black">التنزيل</h2>
                     <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="نوع التنزيل">
-                      {([['video', 'فيديو فقط'], ['audio', 'صوت فقط'], ['both', 'الاثنان معًا']] as [Mode, string][]).map(
+                      {([['video', 'فيديو فقط'], ['audio', 'صوت فقط MP3'], ['both', 'الاثنان معًا']] as [Mode, string][]).map(
                         ([m, label]) => (
                           <button
                             key={m}
@@ -500,27 +631,39 @@ export default function App() {
                               {item.variants.map((v, vi) => {
                                 const ext = item.isVideo ? 'mp4' : 'jpg'
                                 const base = `vidoza-${result.platform}-${item.position + 1}-${v.label.replace(/[^\w]+/g, '-')}`
-                                const links: { label: string; href: string }[] = []
+                                const links: { label: string; href?: string; audioUrl?: string; base?: string }[] = []
                                 if (!item.isVideo) {
                                   links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`, urls[0]) })
                                 } else if (mode === 'audio') {
-                                  if (v.audioUrl) links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`, urls[0]) })
+                                  if (v.audioUrl) links.push({ label: `صوت MP3 ${v.label}`, audioUrl: v.audioUrl, base })
                                 } else {
                                   links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0]) })
                                   if (mode === 'both' && v.audioUrl)
-                                    links.push({ label: `صوت ${v.label}`, href: downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`, urls[0]) })
+                                    links.push({ label: `صوت MP3 ${v.label}`, audioUrl: v.audioUrl, base })
                                 }
-                                return links.map((l) => (
-                                  <a
-                                    key={`${vi}-${l.label}`}
-                                    href={l.href}
-                                    download
-                                    className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow"
-                                  >
-                                    تنزيل {l.label}
-                                    {v.sizeBytes ? ` (${(v.sizeBytes / 1048576).toFixed(1)} MB${v.sizeEstimated ? ' تقريبي' : ''})` : ''}
-                                  </a>
-                                ))
+                                return links.map((l) =>
+                                  l.audioUrl ? (
+                                    <button
+                                      key={`${vi}-${l.label}`}
+                                      type="button"
+                                      disabled={mp3Busy}
+                                      onClick={() => void downloadAudioMp3(l.audioUrl!, l.base!)}
+                                      className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow disabled:opacity-60"
+                                    >
+                                      تنزيل {l.label}
+                                    </button>
+                                  ) : (
+                                    <a
+                                      key={`${vi}-${l.label}`}
+                                      href={l.href}
+                                      download
+                                      className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow"
+                                    >
+                                      تنزيل {l.label}
+                                      {v.sizeBytes ? ` (${(v.sizeBytes / 1048576).toFixed(1)} MB${v.sizeEstimated ? ' تقريبي' : ''})` : ''}
+                                    </a>
+                                  ),
+                                )
                               })}
                               {item.variants.length === 0 && (
                                 <span className="text-sm text-faint">مفيش جودات متاحة للعنصر ده من الموقع، جرّب التطبيق.</span>
@@ -536,6 +679,7 @@ export default function App() {
                     <p className="mt-3 text-sm text-faint">
                       لو الجودة العالية جت من غير صوت، نزّل الصوت معاها، أو استخدم التطبيق للدمج التلقائي في ملف واحد.
                     </p>
+                    {mp3State && <p role="status" className="mt-2 text-sm font-bold text-muted">{mp3State}</p>}
                     {result.items.length > 1 && (
                       <div className="mt-4 flex flex-wrap items-center gap-3">
                         <button type="button" onClick={() => void downloadZip()} className="rounded-2xl border border-line bg-field px-5 py-3 font-black text-white shadow-sink">
@@ -558,9 +702,9 @@ export default function App() {
           </section>
 
           <section id="platforms" className="pb-16">
-            <h2 className="text-center text-3xl font-black">8 منصات، محرك مستقل لكل منصة</h2>
+            <h2 className="text-center text-3xl font-black">{home.platformsTitle}</h2>
             <p className="mx-auto mt-3 max-w-2xl text-center leading-relaxed text-muted">
-              إصلاح أي منصة ما بيأثرش على الباقي، وده نفس مبدأ Platform Engine في التطبيق.
+              {home.platformsDesc}
             </p>
             <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
               {PLATFORMS.map((p) => (
@@ -570,16 +714,9 @@ export default function App() {
           </section>
 
           <section id="features" className="pb-16">
-            <h2 className="text-center text-3xl font-black">ليه Vidoza؟</h2>
+            <h2 className="text-center text-3xl font-black">{home.featuresTitle}</h2>
             <div className="mt-8 grid gap-4 md:grid-cols-3">
-              {[
-                ['اكتشاف تلقائي', 'الصق أو شارك الرابط، والبرنامج يتعرف على المنصة ويبدأ لوحده من غير ما تختار تبويب.'],
-                ['جودات حقيقية', 'الدقة والحجم والترميز زي ما المصدر بيقدمهم فعلًا، والحجم التقديري مكتوب عليه تقديري.'],
-                ['منشورات متعددة', 'كل الصور والفيديوهات في المنشور الواحد بترتيبها الأصلي، حدد اللي عايزه أو نزّل الكل.'],
-                ['فيديو وصوت', 'نزّل الفيديو بصوته، أو الصوت لوحده M4A، أو الاثنين معًا، حتى من منشور متعدد.'],
-                ['من غير تسجيل دخول', 'المحتوى العام بس، من غير ما تدي البرنامج حسابك أو كلمة سرك أبدًا.'],
-                ['تشخيص واضح', 'لو رابط وقف، هتعرف السبب بالعربي والخطوة الجاية، مش رسالة فشل عامة.'],
-              ].map(([title, body]) => (
+              {home.features.map(({ title, body }) => (
                 <article key={title} className="chip rounded-[26px] border border-line/60 bg-card/85 p-6 shadow-raise">
                   <h3 className="text-lg font-black">{title}</h3>
                   <p className="mt-2 leading-relaxed text-muted">{body}</p>
@@ -589,13 +726,9 @@ export default function App() {
           </section>
 
           <section className="pb-16">
-            <h2 className="text-center text-3xl font-black">بيشتغل إزاي؟</h2>
+            <h2 className="text-center text-3xl font-black">{home.howTitle}</h2>
             <ol className="mx-auto mt-8 grid max-w-4xl gap-4 md:grid-cols-3">
-              {[
-                ['انسخ الرابط', 'من أي منصة من الثمانية، أو حتى من نص طويل فيه الرابط.'],
-                ['الصقه هنا', 'المنصة بتتكتشف تلقائيًا ومراحل التحليل باينة قدامك.'],
-                ['اختر ونزّل', 'الجودة ونوع التنزيل والعناصر، ونزّل من الموقع مباشرة أو افتح الرابط في التطبيق.'],
-              ].map(([title, body], i) => (
+              {home.steps.map(({ title, body }, i) => (
                 <li key={title} className="rounded-[26px] bg-card/85 p-6 shadow-raise">
                   <span className="btn-brand flex h-10 w-10 items-center justify-center rounded-full font-black text-white">{i + 1}</span>
                   <h3 className="mt-4 font-black">{title}</h3>
@@ -609,14 +742,13 @@ export default function App() {
             <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
               <img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt="أيقونة تطبيق Vidoza" width={224} height={224} className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
               <div className="flex-1">
-                <h2 className="text-3xl font-black">التجربة الكاملة في تطبيق أندرويد</h2>
+                <h2 className="text-3xl font-black">{home.appTitle}</h2>
                 <p className="mt-2 leading-relaxed text-muted">
-                  الزر العائم، التقاط الحافظة، مدير تنزيلات بيستعيد مهامه، معاينة بصوت،
-                  وتنزيل فعلي من المنصات الثمانية. الموقع بيحلل وبينزّل من المتصفح، والتطبيق بيضيف الزر العائم ومدير التنزيلات ودمج الصوت تلقائيًا.
+                  {home.appDesc}
                 </p>
                 <div className="mt-4 flex flex-wrap gap-3">
                   <a
-                    href={urls[0] ? `intent://${urls[0].replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.vidoza.app;end` : '#tool'}
+                    href={openInAppHref}
                     className="btn-brand rounded-full px-6 py-3 font-black text-white shadow-glow"
                   >
                     افتح الرابط في تطبيق Vidoza
@@ -630,18 +762,9 @@ export default function App() {
           </section>
 
           <section id="faq" className="pb-20">
-            <h2 className="text-center text-3xl font-black">أسئلة سريعة</h2>
+            <h2 className="text-center text-3xl font-black">{home.faqTitle}</h2>
             <div className="mx-auto mt-8 max-w-3xl space-y-3">
-              {[
-                ['الموقع بينزّل فعلًا؟', 'أيوه، الموقع مربوط بمحرك استخراج: الصق الرابط، اختر الجودة ونوع التنزيل، ونزّل. بعض المنصات ممكن تحجب خادم الموقع أحيانًا، وساعتها التطبيق هو البديل الأقوى.'],
-                ['محتاج أسجل دخول؟', 'لا. المحتوى العام بس، ومفيش طلب كلمة سر أو حساب في أي خطوة.'],
-                ['إيه المنصات المدعومة؟', 'إنستجرام، فيسبوك، إكس، بينترست، ثريدز، تيك توك، يوتيوب، وسناب شات.'],
-                ['بياناتي بتتخزن فين؟', 'مفيش تخزين دائم عندنا لا لسجل ولا لملفات، توفيرًا للمساحة. سجل الروابط مؤقت في جلستك بس وبيتمسح تلقائيًا أول ما تقفل الصفحة.'],
-                ['أقدر أنزّل الصوت بس؟', 'أيوه، اختر «صوت فقط» وهينزل ملف M4A بجودته الأصلية من غير إعادة ترميز، أو اختر «الاثنان معًا» للفيديو والصوت.'],
-                ['المنشور اللي فيه صور وفيديوهات كتير بينزل كله؟', 'بتشوف كل العناصر بترتيبها الأصلي، تحدد اللي عايزه أو تنزّل الكل مرة واحدة ZIP.'],
-                ['ليه الجودة العالية أحيانًا بتنزل ملفين؟', 'لأن يوتيوب وفيسبوك بيفصلوا الصوت عن الفيديو في الجودات العالية. من الموقع بينزلوا ملفين موسومين بوضوح، وتطبيق Vidoza بيدمجهم تلقائيًا في ملف واحد.'],
-                ['الموقع مجاني؟ وفيه حد لحجم التنزيل؟', 'الموقع مجاني ومن غير حساب. حد حجم الملف الواحد من الموقع 500MB، والملفات الأكبر أنسب لها التطبيق.'],
-              ].map(([q, a]) => (
+              {home.faq.map(({ q, a }) => (
                 <details key={q} className="rounded-3xl bg-card/85 p-5 shadow-raise">
                   <summary className="cursor-pointer font-black">{q}</summary>
                   <p className="mt-2 leading-relaxed text-muted">{a}</p>
@@ -653,14 +776,32 @@ export default function App() {
 
         <footer className="border-t border-line/60 py-10 text-center">
           <div className="flex justify-center"><Logo float /></div>
-          <p className="mt-4 text-sm text-faint">نزّل المحتوى العام اللي ليك حق تنزيله، واحترم حقوق أصحابه.</p>
+          <p className="mt-4 text-sm text-faint">{home.footerTagline}</p>
+          {(['instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some((k) => content.links[k]) && (
+            <p className="mt-4 flex flex-wrap items-center justify-center gap-5 text-sm font-bold">
+              {([
+                ['instagram', 'إنستجرام'],
+                ['x', 'إكس'],
+                ['youtube', 'يوتيوب'],
+                ['tiktok', 'تيك توك'],
+                ['telegram', 'تيليجرام'],
+                ['whatsapp', 'واتساب'],
+              ] as const)
+                .filter(([k]) => content.links[k])
+                .map(([k, label]) => (
+                  <a key={k} href={content.links[k]} target="_blank" rel="noopener noreferrer" className="text-muted hover:text-white hover:underline">
+                    {label}
+                  </a>
+                ))}
+            </p>
+          )}
           <p className="mt-4 flex items-center justify-center gap-5 text-sm font-bold">
             <a href="/privacy" className="text-muted hover:text-white hover:underline">سياسة الخصوصية</a>
             <a href="/terms" className="text-muted hover:text-white hover:underline">شروط الاستخدام</a>
           </p>
           <p className="mt-6 text-xs text-faint">تطوير</p>
           <a
-            href="https://www.facebook.com/share/1DmMKQmwLF/"
+            href={content.links.facebook || DEFAULT_CONTENT.links.facebook}
             target="_blank"
             rel="noopener noreferrer"
             dir="ltr"

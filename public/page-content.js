@@ -12,6 +12,20 @@
     .then(function (content) {
       var page = content && content.pages && content.pages[pageId]
       if (!page) return
+      if (window.__vidozaLang === 'en') {
+        /* English shows the translated built-in defaults. If the owner
+           edited this page in Arabic, say so instead of machine-translating. */
+        var stable = function (v) {
+          if (Array.isArray(v)) return '[' + v.map(stable).join(',') + ']'
+          if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(function (k) {
+            return JSON.stringify(k) + ':' + stable(v[k])
+          }).join(',') + '}'
+          return JSON.stringify(v == null ? null : v)
+        }
+        var def = (window.__vidozaPageDefaults || {})[pageId]
+        if (def && stable(page) !== stable(def) && window.__vidozaEditedNote) window.__vidozaEditedNote()
+        return
+      }
       document.querySelectorAll('[data-edit]').forEach(function (node) {
         var value = page[node.getAttribute('data-edit')]
         if (typeof value === 'string' && value && norm(value) !== norm(node.textContent)) {

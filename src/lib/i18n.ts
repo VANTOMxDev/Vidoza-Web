@@ -2,8 +2,8 @@ import type { SiteContent } from './content'
 
 /** Website-4: Arabic/English UI. Arabic is the original; dashboard-edited
  *  Arabic content applies in AR mode. EN mode uses the built-in English
- *  texts below (dashboard content is Arabic-only for now — stated in the
- *  footer note). Guides/privacy/terms pages remain Arabic. */
+ *  texts below. Static pages (guides/privacy/terms/status/what's new)
+ *  switch via public/lang-pages.js with the same preference. */
 
 export type Lang = 'ar' | 'en'
 export const LANG_KEY = 'vidoza-lang'
@@ -211,7 +211,7 @@ const en: Strings = {
   openInApp: 'Open this link in the Vidoza app', trySite: 'Try it on the site',
   socialLabel: 'Social links', privacy: 'Privacy policy', terms: 'Terms of use',
   developedBy: 'Developed by',
-  guidesNote: 'Platform guides, privacy and terms pages are currently in Arabic.',
+  guidesNote: '',
   guideAria: (name) => `Download ${name} — guide and steps`,
   logoAlt: 'Vidoza icon', appIconAlt: 'Vidoza app icon',
   scrollUp: 'Back to top', scrollDown: 'Scroll down',

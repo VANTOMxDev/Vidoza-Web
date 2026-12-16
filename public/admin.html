@@ -254,10 +254,17 @@
 <div id="tab-stats" class="tab-panel panel" hidden>
               <h2>الإحصائيات</h2>
               <p class="muted">
-                أرقام مجمعة بس: عدد التحليلات وبدء التنزيلات لكل منصة وكل يوم (بتوقيت القاهرة)
-                ونسبة نجاح وفشل كل منصة. مفيش أي بيانات زوار — لا روابط ولا عناوين ولا أجهزة بتتخزن.
-                المعاينة مش بتتحسب تنزيل، والتنزيل بيتحسب لما يبدأ بنجاح.
+                أرقام مجمعة بس، مصنفة: <strong>إحصائيات الموقع</strong> من تحليلات وتنزيلات
+                زوار الموقع، و<strong>إحصائيات التطبيق</strong> من عدّادات مجمعة بيبعتها تطبيق
+                أندرويد. عدد التحليلات وبدء التنزيلات لكل منصة وكل يوم (بتوقيت القاهرة)
+                ونسبة نجاح وفشل كل منصة. مفيش أي بيانات زوار أو مستخدمين — لا روابط ولا
+                عناوين ولا أجهزة بتتخزن. المعاينة مش بتتحسب تنزيل، والتنزيل بيتحسب لما يبدأ بنجاح.
               </p>
+              <div class="stats-controls" role="group" aria-label="مصدر الإحصائيات">
+                <button type="button" class="btn-ghost stats-source is-active" data-source="all">الكل</button>
+                <button type="button" class="btn-ghost stats-source" data-source="web">إحصائيات الموقع</button>
+                <button type="button" class="btn-ghost stats-source" data-source="app">إحصائيات التطبيق</button>
+              </div>
               <div class="stats-controls">
                 <button type="button" class="btn-ghost stats-days is-active" data-days="7">آخر 7 أيام</button>
                 <button type="button" class="btn-ghost stats-days" data-days="30">آخر 30 يوم</button>
@@ -274,9 +281,16 @@
             <div id="tab-platform-status" class="tab-panel panel" hidden>
               <h2>حالة المنصات</h2>
               <p class="muted">
-                كل منصة من الثمانية: آخر نجاح، وآخر فشل وسببه، والحالة الحالية من آخر النتائج.
-                لو منصة حجبت خادم الموقع هتعرف من هنا قبل ما حد يشتكي.
+                كل منصة من الثمانية مصنفة بالمصدر: حالة <strong>الموقع</strong> وحالة
+                <strong>التطبيق</strong> لوحدهم أو مجمعين — آخر نجاح، وآخر فشل وسببه،
+                والحالة الحالية من آخر النتائج. لو منصة حجبت خادم الموقع هتعرف من هنا
+                قبل ما حد يشتكي، ولو وقعت في التطبيق بس هتشوفها في حالة التطبيق.
               </p>
+              <div class="stats-controls" role="group" aria-label="مصدر حالة المنصات">
+                <button type="button" class="btn-ghost status-source is-active" data-source="all">الكل</button>
+                <button type="button" class="btn-ghost status-source" data-source="web">حالة الموقع</button>
+                <button type="button" class="btn-ghost status-source" data-source="app">حالة التطبيق</button>
+              </div>
               <div class="stats-controls">
                 <button type="button" class="btn-ghost" id="status-refresh">تحديث</button>
                 <span id="status-status" role="status"></span>
@@ -287,8 +301,9 @@
 <div id="tab-alerts" class="tab-panel panel" hidden>
               <h2>التنبيهات</h2>
               <p class="muted">
-                لو منصة فشلت كذا مرة ورا بعض، بيفتح تنبيه هنا تلقائيًا وبيتقفل
-                لوحده أول ما المنصة تنجح تاني. التنبيهات دي جوه الداشبورد بس
+                لو منصة فشلت كذا مرة ورا بعض في الموقع أو في التطبيق، بيفتح تنبيه
+                هنا تلقائيًا مكتوب عليه مصدره (الموقع أو التطبيق) وبيتقفل
+                لوحده أول ما المنصة تنجح تاني على نفس المصدر. التنبيهات دي جوه الداشبورد بس
                 دلوقتي — التنبيه الخارجي (إيميل أو تيليجرام) لسه محتاج تختار
                 القناة ونظبطها، فمش هيوصلك إشعار بره الداشبورد لحد ما نعمل كده.
                 مفيش أي بيانات زوار في التنبيهات.

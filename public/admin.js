@@ -517,6 +517,10 @@ const STATE_LABELS = {
 }
 let statsDays = 7
 let statsLoaded = false
+let statsSource = 'all' // 'all' | 'web' (الموقع) | 'app' (التطبيق)
+let statusSource = 'all'
+let lastStatsData = null
+const SOURCE_LABELS = { all: 'الكل', web: 'الموقع', app: 'التطبيق' }
 
 function fmtNum(n) { return Number(n || 0).toLocaleString('ar-EG') }
 function fmtRate(r) { return r == null ? '—' : fmtNum(r) + '٪' }
@@ -533,7 +537,12 @@ function barRow(label, value, max, cls) {
   return wrap
 }
 
+function statsView(data, source) {
+  return (data.sources && data.sources[source]) || data
+}
+
 function renderStats(data) {
+  data = statsView(data, statsSource)
   const totals = $('#stats-totals')
   totals.replaceChildren()
   const cards = [
@@ -592,12 +601,14 @@ function renderStats(data) {
 }
 
 function renderPlatformStatus(data) {
+  data = statsView(data, statusSource)
   const box = $('#platform-status-list')
   box.replaceChildren()
   for (const st of data.status) {
     const card = el('div', 'status-card')
     const head = el('div', 'status-card-head')
     head.append(el('strong', null, PLATFORM_LABELS[st.id] || st.id),
+      el('span', 'state-pill', SOURCE_LABELS[statusSource]),
       el('span', 'state-pill state-' + st.state, STATE_LABELS[st.state] || st.state))
     card.append(head)
     const line = (label, value) => {
@@ -625,6 +636,7 @@ async function loadStats() {
   try {
     const data = await api('/api/admin/stats?days=' + statsDays)
     if (data.csrf) csrf = data.csrf
+    lastStatsData = data
     renderStats(data)
     renderPlatformStatus(data)
     statsLoaded = true
@@ -641,6 +653,22 @@ async function loadStats() {
 }
 
 function initStats() {
+  document.querySelectorAll('.stats-source').forEach((btn) => {
+    btn.onclick = () => {
+      statsSource = btn.getAttribute('data-source') || 'all'
+      document.querySelectorAll('.stats-source').forEach((b) =>
+        b.classList.toggle('is-active', b === btn))
+      if (lastStatsData) renderStats(lastStatsData)
+    }
+  })
+  document.querySelectorAll('.status-source').forEach((btn) => {
+    btn.onclick = () => {
+      statusSource = btn.getAttribute('data-source') || 'all'
+      document.querySelectorAll('.status-source').forEach((b) =>
+        b.classList.toggle('is-active', b === btn))
+      if (lastStatsData) renderPlatformStatus(lastStatsData)
+    }
+  })
   document.querySelectorAll('.stats-days').forEach((btn) => {
     btn.onclick = () => {
       statsDays = Number(btn.getAttribute('data-days')) || 7
@@ -1047,6 +1075,7 @@ function alertRow(a) {
   const row = el('div', 'alert-row' + (a.active ? ' is-active' : ''))
   const head = el('div', 'stat-row-head')
   head.append(el('strong', '', PLATFORM_LABELS[a.platform] || a.platform))
+  head.append(el('span', 'state-pill', a.source === 'app' ? 'التطبيق' : 'الموقع'))
   head.append(el('span', 'state-pill ' + (a.active ? 'state-down' : 'state-ok'),
     a.active ? 'شغال دلوقتي' : 'اتقفل'))
   row.append(head)

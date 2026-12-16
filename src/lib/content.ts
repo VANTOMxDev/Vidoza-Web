@@ -9,7 +9,7 @@ export interface CardText { title: string; body: string }
 export interface FaqItem { q: string; a: string }
 
 export interface SiteContent {
-  announcement: { enabled: boolean; text: string; url: string }
+  announcement: { enabled: boolean; text: string; url: string; startAt: number | null; endAt: number | null }
   home: {
     heroTitle: string
     heroDesc: string
@@ -69,9 +69,13 @@ export function mergeContent(overrides: unknown): SiteContent {
   if (isObj(overrides.announcement)) {
     const a = overrides.announcement
     out.announcement = {
+      // /api/content already evaluates the schedule server-side, so
+      // `enabled` here is the effective state for right now.
       enabled: a.enabled === true,
       text: typeof a.text === 'string' ? a.text : '',
       url: typeof a.url === 'string' && a.url.startsWith('https://') ? a.url : '',
+      startAt: typeof a.startAt === 'number' ? a.startAt : null,
+      endAt: typeof a.endAt === 'number' ? a.endAt : null,
     }
   }
   if (isObj(overrides.home)) {

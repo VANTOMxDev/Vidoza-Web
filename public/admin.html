@@ -78,6 +78,7 @@
               <button type="button" data-tab="home" class="tab">الصفحة الرئيسية</button>
               <button type="button" data-tab="faq" class="tab">الأسئلة الشائعة</button>
               <button type="button" data-tab="pages" class="tab">صفحات المنصات والقانونية</button>
+              <button type="button" data-tab="seo" class="tab">SEO</button>
               <button type="button" data-tab="links" class="tab">الروابط</button>
               <button type="button" data-tab="app-ann" class="tab">إشعار التطبيق</button>
               <button type="button" data-tab="stats" class="tab">الإحصائيات</button>
@@ -99,6 +100,21 @@
               <label>رابط الإعلان (اختياري)
                 <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="announcement.url" data-url="1" placeholder="example.com/…" /></span>
               </label>
+              <h3 class="stats-subtitle">جدولة الإعلان (اختياري)</h3>
+              <p class="muted">
+                حدد وقت بداية ونهاية وسيظهر الشريط ويختفي لوحده في الوقت المحدد
+                (بتوقيت القاهرة)، من غير ما تفتحه وتقفله يدوي. زر «إظهار شريط
+                الإعلان» اللي فوق يفضل هو المفتاح الرئيسي: لو مقفول، الشريط مش
+                هيظهر حتى جوه وقت الجدولة. سيب الخانات فاضية لو عايزه من غير جدولة.
+              </p>
+              <p id="ann-schedule-state" class="ann-state" role="status"></p>
+              <label>يظهر من (توقيت القاهرة)
+                <input type="datetime-local" id="ann-start" />
+              </label>
+              <label>يختفي بعد (توقيت القاهرة)
+                <input type="datetime-local" id="ann-end" />
+              </label>
+              <button type="button" class="btn-ghost" id="ann-schedule-clear">مسح الجدولة</button>
             </div>
 
             <div id="tab-home" class="tab-panel panel" hidden>
@@ -151,6 +167,35 @@
                 <select id="page-select"></select>
               </label>
               <div id="page-editor"></div>
+            </div>
+
+            <div id="tab-seo" class="tab-panel panel" hidden>
+              <h2>تعديل SEO</h2>
+              <p class="muted">
+                عنوان كل صفحة ووصفها اللي بيظهروا في جوجل وروابط المشاركة.
+                اختر الصفحة وعدّل، وبعدين دوس «حفظ SEO». الصفحة اللي ما
+                تعدلهاش بتفضل بالعنوان والوصف الافتراضيين زي ما هي، وزر
+                «إعادة تعيين الصفحة» بيرجع الصفحة المختارة للافتراضي.
+                العنوان الأفضل يكون في حدود 60 حرف والوصف في حدود 160 حرف
+                عشان ما يتقصوش في نتائج البحث.
+              </p>
+              <label>الصفحة
+                <select id="seo-page-select"></select>
+              </label>
+              <label>عنوان الصفحة في جوجل
+                <input type="text" id="seo-title" maxlength="200" />
+              </label>
+              <p class="seo-counter" id="seo-title-counter" role="status"></p>
+              <label>وصف الصفحة في جوجل
+                <textarea id="seo-description" rows="3" maxlength="500"></textarea>
+              </label>
+              <p class="seo-counter" id="seo-desc-counter" role="status"></p>
+              <p class="muted" id="seo-default-note"></p>
+              <div class="ann-actions">
+                <button type="button" class="btn-brand btn-solid" id="seo-save">حفظ SEO</button>
+                <button type="button" class="btn-ghost" id="seo-reset">إعادة تعيين الصفحة للافتراضي</button>
+                <span id="seo-status" role="status"></span>
+              </div>
             </div>
 
             <div id="tab-links" class="tab-panel panel" hidden>

@@ -156,3 +156,6 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}
 #security-status.ok,.sec-ok{color:#4ADE80;font-weight:800}
 #security-status.err{color:#FF5A60}
 .sec-ok{min-height:1.5rem}
+input[type=datetime-local]{display:block;width:100%;margin-top:.45rem;border:1px solid #373940;border-radius:16px;background:#151619;color:#fff;font-family:inherit;font-size:1rem;padding:.8rem 1rem;box-shadow:inset 6px 6px 14px rgba(0,0,0,.55),inset -4px -4px 10px rgba(255,255,255,.025);color-scheme:dark}
+.seo-counter{color:#A5A5AA;font-size:.9rem;margin:.35rem 0 0}
+.seo-counter.warn{color:#FBBF24;font-weight:700}

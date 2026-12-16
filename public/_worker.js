@@ -1498,6 +1498,14 @@ async function handleLatestApp(env) {
 //   GET  /api/admin/security          authed: sessions + failed logins
 //   POST /api/admin/security/change-password  authed+CSRF
 //   POST /api/admin/security/sessions/close   authed+CSRF
+//   GET  /api/admin/seo               authed: SEO overrides + defaults
+//   POST /api/admin/seo               authed+CSRF: save SEO overrides
+// Announcement bar scheduling: content.announcement may carry startAt /
+// endAt (epoch ms, entered as Africa/Cairo wall time in the dashboard);
+// /api/content evaluates the window server-side and returns the effective
+// enabled flag, so no client clock or cron is involved. SEO overrides
+// (per-page title/description) live under their own D1 key and are applied
+// server-side to the served HTML; unedited pages are served byte-identical.
 // Password is stored only as a salted PBKDF2-SHA256 hash in D1. Sessions
 // are random ids in D1 with an HMAC-signed cookie (HttpOnly, Secure,
 // SameSite=Strict, 12h). Editable texts are plain text only; the site
@@ -1511,7 +1519,9 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
   "announcement": {
     "enabled": false,
     "text": "",
-    "url": ""
+    "url": "",
+    "startAt": null,
+    "endAt": null
   },
   "home": {
     "appDesc": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيستعيد مهامه، معاينة بصوت، وتنزيل فعلي من المنصات الثمانية. الموقع بيحلل وبينزّل من المتصفح، والتطبيق بيضيف الزر العائم ومدير التنزيلات ودمج الصوت تلقائيًا.",
@@ -2255,6 +2265,26 @@ function cleanCards(v, maxItems, label) {
   })).filter((c) => c.title || c.body)
 }
 
+function cleanScheduleTime(v, label) {
+  if (v == null || v === '') return null
+  const n = typeof v === 'number' ? v : Number(v)
+  // Sanity window: 2020-01-01 .. 2100-01-01 epoch ms.
+  if (!Number.isFinite(n) || n < 1577836800000 || n > 4102444800000) {
+    throw err(400, `وقت «${label}» مش صالح.`)
+  }
+  return Math.round(n)
+}
+
+/** Effective announcement state at `now`: the manual toggle gates the
+ *  bar, and a schedule window (when set) shows it only inside the
+ *  window. Evaluated server-side in /api/content. */
+function announcementEffective(a, now = Date.now()) {
+  if (!a || a.enabled !== true) return false
+  if (typeof a.startAt === 'number' && now < a.startAt) return false
+  if (typeof a.endAt === 'number' && now >= a.endAt) return false
+  return true
+}
+
 /** Whitelist-validate an edited content document. Unknown keys are dropped,
  *  every text is plain text with a length cap, links are https-only. */
 function validateContent(input) {
@@ -2271,6 +2301,11 @@ function validateContent(input) {
       enabled: a.enabled === true,
       text: cleanStr(a.text ?? '', 300, 'نص الإعلان'),
       url: cleanUrl(a.url, 'رابط الإعلان'),
+      // Optional schedule window (epoch ms). The dashboard enters these
+      // as Africa/Cairo wall time; null = no bound on that side. The
+      // manual enabled toggle still gates the bar inside the window.
+      startAt: cleanScheduleTime(a.startAt, 'بداية جدولة الإعلان'),
+      endAt: cleanScheduleTime(a.endAt, 'نهاية جدولة الإعلان'),
     },
     home: {
       heroTitle: cleanStr(h.heroTitle ?? '', 300, 'العنوان الرئيسي'),
@@ -2307,6 +2342,10 @@ function validateContent(input) {
       whatsapp: cleanUrl(l.whatsapp, 'واتساب'),
     },
     pages: {},
+  }
+  if (content.announcement.startAt != null && content.announcement.endAt != null &&
+      content.announcement.endAt <= content.announcement.startAt) {
+    throw err(400, 'نهاية جدولة الإعلان لازم تكون بعد بدايتها.')
   }
   if (input.pages && typeof input.pages === 'object' && !Array.isArray(input.pages)) {
     for (const id of PAGE_IDS) {
@@ -2575,6 +2614,145 @@ async function listBackups(db) {
   return keys.map((k) => k.slice('backup:'.length)).sort().reverse()
 }
 
+
+// ------------------------------------------------- SEO editing
+// «تعديل SEO»: per-page <title> + meta description overrides, stored
+// under their own D1 key ('seo') as {pageId: {title, description}} with
+// only non-default fields kept. handlePage applies an override
+// server-side to the served HTML (title, description, og:/twitter:
+// title+description where present, plain text escaped). A page with no
+// override is served byte-identical to the static asset, and resetting
+// a page in the dashboard removes its override entirely.
+
+const SEO_PAGE_IDS = ['home', 'instagram', 'facebook', 'x', 'pinterest',
+  'threads', 'tiktok', 'youtube', 'snapchat', 'privacy', 'terms']
+const SEO_KEY = 'seo'
+// The exact title/description each page ships with (dashboard prefill +
+// reset target). Keep in sync with index.html / public/*.html heads.
+const SEO_DEFAULTS = {
+  "home": {
+    "title": "Vidoza - Online Video Downloader for 8 Platforms",
+    "description": "Vidoza is a free online video downloader for 8 platforms: Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube and Snapchat. Paste a public link, pick the real quality, download video or audio. تنزيل الفيديو والصوت من 8 منصات بجودات حقيقية ومن غير تسجيل دخول."
+  },
+  "instagram": {
+    "title": "تنزيل فيديو وريلز إنستجرام - Vidoza | Instagram Video Downloader",
+    "description": "Download public Instagram reels, posts and photos in their real qualities with Vidoza. نزّل ريلز ومنشورات وصور إنستجرام العامة بجوداتها الحقيقية، فيديو أو صوت أو الاثنين، من غير تسجيل دخول."
+  },
+  "facebook": {
+    "title": "تنزيل فيديو وريلز فيسبوك - Vidoza | Facebook Video Downloader",
+    "description": "Download public Facebook videos and reels, including share links, with Vidoza. نزّل فيديو وريلز فيسبوك العامة وروابط المشاركة بجودات حقيقية وصوت كامل، من غير تسجيل دخول."
+  },
+  "x": {
+    "title": "تنزيل فيديو وصور إكس (تويتر) - Vidoza | X (Twitter) Video Downloader",
+    "description": "Download public X (Twitter) videos and photos in all available qualities with Vidoza. نزّل فيديو وصور إكس العامة بكل الجودات المتاحة، فيديو أو صوت، من غير تسجيل دخول."
+  },
+  "pinterest": {
+    "title": "تنزيل صور وفيديو بينترست - Vidoza | Pinterest Downloader",
+    "description": "Download public Pinterest pins, original images and videos with Vidoza. نزّل صور بينترست الأصلية وفيديوهات البنز العامة بأعلى جودة متاحة، من غير تسجيل دخول."
+  },
+  "threads": {
+    "title": "تنزيل فيديو وصور ثريدز - Vidoza | Threads Video Downloader",
+    "description": "Download public Threads videos and photos, including share links, with Vidoza. نزّل فيديو وصور منشورات ثريدز العامة وروابط المشاركة بترتيبها الأصلي، من غير تسجيل دخول."
+  },
+  "tiktok": {
+    "title": "تنزيل فيديو تيك توك - Vidoza | TikTok Video Downloader",
+    "description": "Download public TikTok videos and photo slideshows with sound using Vidoza. نزّل فيديو تيك توك العام والسلايدشو بصوته وبجودته المتاحة، من غير تسجيل دخول."
+  },
+  "youtube": {
+    "title": "تنزيل فيديو وShorts يوتيوب - Vidoza | YouTube Video Downloader",
+    "description": "Download public YouTube videos and Shorts in real qualities, video or audio, with Vidoza. نزّل فيديو وShorts يوتيوب العام بجوداته الحقيقية، فيديو أو صوت، من غير تسجيل دخول."
+  },
+  "snapchat": {
+    "title": "تنزيل Spotlight وسناب شات العام - Vidoza | Snapchat Downloader",
+    "description": "Download public Snapchat Spotlight and public profile videos with Vidoza. نزّل فيديوهات Spotlight والبروفايلات العامة في سناب شات بجودتها المتاحة، من غير تسجيل دخول."
+  },
+  "privacy": {
+    "title": "سياسة الخصوصية - Vidoza",
+    "description": "سياسة خصوصية Vidoza: السجل مؤقت ويتم حذفه تلقائيًا، ولا يوجد تخزين دائم لروابطك أو ملفاتك."
+  },
+  "terms": {
+    "title": "شروط الاستخدام - Vidoza",
+    "description": "شروط استخدام Vidoza: نزّل المحتوى العام الذي لك حق تنزيله، واحترم حقوق أصحابه."
+  }
+}
+
+function validateSeo(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw err(400, 'بيانات SEO مش سليمة.')
+  }
+  const seo = {}
+  for (const id of SEO_PAGE_IDS) {
+    const page = input[id]
+    if (!page || typeof page !== 'object' || Array.isArray(page)) continue
+    const clean = {}
+    const title = cleanStr(page.title ?? '', 200, 'عنوان SEO')
+      .replace(/\s+/g, ' ')
+    const description = cleanStr(page.description ?? '', 500, 'وصف SEO')
+      .replace(/\s+/g, ' ')
+    // Only real overrides are stored: empty or default-equal fields are
+    // dropped, so an unedited/reset page has no entry at all.
+    if (title && title !== SEO_DEFAULTS[id].title) clean.title = title
+    if (description && description !== SEO_DEFAULTS[id].description) {
+      clean.description = description
+    }
+    if (Object.keys(clean).length) seo[id] = clean
+  }
+  return seo
+}
+
+async function readSeo(db) {
+  if (!db) return {}
+  try {
+    const raw = await storeGet(db, SEO_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed : {}
+  } catch { return {} }
+}
+
+function escapeHtmlText(s) {
+  return String(s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+
+/** Rewrite title/description metas in served HTML. Only tags that exist
+ *  are touched; values are plain text, always escaped. */
+function applySeoToHtml(html, override) {
+  let out = html
+  const setMeta = (attr, name, value) => {
+    const re = new RegExp(
+      '(<meta\\s+' + attr + '="' + name + '"\\s+content=")[^"]*(")', 'i')
+    out = out.replace(re, (m, pre, post) => pre + escapeHtmlText(value) + post)
+  }
+  if (override.title) {
+    out = out.replace(/<title>[^<]*<\/title>/i,
+      () => '<title>' + escapeHtmlText(override.title) + '</title>')
+    setMeta('property', 'og:title', override.title)
+    setMeta('name', 'twitter:title', override.title)
+  }
+  if (override.description) {
+    setMeta('name', 'description', override.description)
+    setMeta('property', 'og:description', override.description)
+    setMeta('name', 'twitter:description', override.description)
+  }
+  return out
+}
+
+const SEO_PATHS = {
+  '/': 'home', '/index.html': 'home',
+  '/instagram': 'instagram', '/instagram.html': 'instagram',
+  '/facebook': 'facebook', '/facebook.html': 'facebook',
+  '/x': 'x', '/x.html': 'x',
+  '/pinterest': 'pinterest', '/pinterest.html': 'pinterest',
+  '/threads': 'threads', '/threads.html': 'threads',
+  '/tiktok': 'tiktok', '/tiktok.html': 'tiktok',
+  '/youtube': 'youtube', '/youtube.html': 'youtube',
+  '/snapchat': 'snapchat', '/snapchat.html': 'snapchat',
+  '/privacy': 'privacy', '/privacy.html': 'privacy',
+  '/terms': 'terms', '/terms.html': 'terms',
+}
+
 function adminJson(request, status, obj, extraHeaders = {}) {
   const res = jsonResponse(request, status, obj)
   for (const [k, v] of Object.entries(extraHeaders)) res.headers.set(k, v)
@@ -2592,6 +2770,24 @@ async function handleAdmin(request, env, pathname) {
     let body = '{}'
     if (db) {
       try { body = (await storeGet(db, 'content')) || '{}' } catch { body = '{}' }
+    }
+    // Announcement scheduling is evaluated here, server-side: the public
+    // document carries the effective enabled flag for right now (the
+    // stored manual toggle + window stay untouched in D1, and the
+    // dashboard reads them raw via /api/admin/content). The 60s cache
+    // below means a boundary can lag by up to a minute.
+    if (body !== '{}') {
+      try {
+        const doc = JSON.parse(body)
+        if (doc && typeof doc === 'object' && doc.announcement &&
+            typeof doc.announcement === 'object') {
+          doc.announcement = {
+            ...doc.announcement,
+            enabled: announcementEffective(doc.announcement),
+          }
+          body = JSON.stringify(doc)
+        }
+      } catch { /* corrupt stored doc: serve as-is, client falls back */ }
     }
     const origin = corsOrigin(request)
     const headers = {
@@ -2864,6 +3060,24 @@ async function handleAdmin(request, env, pathname) {
     throw err(404, 'الجلسة دي مش موجودة أو اتقفلت أصلًا.')
   }
 
+  if (pathname === '/api/admin/seo' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      seo: await readSeo(db),
+      defaults: SEO_DEFAULTS,
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/seo' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 64 * 1024)
+    const seo = validateSeo(body?.seo)
+    await storePut(db, SEO_KEY, JSON.stringify(seo))
+    return adminJson(request, 200, { ok: true, seo })
+  }
+
   throw err(404, 'المسار ده مش موجود.')
 }
 
@@ -2871,6 +3085,26 @@ async function handleAdmin(request, env, pathname) {
  *  static pages are handled here too (see phase 2 section below). */
 export async function handlePage(request, env) {
   const { pathname } = new URL(request.url)
+  // SEO overrides: only pages with a stored override are rewritten;
+  // everything else falls through to the untouched static asset.
+  const seoPageId = SEO_PATHS[pathname]
+  if (seoPageId && request.method === 'GET') {
+    const db = dbOf(env)
+    const override = db ? (await readSeo(db))[seoPageId] : null
+    if (override && (override.title || override.description)) {
+      const res = await env.ASSETS.fetch(request)
+      if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
+        const html = applySeoToHtml(await res.text(), override)
+        const headers = new Headers(res.headers)
+        headers.delete('content-length')
+        headers.delete('etag')
+        // Short cache so an edit (or a reset) shows up quickly.
+        headers.set('Cache-Control', 'public, max-age=60, s-maxage=60')
+        return new Response(html, { status: res.status, headers })
+      }
+      return res
+    }
+  }
   if (pathname === '/admin' || pathname === '/admin/') {
     // Fetch /admin as-is: the asset server resolves it to admin.html.
     // (Fetching /admin.html instead 308-redirects back to /admin = loop.)

@@ -281,8 +281,11 @@ function renderBackups() {
 function renderPreview() {
   const box = $('#preview-box')
   box.replaceChildren()
-  if (draft.announcement.enabled && draft.announcement.text.trim()) {
+  if (announcementEffectiveNow(draft.announcement) && draft.announcement.text.trim()) {
     box.append(el('div', 'pv-announce', draft.announcement.text))
+  } else if (draft.announcement.enabled && draft.announcement.text.trim()) {
+    box.append(el('p', 'muted',
+      'شريط الإعلان مفعّل بس بره وقت الجدولة دلوقتي، فمش ظاهر في المعاينة ولا على الموقع.'))
   }
   box.append(el('h3', null, draft.home.heroTitle))
   box.append(el('p', 'pv-desc', draft.home.heroDesc))
@@ -366,6 +369,7 @@ function initLinkEyes() {
 
 function refreshEditors() {
   bindInputs()
+  renderAnnouncementSchedule()
   renderLinkEyes()
   renderCards('features-editor', draft.home.features, 'ميزة')
   renderCards('steps-editor', draft.home.steps, 'خطوة')
@@ -794,6 +798,239 @@ function initSecurity() {
   }
 }
 
+
+/* ---------------------------------------------------------- announcement scheduling */
+
+/* Schedule times are entered as Africa/Cairo wall time and stored as
+ * epoch ms; the server evaluates the window in /api/content. */
+function cairoOffsetMs(epochMs) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Africa/Cairo', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(epochMs))
+  const p = {}
+  for (const part of parts) p[part.type] = Number(part.value)
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+  return asUtc - Math.floor(epochMs / 1000) * 1000
+}
+/* "2026-12-16T18:30" (Cairo wall) -> epoch ms */
+function cairoWallToEpoch(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value || '')
+  if (!m) return null
+  const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])
+  // Two passes so DST edges resolve with the offset at the target time.
+  let epoch = asUtc - cairoOffsetMs(asUtc)
+  epoch = asUtc - cairoOffsetMs(epoch)
+  return epoch
+}
+/* epoch ms -> "2026-12-16T18:30" (Cairo wall, for datetime-local) */
+function epochToCairoWall(epochMs) {
+  if (typeof epochMs !== 'number') return ''
+  const d = new Date(epochMs + cairoOffsetMs(epochMs))
+  const pad = (n) => String(n).padStart(2, '0')
+  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' +
+    pad(d.getUTCDate()) + 'T' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes())
+}
+function fmtCairo(epochMs) {
+  return new Date(epochMs).toLocaleString('ar-EG', {
+    timeZone: 'Africa/Cairo', dateStyle: 'medium', timeStyle: 'short',
+  }) + ' (توقيت القاهرة)'
+}
+function announcementEffectiveNow(a) {
+  if (!a || a.enabled !== true) return false
+  const now = Date.now()
+  if (typeof a.startAt === 'number' && now < a.startAt) return false
+  if (typeof a.endAt === 'number' && now >= a.endAt) return false
+  return true
+}
+
+function renderAnnouncementSchedule() {
+  const start = $('#ann-start')
+  const end = $('#ann-end')
+  const state = $('#ann-schedule-state')
+  if (!start || !draft) return
+  const a = draft.announcement || {}
+  start.value = epochToCairoWall(a.startAt)
+  end.value = epochToCairoWall(a.endAt)
+  const now = Date.now()
+  let text
+  let on = false
+  if (a.enabled !== true) {
+    text = 'الشريط مقفول بزر «إظهار شريط الإعلان»، فمش هيظهر حتى لو في جدولة.'
+    if (a.startAt || a.endAt) {
+      text += ' الجدولة المحفوظة: ' +
+        (a.startAt ? 'من ' + fmtCairo(a.startAt) : 'من دلوقتي') +
+        (a.endAt ? ' لحد ' + fmtCairo(a.endAt) : ' من غير نهاية') + '.'
+    }
+  } else if (typeof a.startAt === 'number' && now < a.startAt) {
+    text = 'هيظهر من ' + fmtCairo(a.startAt) +
+      (a.endAt ? ' لحد ' + fmtCairo(a.endAt) : ' ويستمر بعد كده') + '.'
+  } else if (typeof a.endAt === 'number' && now >= a.endAt) {
+    text = 'انتهت الجدولة في ' + fmtCairo(a.endAt) +
+      '، فالشريط مخفي دلوقتي. امسح الجدولة أو عدّل الوقت عشان يظهر تاني.'
+  } else if (a.startAt || a.endAt) {
+    on = true
+    text = 'شغال دلوقتي' +
+      (a.endAt ? ' وهيختفي بعد ' + fmtCairo(a.endAt) : '') + '.'
+  } else {
+    on = true
+    text = 'شغال دلوقتي من غير جدولة (بيظهر طول ما الزر مفعّل).'
+  }
+  state.textContent = text
+  state.className = 'ann-state' + (on ? ' on' : '')
+}
+
+function initAnnouncementSchedule() {
+  const onChange = () => {
+    if (!draft) return
+    draft.announcement.startAt = cairoWallToEpoch($('#ann-start').value)
+    draft.announcement.endAt = cairoWallToEpoch($('#ann-end').value)
+    renderAnnouncementSchedule()
+    setStatus('في تعديلات لسه ما اتحفظتش.', '')
+  }
+  $('#ann-start').onchange = onChange
+  $('#ann-end').onchange = onChange
+  $('#ann-schedule-clear').onclick = () => {
+    if (!draft) return
+    draft.announcement.startAt = null
+    draft.announcement.endAt = null
+    renderAnnouncementSchedule()
+    setStatus('اتمسحت الجدولة في المحرر. دوس حفظ ونشر عشان تسري.', '')
+  }
+  // The enabled toggle also changes the effective state line.
+  const toggle = document.querySelector('[data-path="announcement.enabled"]')
+  if (toggle) {
+    const prev = toggle.oninput
+    toggle.addEventListener('change', () => renderAnnouncementSchedule())
+    void prev
+  }
+}
+
+/* ---------------------------------------------------------- SEO editing */
+
+const SEO_PAGE_LABELS = {
+  home: 'الصفحة الرئيسية', instagram: 'صفحة إنستجرام',
+  facebook: 'صفحة فيسبوك', x: 'صفحة إكس', pinterest: 'صفحة بينترست',
+  threads: 'صفحة ثريدز', tiktok: 'صفحة تيك توك', youtube: 'صفحة يوتيوب',
+  snapchat: 'صفحة سناب شات', privacy: 'سياسة الخصوصية',
+  terms: 'شروط الاستخدام',
+}
+let seoLoaded = false
+let seoOverrides = {}
+let seoDefaults = {}
+let seoDraft = {}
+let currentSeoPage = 'home'
+
+function seoStatus(text, kind) {
+  const s = $('#seo-status')
+  s.textContent = text
+  s.className = kind || ''
+}
+
+function renderSeoCounters() {
+  const titleLen = $('#seo-title').value.trim().length
+  const descLen = $('#seo-description').value.trim().length
+  const tc = $('#seo-title-counter')
+  tc.textContent = fmtNum(titleLen) + ' / ' + fmtNum(60) + ' حرف' +
+    (titleLen > 60 ? ' — أطول من المفضل، ممكن يتقص في جوجل.' : '')
+  tc.className = 'seo-counter' + (titleLen > 60 ? ' warn' : '')
+  const dc = $('#seo-desc-counter')
+  dc.textContent = fmtNum(descLen) + ' / ' + fmtNum(160) + ' حرف' +
+    (descLen > 160 ? ' — أطول من المفضل، ممكن يتقص في جوجل.' : '')
+  dc.className = 'seo-counter' + (descLen > 160 ? ' warn' : '')
+}
+
+function renderSeoEditor() {
+  const select = $('#seo-page-select')
+  if (!select.options.length) {
+    for (const [id, label] of Object.entries(SEO_PAGE_LABELS)) {
+      const opt = document.createElement('option')
+      opt.value = id
+      opt.textContent = label
+      select.append(opt)
+    }
+    select.onchange = () => {
+      stashSeoPage()
+      currentSeoPage = select.value
+      renderSeoEditor()
+    }
+  }
+  select.value = currentSeoPage
+  const def = seoDefaults[currentSeoPage] || { title: '', description: '' }
+  const cur = seoDraft[currentSeoPage] || {}
+  $('#seo-title').value = cur.title != null ? cur.title : def.title
+  $('#seo-description').value =
+    cur.description != null ? cur.description : def.description
+  const edited = seoOverrides[currentSeoPage] &&
+    (seoOverrides[currentSeoPage].title || seoOverrides[currentSeoPage].description)
+  $('#seo-default-note').textContent = edited
+    ? 'الصفحة دي ليها عنوان/وصف معدل محفوظ. الافتراضي: «' + def.title + '»'
+    : 'الصفحة دي على العنوان والوصف الافتراضيين.'
+  renderSeoCounters()
+}
+
+function stashSeoPage() {
+  const def = seoDefaults[currentSeoPage] || { title: '', description: '' }
+  const title = $('#seo-title').value.trim()
+  const description = $('#seo-description').value.trim()
+  const entry = {}
+  if (title && title !== def.title) entry.title = title
+  if (description && description !== def.description) entry.description = description
+  if (Object.keys(entry).length) seoDraft[currentSeoPage] = entry
+  else delete seoDraft[currentSeoPage]
+}
+
+async function loadSeo() {
+  seoStatus('جاري التحميل…', '')
+  try {
+    const data = await api('/api/admin/seo')
+    if (data.csrf) csrf = data.csrf
+    seoOverrides = data.seo || {}
+    seoDefaults = data.defaults || {}
+    seoDraft = clone(seoOverrides)
+    seoLoaded = true
+    renderSeoEditor()
+    seoStatus('', '')
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    seoStatus(e.message, 'err')
+  }
+}
+
+function initSeo() {
+  $('#seo-title').oninput = renderSeoCounters
+  $('#seo-description').oninput = renderSeoCounters
+  $('#seo-reset').onclick = () => {
+    const def = seoDefaults[currentSeoPage]
+    if (!def) return
+    $('#seo-title').value = def.title
+    $('#seo-description').value = def.description
+    delete seoDraft[currentSeoPage]
+    renderSeoCounters()
+    seoStatus('اتعينت الصفحة للافتراضي في المحرر. دوس «حفظ SEO» عشان يسري.', '')
+  }
+  $('#seo-save').onclick = async () => {
+    stashSeoPage()
+    const btn = $('#seo-save')
+    btn.disabled = true
+    seoStatus('جاري الحفظ…', '')
+    try {
+      const data = await api('/api/admin/seo',
+        { method: 'POST', body: { seo: seoDraft } })
+      seoOverrides = data.seo || {}
+      seoDraft = clone(seoOverrides)
+      renderSeoEditor()
+      seoStatus('اتحفظ SEO واتنشر على الصفحات.', 'ok')
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      seoStatus(e.message, 'err')
+    } finally {
+      btn.disabled = false
+    }
+  }
+}
+
 /* ---------------------------------------------------------- password eye */
 
 function initEyeToggles() {
@@ -821,6 +1058,7 @@ function initTabs() {
       if ((tab.getAttribute('data-tab') === 'stats' ||
            tab.getAttribute('data-tab') === 'platform-status') && !statsLoaded) loadStats()
       if (tab.getAttribute('data-tab') === 'security' && !securityLoaded) loadSecurity()
+      if (tab.getAttribute('data-tab') === 'seo' && !seoLoaded) loadSeo()
     }
   })
 }
@@ -901,6 +1139,8 @@ async function init() {
   initAppAnnouncement()
   initStats()
   initSecurity()
+  initAnnouncementSchedule()
+  initSeo()
   initLinkEyes()
   try {
     const state = await api('/api/admin/state')

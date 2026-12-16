@@ -61,14 +61,32 @@ function setPath(obj, path, value) {
   o[keys[keys.length - 1]] = value
 }
 
+/* URL fields show a fixed https:// prefix; the input holds only the
+ * remainder, while the stored value is always the full https URL.
+ * Pasting a full http(s):// URL strips its scheme instead of doubling. */
+function urlRemainder(value) {
+  return String(value || '').trim().replace(/^https?:\/\//i, '').replace(/^\/\//, '')
+}
+function urlStored(remainder) {
+  const rest = urlRemainder(remainder)
+  return rest ? 'https://' + rest : ''
+}
+
 function bindInputs() {
   document.querySelectorAll('[data-path]').forEach((input) => {
     const path = input.getAttribute('data-path')
     const value = getPath(draft, path)
+    const isUrl = input.getAttribute('data-url') === '1'
     if (input.type === 'checkbox') input.checked = value === true
+    else if (isUrl) input.value = urlRemainder(value)
     else input.value = value == null ? '' : value
     input.oninput = () => {
-      setPath(draft, path, input.type === 'checkbox' ? input.checked : input.value)
+      if (input.type === 'checkbox') setPath(draft, path, input.checked)
+      else if (isUrl) {
+        const rest = urlRemainder(input.value)
+        if (rest !== input.value) input.value = rest
+        setPath(draft, path, urlStored(rest))
+      } else setPath(draft, path, input.value)
       setStatus('في تعديلات لسه ما اتحفظتش.', '')
     }
   })
@@ -314,6 +332,135 @@ async function loadDashboard() {
   backups = data.backups || []
   refreshEditors()
   show('dash-view')
+  loadAppAnnouncement()
+}
+
+/* ---------------------------------------------------------- app announcement */
+
+let appAnn = null
+
+function annStatus(text, kind) {
+  const s = $('#app-ann-status')
+  s.textContent = text
+  s.className = kind || ''
+}
+
+function renderAppAnnPreview() {
+  const title = $('#app-ann-title').value.trim()
+  const text = $('#app-ann-text').value.trim()
+  const url = urlStored($('#app-ann-url').value)
+  $('#app-ann-pv-title').textContent = title || 'عنوان الإشعار'
+  $('#app-ann-pv-text').textContent = text || 'نص الإشعار هيظهر هنا…'
+  $('#app-ann-pv-url').textContent = url
+}
+
+function renderAppAnnState() {
+  const state = $('#app-ann-state')
+  if (!appAnn) {
+    state.textContent = 'مفيش إشعار مرسل لسه. اكتب الإشعار ودوس «إرسال الإشعار».'
+    state.className = 'ann-state'
+    return
+  }
+  const when = appAnn.updatedAt
+    ? new Date(appAnn.updatedAt).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' })
+    : '—'
+  state.textContent = appAnn.enabled
+    ? `الإشعار مفعّل وبيظهر في التطبيق. آخر إرسال: ${when}`
+    : `الإشعار موقوف ومش بيظهر في التطبيق. آخر إرسال: ${when}`
+  state.className = 'ann-state' + (appAnn.enabled ? ' on' : '')
+}
+
+function fillAppAnnForm() {
+  $('#app-ann-title').value = appAnn?.title || ''
+  $('#app-ann-text').value = appAnn?.text || ''
+  $('#app-ann-url').value = urlRemainder(appAnn?.url)
+  $('#app-ann-enabled').checked = appAnn?.enabled === true
+  renderAppAnnState()
+  renderAppAnnPreview()
+}
+
+async function loadAppAnnouncement() {
+  try {
+    const data = await api('/api/admin/app-announcement')
+    appAnn = data.announcement || null
+    if (data.csrf) csrf = data.csrf
+  } catch {
+    appAnn = null
+    $('#app-ann-state').textContent = 'تعذر تحميل حالة الإشعار. حدّث الصفحة وجرّب تاني.'
+  }
+  fillAppAnnForm()
+}
+
+function appAnnFields() {
+  return {
+    title: $('#app-ann-title').value.trim(),
+    text: $('#app-ann-text').value.trim(),
+    url: urlStored($('#app-ann-url').value),
+  }
+}
+
+async function postAppAnnouncement(body, okText) {
+  const sendBtn = $('#app-ann-send')
+  const saveBtn = $('#app-ann-save')
+  sendBtn.disabled = true
+  saveBtn.disabled = true
+  annStatus('جاري الإرسال…', '')
+  try {
+    const data = await api('/api/admin/app-announcement', { method: 'POST', body })
+    appAnn = data.announcement || null
+    fillAppAnnForm()
+    annStatus(okText, 'ok')
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    annStatus(e.message, 'err')
+  } finally {
+    sendBtn.disabled = false
+    saveBtn.disabled = false
+  }
+}
+
+function initAppAnnouncement() {
+  for (const id of ['app-ann-title', 'app-ann-text', 'app-ann-url']) {
+    document.getElementById(id).oninput = (e) => {
+      if (id === 'app-ann-url') {
+        const rest = urlRemainder(e.target.value)
+        if (rest !== e.target.value) e.target.value = rest
+      }
+      renderAppAnnPreview()
+    }
+  }
+  $('#app-ann-send').onclick = () => {
+    const fields = appAnnFields()
+    if (!fields.title && !fields.text) {
+      annStatus('اكتب عنوان أو نص للإشعار الأول.', 'err')
+      return
+    }
+    if (!confirm('إرسال الإشعار ده لمستخدمين التطبيق؟ هيظهر لهم لما يفتحوا التطبيق.')) return
+    postAppAnnouncement(
+      { send: true, enabled: true, announcement: fields },
+      'اترسل الإشعار وهيظهر في التطبيق عند الفتح.')
+  }
+  $('#app-ann-save').onclick = () => {
+    postAppAnnouncement(
+      { send: false, enabled: $('#app-ann-enabled').checked, announcement: appAnnFields() },
+      'اتحفظت حالة الإشعار.')
+  }
+}
+
+/* ---------------------------------------------------------- password eye */
+
+function initEyeToggles() {
+  document.querySelectorAll('[data-eye]').forEach((btn) => {
+    btn.onclick = () => {
+      const input = document.getElementById(btn.getAttribute('data-eye'))
+      if (!input) return
+      const showPass = input.type === 'password'
+      input.type = showPass ? 'text' : 'password'
+      btn.setAttribute('aria-pressed', String(showPass))
+      btn.setAttribute('aria-label', showPass ? 'إخفاء كلمة السر' : 'إظهار كلمة السر')
+      input.focus()
+    }
+  })
 }
 
 function initTabs() {
@@ -400,6 +547,8 @@ async function init() {
   initTabs()
   initActions()
   initAuth()
+  initEyeToggles()
+  initAppAnnouncement()
   try {
     const state = await api('/api/admin/state')
     if (state.setupRequired) show('setup-view')

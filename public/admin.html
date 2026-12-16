@@ -36,10 +36,10 @@
             </p>
             <form id="setup-form">
               <label>كلمة السر الجديدة
-                <input type="password" id="setup-pass" autocomplete="new-password" required minlength="8" />
+                <span class="pw-wrap"><input type="password" id="setup-pass" autocomplete="new-password" required minlength="8" /><button type="button" class="eye-btn" data-eye="setup-pass" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
               </label>
               <label>تأكيد كلمة السر
-                <input type="password" id="setup-pass2" autocomplete="new-password" required minlength="8" />
+                <span class="pw-wrap"><input type="password" id="setup-pass2" autocomplete="new-password" required minlength="8" /><button type="button" class="eye-btn" data-eye="setup-pass2" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
               </label>
               <button type="submit" class="btn-brand btn-solid">حفظ كلمة السر والدخول</button>
               <p class="form-error" id="setup-error" role="alert"></p>
@@ -51,7 +51,7 @@
             <h1>دخول الأدمن</h1>
             <form id="login-form">
               <label>كلمة السر
-                <input type="password" id="login-pass" autocomplete="current-password" required />
+                <span class="pw-wrap"><input type="password" id="login-pass" autocomplete="current-password" required /><button type="button" class="eye-btn" data-eye="login-pass" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
               </label>
               <button type="submit" class="btn-brand btn-solid">دخول</button>
               <p class="form-error" id="login-error" role="alert"></p>
@@ -79,6 +79,7 @@
               <button type="button" data-tab="faq" class="tab">الأسئلة الشائعة</button>
               <button type="button" data-tab="pages" class="tab">صفحات المنصات والقانونية</button>
               <button type="button" data-tab="links" class="tab">الروابط</button>
+              <button type="button" data-tab="app-ann" class="tab">إشعار التطبيق</button>
               <button type="button" data-tab="preview" class="tab">معاينة</button>
               <button type="button" data-tab="backups" class="tab">النسخ الاحتياطية</button>
             </nav>
@@ -92,8 +93,8 @@
               <label>نص الإعلان
                 <input type="text" data-path="announcement.text" maxlength="300" placeholder="مثال: إصدار جديد من التطبيق متاح دلوقتي" />
               </label>
-              <label>رابط الإعلان (اختياري، لازم يبدأ بـ https://)
-                <input type="url" dir="ltr" data-path="announcement.url" placeholder="https://…" />
+              <label>رابط الإعلان (اختياري)
+                <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="announcement.url" data-url="1" placeholder="example.com/…" /></span>
               </label>
             </div>
 
@@ -153,16 +154,50 @@
               <h2>روابط التواصل</h2>
               <p class="muted">
                 رابط فيسبوك هو اللي بيفتح من توقيع VANTOM في الفوتر.
-                الروابط اللي تمليها بتظهر في الفوتر كأيقونات بهوية كل منصة ولونها. كل الروابط لازم تبدأ بـ https://
+                الروابط اللي تمليها بتظهر في الفوتر كأيقونات بهوية كل منصة ولونها. اكتب الرابط من غير https:// لأنها ثابتة في أول الخانة، ولو لصقت رابط كامل بيها هتتظبط لوحدها.
               </p>
-              <label><span class="link-label"><span class="social-badge social-facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M13.6 21v-6.9h2.3l.4-2.9h-2.7V9.3c0-.8.3-1.4 1.5-1.4h1.3V5.3c-.3 0-1.1-.1-2-.1-2 0-3.4 1.2-3.4 3.5v2.5H8.6v2.9H11V21h2.6z"/></svg></span>فيسبوك</span> <input type="url" dir="ltr" data-path="links.facebook" placeholder="https://…" /></label>
-              <label><span class="link-label"><span class="social-badge social-instagram"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.1" cy="6.9" r=".9" fill="#fff" stroke="none"/></svg></span>إنستجرام</span> <input type="url" dir="ltr" data-path="links.instagram" placeholder="https://…" /></label>
-              <label><span class="link-label"><span class="social-badge social-x"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.451-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117l11.966 15.644Z"/></svg></span>إكس</span> <input type="url" dir="ltr" data-path="links.x" placeholder="https://…" /></label>
-              <label><span class="link-label"><span class="social-badge social-youtube"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M10 8.2v7.6L16.4 12 10 8.2Z"/></svg></span>يوتيوب</span> <input type="url" dir="ltr" data-path="links.youtube" placeholder="https://…" /></label>
-              <label><span class="link-label"><span class="social-badge social-tiktok"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="#25F4EE" transform="translate(-.9,.7)"><path d="M14.5 4v10.8"/><path d="M14.5 4c.4 2.3 1.9 3.9 4.3 4.3"/><circle cx="11.2" cy="17.6" r="3.3"/></g><g stroke="#FE2C55" transform="translate(.9,-.7)"><path d="M14.5 4v10.8"/><path d="M14.5 4c.4 2.3 1.9 3.9 4.3 4.3"/><circle cx="11.2" cy="17.6" r="3.3"/></g><g stroke="#fff"><path d="M14.5 4v10.8"/><path d="M14.5 4c.4 2.3 1.9 3.9 4.3 4.3"/><circle cx="11.2" cy="17.6" r="3.3"/></g></svg></span>تيك توك</span> <input type="url" dir="ltr" data-path="links.tiktok" placeholder="https://…" /></label>
-              <label><span class="link-label"><span class="social-badge social-telegram"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 3.5 10.8 14.2"/><path d="M21.5 3.5 14.6 20.8l-3.8-6.6-6.9-2.6 17.6-8.1Z"/></svg></span>تيليجرام</span> <input type="url" dir="ltr" data-path="links.telegram" placeholder="https://…" /></label>
-              <label><span class="link-label"><span class="social-badge social-whatsapp"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.6a8.4 8.4 0 0 1-12.4 7.4L3.6 20.4l1.5-4.3a8.4 8.4 0 1 1 15.4-4.5Z"/><path fill="#fff" stroke="none" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2Z" transform="translate(4.6 4.4) scale(.62)"/></svg></span>واتساب</span> <input type="url" dir="ltr" data-path="links.whatsapp" placeholder="https://…" /></label>
+              <label><span class="link-label"><span class="social-badge social-facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M13.6 21v-6.9h2.3l.4-2.9h-2.7V9.3c0-.8.3-1.4 1.5-1.4h1.3V5.3c-.3 0-1.1-.1-2-.1-2 0-3.4 1.2-3.4 3.5v2.5H8.6v2.9H11V21h2.6z"/></svg></span>فيسبوك</span> <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="links.facebook" data-url="1" placeholder="www.facebook.com/…" /></span></label>
+              <label><span class="link-label"><span class="social-badge social-instagram"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.1" cy="6.9" r=".9" fill="#fff" stroke="none"/></svg></span>إنستجرام</span> <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="links.instagram" data-url="1" placeholder="www.instagram.com/…" /></span></label>
+              <label><span class="link-label"><span class="social-badge social-x"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.451-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117l11.966 15.644Z"/></svg></span>إكس</span> <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="links.x" data-url="1" placeholder="x.com/…" /></span></label>
+              <label><span class="link-label"><span class="social-badge social-youtube"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M10 8.2v7.6L16.4 12 10 8.2Z"/></svg></span>يوتيوب</span> <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="links.youtube" data-url="1" placeholder="www.youtube.com/@…" /></span></label>
+              <label><span class="link-label"><span class="social-badge social-tiktok"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g stroke="#25F4EE" transform="translate(-.9,.7)"><path d="M14.5 4v10.8"/><path d="M14.5 4c.4 2.3 1.9 3.9 4.3 4.3"/><circle cx="11.2" cy="17.6" r="3.3"/></g><g stroke="#FE2C55" transform="translate(.9,-.7)"><path d="M14.5 4v10.8"/><path d="M14.5 4c.4 2.3 1.9 3.9 4.3 4.3"/><circle cx="11.2" cy="17.6" r="3.3"/></g><g stroke="#fff"><path d="M14.5 4v10.8"/><path d="M14.5 4c.4 2.3 1.9 3.9 4.3 4.3"/><circle cx="11.2" cy="17.6" r="3.3"/></g></svg></span>تيك توك</span> <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="links.tiktok" data-url="1" placeholder="www.tiktok.com/@…" /></span></label>
+              <label><span class="link-label"><span class="social-badge social-telegram"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.5 3.5 10.8 14.2"/><path d="M21.5 3.5 14.6 20.8l-3.8-6.6-6.9-2.6 17.6-8.1Z"/></svg></span>تيليجرام</span> <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="links.telegram" data-url="1" placeholder="t.me/…" /></span></label>
+              <label><span class="link-label"><span class="social-badge social-whatsapp"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.6a8.4 8.4 0 0 1-12.4 7.4L3.6 20.4l1.5-4.3a8.4 8.4 0 1 1 15.4-4.5Z"/><path fill="#fff" stroke="none" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2Z" transform="translate(4.6 4.4) scale(.62)"/></svg></span>واتساب</span> <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-path="links.whatsapp" data-url="1" placeholder="wa.me/…" /></span></label>
               <p class="muted">زر «حمّل التطبيق» في أعلى الموقع بينزّل أحدث إصدار APK تلقائيًا من GitHub، فمش محتاج رابط يدوي.</p>
+            </div>
+
+            <div id="tab-app-ann" class="tab-panel panel" hidden>
+              <h2>إشعار التطبيق</h2>
+              <p class="muted">
+                ابعت إشعار لمستخدمين التطبيق، زي تنبيه إن في تحديث جديد.
+                الإشعار بيظهر للمستخدم لما يفتح التطبيق (مش إشعار فوري والتطبيق مقفول).
+                كل دوسة على «إرسال الإشعار» بتبعته من جديد حتى للي قفلوه قبل كده.
+              </p>
+              <p id="app-ann-state" class="ann-state" role="status">جاري تحميل حالة الإشعار…</p>
+              <label>عنوان الإشعار
+                <input type="text" id="app-ann-title" maxlength="120" placeholder="مثال: تحديث جديد للتطبيق" />
+              </label>
+              <label>نص الإشعار
+                <textarea id="app-ann-text" rows="3" maxlength="500" placeholder="مثال: نزل إصدار جديد فيه تحسينات، حدّث دلوقتي عشان تستفيد بيها."></textarea>
+              </label>
+              <label>رابط الإشعار (اختياري، بيفتح لما المستخدم يدوس على الإشعار)
+                <span class="url-wrap" dir="ltr"><span class="url-prefix" aria-hidden="true">https://</span><input type="text" inputmode="url" autocomplete="off" spellcheck="false" id="app-ann-url" data-url="1" placeholder="vidoza-web.pages.dev/…" /></span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="app-ann-enabled" />
+                الإشعار مفعّل وبيظهر في التطبيق
+              </label>
+              <h3 class="ann-preview-title">معاينة الإشعار</h3>
+              <div class="ann-preview" aria-label="معاينة الإشعار">
+                <strong id="app-ann-pv-title"></strong>
+                <p id="app-ann-pv-text"></p>
+                <span id="app-ann-pv-url" dir="ltr"></span>
+              </div>
+              <div class="ann-actions">
+                <button type="button" class="btn-brand btn-solid" id="app-ann-send">إرسال الإشعار</button>
+                <button type="button" class="btn-ghost" id="app-ann-save">حفظ التفعيل/الإيقاف</button>
+                <span id="app-ann-status" role="status"></span>
+              </div>
             </div>
 
             <div id="tab-preview" class="tab-panel panel" hidden>

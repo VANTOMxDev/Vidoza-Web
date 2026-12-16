@@ -385,14 +385,16 @@ export default function App() {
       <div className="disc" style={{ width: '62vw', height: '62vw', bottom: '-38vw', insetInlineEnd: '-24vw' }} />
 
       {content.announcement.enabled && content.announcement.text.trim() && (
-        <div className="relative bg-brand px-5 py-2.5 text-center text-sm font-bold text-white">
-          {content.announcement.url ? (
-            <a href={content.announcement.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
-              {content.announcement.text}
-            </a>
-          ) : (
-            content.announcement.text
-          )}
+        <div className="announce-bar relative overflow-hidden bg-brand px-5 py-2.5 text-center text-sm font-bold text-white">
+          <span className="announce-text">
+            {content.announcement.url ? (
+              <a href={content.announcement.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                {content.announcement.text}
+              </a>
+            ) : (
+              content.announcement.text
+            )}
+          </span>
         </div>
       )}
 
@@ -781,7 +783,7 @@ export default function App() {
           {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some(
             (k) => (k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]),
           ) && (
-            <nav aria-label="روابط التواصل" className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <nav aria-label="روابط التواصل" className="mt-5 flex flex-wrap items-center justify-center gap-2">
               {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const)
                 .map((k) => [k, k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]] as [SocialId, string])
                 .filter(([, href]) => href)
@@ -793,10 +795,14 @@ export default function App() {
                     rel="noopener noreferrer"
                     aria-label={SOCIAL_META[k].label}
                     title={SOCIAL_META[k].label}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 transition duration-150 hover:-translate-y-0.5 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191B1F] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-                    style={{ background: SOCIAL_META[k].bg, boxShadow: `0 8px 22px ${SOCIAL_META[k].shadow}` }}
+                    className="group flex h-11 w-11 items-center justify-center rounded-full transition duration-150 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191B1F] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
                   >
-                    <SocialIcon id={k} className="h-6 w-6" />
+                    <span
+                      className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 transition duration-150 group-hover:brightness-110 motion-reduce:transition-none"
+                      style={{ background: SOCIAL_META[k].bg, boxShadow: `0 6px 18px ${SOCIAL_META[k].shadow}` }}
+                    >
+                      <SocialIcon id={k} className="h-5 w-5" />
+                    </span>
                   </a>
                 ))}
             </nav>

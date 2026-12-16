@@ -7,7 +7,8 @@
 //   GET  /api/download  ?u=<media url>&name=<filename>&platform=<id>
 //   GET  /api/latest-app -> 302 to the newest GitHub release APK
 //   GET  /api/content    -> admin-dashboard content overrides ({} = defaults)
-//   /api/admin/*         -> private dashboard auth + content editing (KV)
+//   GET  /api/app-announcement -> dashboard-sent app notice (app polls on open)
+//   /api/admin/*         -> private dashboard auth + content editing (D1)
 // Returns null for every other path so the caller can serve assets.
 // handlePage(request, env) serves /admin and (phase 2) editable static
 // pages; returns null for everything else.
@@ -1489,6 +1490,9 @@ async function handleLatestApp(env) {
 //   GET  /api/admin/content    authed: {content, defaults, backups}
 //   POST /api/admin/content    authed+CSRF: validate, backup, save
 //   POST /api/admin/restore    authed+CSRF: {backupId}
+//   GET  /api/app-announcement public: {enabled:false} or the live notice
+//   GET  /api/admin/app-announcement  authed: current notice state
+//   POST /api/admin/app-announcement  authed+CSRF: send (new id) / toggle
 // Password is stored only as a salted PBKDF2-SHA256 hash in D1. Sessions
 // are random ids in D1 with an HMAC-signed cookie (HttpOnly, Secure,
 // SameSite=Strict, 12h). Editable texts are plain text only; the site
@@ -1966,7 +1970,9 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
 
 const ADMIN_COOKIE = 'vidoza_admin'
 const SESSION_TTL_S = 12 * 60 * 60
-const PBKDF2_ITERATIONS = 100_000
+// OWASP-recommended PBKDF2-HMAC-SHA256 work factor. Existing hashes made
+// with fewer iterations are transparently upgraded on next good login.
+const PBKDF2_ITERATIONS = 600_000
 const MAX_BACKUPS = 10
 
 function dbOf(env) {
@@ -2219,6 +2225,53 @@ function validateContent(input) {
   return content
 }
 
+// ------------------------------------------------- app announcement
+// Sent from the dashboard («إشعار التطبيق»): the Android app polls
+// GET /api/app-announcement when it opens and shows the notice once per
+// id (dismissing stores the id on-device). Stored under its own D1 key,
+// separate from the public content document. No visitor data is stored.
+// Public contract: {"enabled":false} when none/disabled, otherwise
+// {"enabled":true,"id","title","text","url","updatedAt":epochMs}.
+
+const APP_ANN_KEY = 'appAnnouncement'
+
+function validateAppAnnouncement(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw err(400, 'بيانات الإشعار مش سليمة.')
+  }
+  const ann = {
+    title: cleanStr(input.title ?? '', 120, 'عنوان الإشعار'),
+    text: cleanStr(input.text ?? '', 500, 'نص الإشعار'),
+    url: cleanUrl(input.url, 'رابط الإشعار'),
+  }
+  if (!ann.title && !ann.text) {
+    throw err(400, 'اكتب عنوان أو نص للإشعار الأول.')
+  }
+  return ann
+}
+
+async function readAppAnnouncement(db) {
+  if (!db) return null
+  try {
+    const raw = await storeGet(db, APP_ANN_KEY)
+    if (!raw) return null
+    const ann = JSON.parse(raw)
+    return ann && typeof ann === 'object' && !Array.isArray(ann) ? ann : null
+  } catch { return null }
+}
+
+function publicAppAnnouncement(ann) {
+  if (!ann || ann.enabled !== true) return { enabled: false }
+  return {
+    enabled: true,
+    id: String(ann.id || ''),
+    title: String(ann.title || ''),
+    text: String(ann.text || ''),
+    url: String(ann.url || ''),
+    updatedAt: Number(ann.updatedAt) || 0,
+  }
+}
+
 async function backupCurrentContent(db) {
   const current = await storeGet(db, 'content')
   if (!current) return
@@ -2260,6 +2313,22 @@ async function handleAdmin(request, env, pathname) {
     }
     if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
     return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers })
+  }
+
+  if (pathname === '/api/app-announcement') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      throw err(405, 'طريقة الطلب مش صحيحة.')
+    }
+    rateLimit(ip, 'app-announcement', 60)
+    const ann = publicAppAnnouncement(await readAppAnnouncement(db))
+    const origin = corsOrigin(request)
+    const headers = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, max-age=60, s-maxage=60',
+    }
+    if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
+    return new Response(request.method === 'HEAD' ? null : JSON.stringify(ann),
+      { status: 200, headers })
   }
 
   if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه. الموقع شغال بالنصوص الافتراضية.')
@@ -2315,6 +2384,16 @@ async function handleAdmin(request, env, pathname) {
       throw err(401, 'كلمة السر غلط.')
     }
     await storeDelete(db, failKey)
+    // Transparent work-factor upgrade: rehash at the current iteration
+    // count now that the password is proven. Best-effort — a failure here
+    // must never block a valid login.
+    if ((auth.iterations || 0) < PBKDF2_ITERATIONS) {
+      try {
+        auth.hash = await pbkdf2Hex(password, auth.salt, PBKDF2_ITERATIONS)
+        auth.iterations = PBKDF2_ITERATIONS
+        await storePut(db, 'auth', JSON.stringify(auth))
+      } catch { /* keep the old hash; retry on next login */ }
+    }
     const { sid, cookie } = await createSession(db, auth)
     return adminJson(request, 200,
       { ok: true, csrf: await csrfToken(auth, sid) }, { 'Set-Cookie': cookie })
@@ -2364,6 +2443,50 @@ async function handleAdmin(request, env, pathname) {
     return adminJson(request, 200, { ok: true, content, backups: await listBackups(db) })
   }
 
+  if (pathname === '/api/admin/app-announcement' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      announcement: await readAppAnnouncement(db),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/app-announcement' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    const send = body?.send === true
+    const enabled = send ? true : body?.enabled === true
+    const prev = await readAppAnnouncement(db)
+    let fields
+    try {
+      fields = validateAppAnnouncement(body?.announcement ?? body)
+    } catch (e) {
+      // Disabling must always work, even if the form fields are empty:
+      // fall back to the previously stored fields.
+      if (!enabled && prev) {
+        fields = {
+          title: String(prev.title || ''),
+          text: String(prev.text || ''),
+          url: String(prev.url || ''),
+        }
+      } else throw e
+    }
+    const ann = {
+      enabled,
+      // «إرسال الإشعار» mints a new id so the app shows it again even to
+      // users who dismissed the previous one; a plain enable/disable
+      // toggle keeps the id (and the original send time).
+      id: send || !prev?.id ? randomHex(8) : String(prev.id),
+      title: fields.title,
+      text: fields.text,
+      url: fields.url,
+      updatedAt: send || !prev?.updatedAt ? Date.now() : Number(prev.updatedAt),
+    }
+    await storePut(db, APP_ANN_KEY, JSON.stringify(ann))
+    return adminJson(request, 200, { ok: true, announcement: ann })
+  }
+
   throw err(404, 'المسار ده مش موجود.')
 }
 
@@ -2389,6 +2512,7 @@ export async function handleApi(request, env) {
   const { pathname } = new URL(request.url)
   if (pathname !== '/api/analyse' && pathname !== '/api/download' &&
       pathname !== '/api/latest-app' && pathname !== '/api/content' &&
+      pathname !== '/api/app-announcement' &&
       !pathname.startsWith('/api/admin/')) return null
   try {
     const origin = corsOrigin(request)
@@ -2400,7 +2524,8 @@ export async function handleApi(request, env) {
       return new Response(null, { status: 204, headers })
     }
     const ip = clientIp(request)
-    if (pathname === '/api/content' || pathname.startsWith('/api/admin/')) {
+    if (pathname === '/api/content' || pathname === '/api/app-announcement' ||
+        pathname.startsWith('/api/admin/')) {
       return await handleAdmin(request, env, pathname)
     }
     if (pathname === '/api/analyse') {

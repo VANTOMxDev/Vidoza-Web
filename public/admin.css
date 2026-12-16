@@ -78,3 +78,31 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}
 .social-tiktok{background:#000;box-shadow:0 6px 16px rgba(37,244,238,.3)}
 .social-telegram{background:#229ED9;box-shadow:0 6px 16px rgba(34,158,217,.4)}
 .social-whatsapp{background:#25D366;box-shadow:0 6px 16px rgba(37,211,102,.4)}
+
+/* Password eye toggle */
+.pw-wrap{position:relative;display:block;margin-top:.45rem}
+.pw-wrap input{margin-top:0;padding-inline-end:3.2rem}
+.eye-btn{position:absolute;inset-inline-end:.55rem;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:2.4rem;height:2.4rem;border:0;border-radius:9999px;background:transparent;color:#A5A5AA;cursor:pointer}
+.eye-btn:hover{color:#fff;background:rgba(229,42,48,.14)}
+.eye-btn svg{width:1.35rem;height:1.35rem}
+.eye-btn[aria-pressed="true"]{color:#FF5A60}
+
+/* URL fields with a fixed https:// prefix */
+.url-wrap{display:flex;align-items:stretch;margin-top:.45rem;border:1px solid #373940;border-radius:16px;background:#151619;box-shadow:inset 6px 6px 14px rgba(0,0,0,.55),inset -4px -4px 10px rgba(255,255,255,.025);overflow:hidden}
+.url-wrap:focus-within{outline:2px solid #E52A30;outline-offset:2px}
+.url-prefix{display:inline-flex;align-items:center;padding:0 .35rem 0 1rem;color:#FF5A60;font-weight:800;font-size:.95rem;user-select:none;direction:ltr}
+.url-wrap input{flex:1;min-width:0;margin-top:0;border:0;border-radius:0;background:transparent;box-shadow:none;padding-inline-start:.15rem;text-align:left}
+.url-wrap input:focus{outline:none}
+
+/* App announcement tab */
+.ann-state{font-weight:800;color:#A5A5AA;border:1px solid rgba(55,57,64,.7);border-radius:16px;background:rgba(21,22,25,.7);padding:.7rem 1rem;line-height:1.9}
+.ann-state.on{color:#4ADE80}
+.ann-preview-title{margin:1.25rem 0 .5rem;font-size:1rem;font-weight:900}
+.ann-preview{border:1px dashed rgba(229,42,48,.45);border-radius:20px;background:#191B1F;padding:1rem 1.15rem;max-width:26rem}
+.ann-preview strong{display:block;font-size:1.05rem;font-weight:900}
+.ann-preview p{margin:.35rem 0 0;color:#C9C9CE;line-height:1.85;white-space:pre-wrap}
+.ann-preview span{display:block;margin-top:.5rem;color:#FF5A60;font-weight:700;font-size:.88rem;word-break:break-all;text-align:left}
+.ann-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;margin-top:1.25rem}
+#app-ann-status{font-weight:800;color:#A5A5AA}
+#app-ann-status.ok{color:#4ADE80}
+#app-ann-status.err{color:#FF5A60}

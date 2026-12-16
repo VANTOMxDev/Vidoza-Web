@@ -9,6 +9,7 @@ import { DEFAULT_CONTENT, fetchContent, type SiteContent } from './lib/content'
 import { EN_HOME, LANG_KEY, PLATFORM_HINT_EN, STRINGS, initialLang, type Lang, type Strings } from './lib/i18n'
 import { registerServiceWorker, useInstallPrompt } from './lib/pwa'
 import BatchPanel from './components/BatchPanel'
+import QrShare from './components/QrShare'
 
 const HISTORY_KEY = 'vidoza-session-history'
 const QUALITY_KEY = 'vidoza-last-quality'
@@ -212,6 +213,7 @@ export default function App() {
     } catch { return null }
   })
   const [shareNotice, setShareNotice] = useState<string | null>(null)
+  const [qrOpen, setQrOpen] = useState(false)
   // Last chosen quality, remembered on this device only (localStorage).
   const [rememberedQuality, setRememberedQuality] = useState<string | null>(() => {
     try { return localStorage.getItem(QUALITY_KEY) } catch { return null }
@@ -297,6 +299,16 @@ export default function App() {
       }
     }
   }
+
+  /** Stable page URL for the QR code: homepage, or the tool ready for
+   *  the detected/shortcut platform. Deliberately never carries the
+   *  analysed source link or any temporary download URL. */
+  const qrUrl = (() => {
+    const platform = detected ?? shortcut
+    return platform
+      ? `${window.location.origin}/?platform=${platform.id}`
+      : `${window.location.origin}/`
+  })()
 
   function openShortcut(p: Platform) {
     setShortcut(p)
@@ -589,6 +601,9 @@ export default function App() {
               <div className="mt-4 flex flex-wrap items-center gap-3 text-start">
                 <button type="button" onClick={() => void shareTool()} className="rounded-full border border-line bg-ink2 px-4 py-2 text-sm font-bold text-white shadow-raise">
                   {result ? t.shareResult : t.shareTool}
+                </button>
+                <button type="button" onClick={() => setQrOpen(true)} className="rounded-full border border-line bg-ink2 px-4 py-2 text-sm font-bold text-white shadow-raise">
+                  {t.qrBtn}
                 </button>
                 {rememberedQuality && (
                   <span className="text-sm text-faint">{t.rememberedQuality(rememberedQuality)}</span>
@@ -955,6 +970,7 @@ export default function App() {
         </footer>
         <ScrollArrows t={t} />
       </div>
+      {qrOpen && <QrShare url={qrUrl} t={t} onClose={() => setQrOpen(false)} />}
     </div>
   )
 }

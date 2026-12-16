@@ -8,8 +8,10 @@ import { buildZip } from './lib/zip'
 import { DEFAULT_CONTENT, fetchContent, type SiteContent } from './lib/content'
 import { EN_HOME, LANG_KEY, PLATFORM_HINT_EN, STRINGS, initialLang, type Lang, type Strings } from './lib/i18n'
 import { registerServiceWorker, useInstallPrompt } from './lib/pwa'
+import BatchPanel from './components/BatchPanel'
 
 const HISTORY_KEY = 'vidoza-session-history'
+const QUALITY_KEY = 'vidoza-last-quality'
 
 interface SessionEntry { url: string; platform: string }
 
@@ -48,26 +50,35 @@ function Logo({ float = true, alt = 'أيقونة Vidoza' }: { float?: boolean; 
   )
 }
 
-function PlatformMark({ p, active, t, lang }: { p: Platform; active: boolean; t: Strings; lang: Lang }) {
+function PlatformMark({ p, active, t, lang, onShortcut }: { p: Platform; active: boolean; t: Strings; lang: Lang; onShortcut: (p: Platform) => void }) {
+  const name = lang === 'en' ? p.nameEn : p.nameAr
   return (
-    <a
-      href={`/${p.id}`}
-      aria-label={t.guideAria(lang === 'en' ? p.nameEn : p.nameAr)}
+    <div
       className={`chip flex flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center transition hover:border-brand/60 ${
         active ? 'border-brand bg-card shadow-glow' : 'border-line/60 bg-card/70 shadow-raise'
       }`}
     >
-      <span
-        className={`flex h-12 w-12 items-center justify-center rounded-full ${
-          active ? 'btn-brand text-white' : 'bg-ink2 text-muted shadow-sink'
-        }`}
-        aria-hidden
+      <button
+        type="button"
+        onClick={() => onShortcut(p)}
+        aria-label={t.shortcutAria(name)}
+        className="flex flex-col items-center gap-2"
       >
-        <PlatformIcon id={p.id} className="h-6 w-6" />
-      </span>
-      <span className="text-sm font-bold">{lang === 'en' ? p.nameEn : p.nameAr}</span>
-      <span className="text-xs text-faint">{lang === 'en' ? PLATFORM_HINT_EN[p.id] : p.hint}</span>
-    </a>
+        <span
+          className={`flex h-12 w-12 items-center justify-center rounded-full ${
+            active ? 'btn-brand text-white' : 'bg-ink2 text-muted shadow-sink'
+          }`}
+          aria-hidden
+        >
+          <PlatformIcon id={p.id} className="h-6 w-6" />
+        </span>
+        <span className="text-sm font-bold">{name}</span>
+        <span className="text-xs text-faint">{lang === 'en' ? PLATFORM_HINT_EN[p.id] : p.hint}</span>
+      </button>
+      <a href={`/${p.id}`} aria-label={t.guideAria(name)} className="text-xs font-bold text-brandtext hover:underline">
+        {t.guideLink}
+      </a>
+    </div>
   )
 }
 
@@ -192,6 +203,23 @@ export default function App() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<SessionEntry[]>(() => loadSessionHistory())
+  // Platform shortcut (?platform=instagram or a homepage card tap): the
+  // tool opens ready for that platform; detection stays automatic.
+  const [shortcut, setShortcut] = useState<Platform | null>(() => {
+    try {
+      const id = new URLSearchParams(window.location.search).get('platform')
+      return PLATFORMS.find((p) => p.id === id) ?? null
+    } catch { return null }
+  })
+  const [shareNotice, setShareNotice] = useState<string | null>(null)
+  // Last chosen quality, remembered on this device only (localStorage).
+  const [rememberedQuality, setRememberedQuality] = useState<string | null>(() => {
+    try { return localStorage.getItem(QUALITY_KEY) } catch { return null }
+  })
+  function rememberQuality(label: string) {
+    setRememberedQuality(label)
+    try { localStorage.setItem(QUALITY_KEY, label) } catch { /* ignore */ }
+  }
   // Editable content from the admin dashboard (KV overrides over built-in
   // defaults). Starts as defaults so first paint is unchanged; overrides
   // swap in when /api/content answers. Any failure keeps the defaults.
@@ -242,6 +270,40 @@ export default function App() {
     }
   }
 
+  /** Share the tool ready with its platform (Web Share API, copy
+   *  fallback). The shared link carries the analysed URL when there is
+   *  one, so it opens analysed on the other side. */
+  async function shareTool() {
+    const platform = detected ?? shortcut
+    const params = new URLSearchParams()
+    if (urls[0]) params.set('url', normaliseUrl(urls[0]))
+    if (platform) params.set('platform', platform.id)
+    const shareUrl = `${window.location.origin}/${params.toString() ? `?${params.toString()}` : ''}`
+    const name = platform ? (lang === 'en' ? platform.nameEn : platform.nameAr) : 'Vidoza'
+    const text = t.shareText(name)
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Vidoza', text, url: shareUrl })
+        return
+      }
+      throw new Error('no-web-share')
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
+      try {
+        await navigator.clipboard.writeText(`${text} ${shareUrl}`)
+        setShareNotice(t.shareCopied)
+      } catch {
+        setShareNotice(t.shareFailed)
+      }
+    }
+  }
+
+  function openShortcut(p: Platform) {
+    setShortcut(p)
+    document.getElementById('tool')?.scrollIntoView({ behavior: 'smooth' })
+    window.setTimeout(() => document.getElementById('link')?.focus(), 350)
+  }
+
   const lastAutoUrl = useRef<string | null>(null)
   const analyseSeq = useRef(0)
 
@@ -259,6 +321,7 @@ export default function App() {
         if (text.length >= 8) setNotice(t.noticePasteFirst)
         return
       }
+      if (urls.length > 1) return // batch panel handles multi-link paste
       if (!detected) {
         setNotice(t.noticeUnsupported)
         return
@@ -417,6 +480,8 @@ export default function App() {
             <a className="hover:text-white" href="#platforms">{t.platforms}</a>
             <a className="hover:text-white" href="#features">{t.features}</a>
             <a className="hover:text-white" href="#faq">{t.faq}</a>
+            <a className="hover:text-white" href="/status">{t.statusPage}</a>
+            <a className="hover:text-white" href="/whats-new">{t.whatsNew}</a>
           </nav>
           <div className="flex items-center gap-2">
             <button
@@ -471,16 +536,17 @@ export default function App() {
               </label>
               <div className="flex flex-col gap-3 md:flex-row">
                 <div className="relative flex-1">
-                  <input
+                  <textarea
                     id="link"
                     dir="ltr"
                     value={input}
-                    maxLength={4096}
+                    rows={urls.length > 1 ? 3 : 1}
+                    maxLength={16384}
                     autoComplete="off"
                     spellCheck={false}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder="https://…"
-                    className="w-full rounded-2xl bg-field px-4 py-4 text-left text-base text-white shadow-sink placeholder:text-faint"
+                    className="w-full resize-none rounded-2xl bg-field px-4 py-4 text-left text-base text-white shadow-sink placeholder:text-faint"
                   />
                   {input && (
                     <button
@@ -513,6 +579,26 @@ export default function App() {
                 {urls.length > 1 && <span className="text-muted">{t.foundLinks(urls.length)}</span>}
                 <span className="text-faint">{t.tempHistory}</span>
               </div>
+
+              {shortcut && !detected && (
+                <p role="status" className="mt-3 flex items-center gap-2 text-start text-sm font-bold text-brandtext">
+                  <PlatformIcon id={shortcut.id} className="h-5 w-5" />
+                  {t.shortcutReady(lang === 'en' ? shortcut.nameEn : shortcut.nameAr)}
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap items-center gap-3 text-start">
+                <button type="button" onClick={() => void shareTool()} className="rounded-full border border-line bg-ink2 px-4 py-2 text-sm font-bold text-white shadow-raise">
+                  {result ? t.shareResult : t.shareTool}
+                </button>
+                {rememberedQuality && (
+                  <span className="text-sm text-faint">{t.rememberedQuality(rememberedQuality)}</span>
+                )}
+                {shareNotice && <span role="status" className="text-sm font-bold text-muted">{shareNotice}</span>}
+              </div>
+
+              {urls.length > 1 && (
+                <BatchPanel rawUrls={urls} lang={lang} t={t} rememberedQuality={rememberedQuality} />
+              )}
 
               {history.length > 0 && (
                 <div className="mt-4 text-start">
@@ -689,19 +775,20 @@ export default function App() {
                                       key={`${vi}-${l.label}`}
                                       type="button"
                                       disabled={mp3Busy}
-                                      onClick={() => void downloadAudioMp3(l.audioUrl!, l.base!)}
+                                      onClick={() => { rememberQuality(v.label); void downloadAudioMp3(l.audioUrl!, l.base!) }}
                                       className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow disabled:opacity-60"
                                     >
-                                      {t.downloadBtn(l.label)}
+                                      {t.downloadBtn(l.label)}{rememberedQuality === v.label ? ` · ${t.lastQualityBadge}` : ''}
                                     </button>
                                   ) : (
                                     <a
                                       key={`${vi}-${l.label}`}
                                       href={l.href}
                                       download
+                                      onClick={() => rememberQuality(v.label)}
                                       className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow"
                                     >
-                                      {t.downloadBtn(l.label)}
+                                      {t.downloadBtn(l.label)}{rememberedQuality === v.label ? ` · ${t.lastQualityBadge}` : ''}
                                       {v.sizeBytes ? ` (${(v.sizeBytes / 1048576).toFixed(1)} MB${v.sizeEstimated ? t.approx : ''})` : ''}
                                     </a>
                                   ),
@@ -750,7 +837,7 @@ export default function App() {
             </p>
             <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
               {PLATFORMS.map((p) => (
-                <PlatformMark key={p.id} p={p} active={detected?.id === p.id} t={t} lang={lang} />
+                <PlatformMark key={p.id} p={p} active={detected?.id === p.id || shortcut?.id === p.id} t={t} lang={lang} onShortcut={openShortcut} />
               ))}
             </div>
           </section>
@@ -851,6 +938,8 @@ export default function App() {
           <p className="mt-4 flex items-center justify-center gap-5 text-sm font-bold">
             <a href="/privacy" className="text-muted hover:text-white hover:underline">{t.privacy}</a>
             <a href="/terms" className="text-muted hover:text-white hover:underline">{t.terms}</a>
+            <a href="/status" className="text-muted hover:text-white hover:underline">{t.statusPage}</a>
+            <a href="/whats-new" className="text-muted hover:text-white hover:underline">{t.whatsNew}</a>
           </p>
           {t.guidesNote && <p className="mt-3 text-xs text-faint">{t.guidesNote}</p>}
           <p className="mt-6 text-xs text-faint">{t.developedBy}</p>

@@ -6,7 +6,11 @@
 //   POST /api/analyse   {url} -> AnalysisResult | {errorAr}
 //   GET  /api/download  ?u=<media url>&name=<filename>&platform=<id>
 //   GET  /api/latest-app -> 302 to the newest GitHub release APK
+//   GET  /api/content    -> admin-dashboard content overrides ({} = defaults)
+//   /api/admin/*         -> private dashboard auth + content editing (KV)
 // Returns null for every other path so the caller can serve assets.
+// handlePage(request, env) serves /admin and (phase 2) editable static
+// pages; returns null for everything else.
 //
 // Bundling into public/_worker.js: this file has NO imports, so it can be
 // inlined verbatim above the existing default export in _worker.js
@@ -1280,8 +1284,9 @@ async function handleDownload(request) {
   const filename = sanitiseFilename(params.get('name'), contentType)
   const out = new Headers()
   out.set('Content-Type', contentType)
+  const disposition = params.get('inline') === '1' ? 'inline' : 'attachment'
   out.set('Content-Disposition',
-    `attachment; filename="${filename.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`)
+    `${disposition}; filename="${filename.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`)
   out.set('Cache-Control', 'no-store')
   out.set('X-Content-Type-Options', 'nosniff')
   for (const h of ['content-length', 'content-range', 'accept-ranges']) {
@@ -1312,22 +1317,22 @@ const EXTRACTORS = {
 // The header "حمّل التطبيق" button points at /api/latest-app so it always
 // downloads the newest GitHub release APK with no manual link edit when a
 // new release is published. Asset names are versioned
-// (Vidoza-v1.0-vc28.apk), so /releases/latest/download/<name> cannot be
+// (Vidoza-v1.0-vc31.apk), so /releases/latest/download/<name> cannot be
 // used; the GitHub API tells us the current asset name. The lookup is
 // cached briefly (in-isolate + Cache-Control) to respect GitHub's
 // unauthenticated rate limits, and any API failure falls back to the last
 // known release so the button never breaks.
 const LATEST_APP_FALLBACK =
-  'https://github.com/VANTOMxDev/Vidoza-Web/releases/download/v1.0-vc28/Vidoza-v1.0-vc28.apk'
-const LATEST_APP_CACHE_MS = 5 * 60 * 1000
+  'https://github.com/VANTOMxDev/Vidoza-Web/releases/download/v1.0-vc31/Vidoza-v1.0-vc31.apk'
+const LATEST_APP_CACHE_MS = 20 * 60 * 1000
 let latestAppCache = { url: null, at: 0, ttl: 0 }
 
-async function latestAppUrl() {
+async function latestAppUrl(env) {
   const now = Date.now()
   if (latestAppCache.url && now - latestAppCache.at < latestAppCache.ttl) {
     return latestAppCache.url
   }
-  let url = LATEST_APP_FALLBACK
+  let url = null
   let ttl = 60 * 1000 // retry soon after a failed lookup
   try {
     const controller = new AbortController()
@@ -1344,38 +1349,506 @@ async function latestAppUrl() {
           typeof a.browser_download_url === 'string' &&
           a.browser_download_url.startsWith('https://github.com/'))
       const asset = apks.find((a) => /vidoza/i.test(a.name)) || apks[0]
-      if (asset) { url = asset.browser_download_url; ttl = LATEST_APP_CACHE_MS }
+      if (asset) {
+        url = asset.browser_download_url
+        ttl = LATEST_APP_CACHE_MS
+        // Persist last-known-good so a later GitHub API failure (rate
+        // limit) never sends visitors to a stale release.
+        const db = dbOf(env)
+        if (db) { try { await storePut(db, 'latestApp', url) } catch { /* best effort */ } }
+      }
     }
-  } catch { /* fall back to the last known release */ }
+  } catch { /* fall through to last-known-good */ }
+  if (!url) {
+    const db = dbOf(env)
+    if (db) {
+      try {
+        const saved = await storeGet(db, 'latestApp')
+        if (saved && saved.startsWith('https://github.com/')) url = saved
+      } catch { /* ignore */ }
+    }
+  }
+  if (!url) url = LATEST_APP_FALLBACK
   latestAppCache = { url, at: now, ttl }
   return url
 }
 
-async function handleLatestApp() {
-  const url = await latestAppUrl()
+async function handleLatestApp(env) {
+  const url = await latestAppUrl(env)
   return new Response(null, {
     status: 302,
     headers: {
       Location: url,
-      'Cache-Control': 'public, max-age=300, s-maxage=300',
+      'Cache-Control': 'public, max-age=600, s-maxage=600',
     },
   })
+}
+
+
+// ------------------------------------------------------- admin dashboard
+//
+// Private content dashboard at /admin (static page, noindex, unlinked).
+// Storage: Cloudflare D1 database bound as CONTENT_DB — one JSON content
+// document plus auth/session/backup keys. No Supabase, no visitor data.
+//   GET  /api/content          public overrides ({} when unset -> defaults)
+//   GET  /api/admin/state      {setupRequired, authed, csrf?}
+//   POST /api/admin/setup      first run only: set the admin password
+//   POST /api/admin/login      {password} -> signed session cookie
+//   POST /api/admin/logout
+//   GET  /api/admin/content    authed: {content, defaults, backups}
+//   POST /api/admin/content    authed+CSRF: validate, backup, save
+//   POST /api/admin/restore    authed+CSRF: {backupId}
+// Password is stored only as a salted PBKDF2-SHA256 hash in D1. Sessions
+// are random ids in D1 with an HMAC-signed cookie (HttpOnly, Secure,
+// SameSite=Strict, 12h). Editable texts are plain text only; the site
+// renders them escaped (React / worker escaping), links are https-only.
+// (D1, not KV: auth/session reads must be strongly consistent.)
+// If the D1 binding is missing the public site is unaffected (defaults)
+// and admin endpoints answer 503.
+
+const CONTENT_DEFAULTS = /*DEFAULTS:START*/
+{"announcement":{"enabled":false,"text":"","url":""},"home":{"appDesc":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيستعيد مهامه، معاينة بصوت، وتنزيل فعلي من المنصات الثمانية. الموقع بيحلل وبينزّل من المتصفح، والتطبيق بيضيف الزر العائم ومدير التنزيلات ودمج الصوت تلقائيًا.","appTitle":"التجربة الكاملة في تطبيق أندرويد","faq":[{"a":"أيوه، الموقع مربوط بمحرك استخراج: الصق الرابط، اختر الجودة ونوع التنزيل، ونزّل. بعض المنصات ممكن تحجب خادم الموقع أحيانًا، وساعتها التطبيق هو البديل الأقوى.","q":"الموقع بينزّل فعلًا؟"},{"a":"لا. المحتوى العام بس، ومفيش طلب كلمة سر أو حساب في أي خطوة.","q":"محتاج أسجل دخول؟"},{"a":"إنستجرام، فيسبوك، إكس، بينترست، ثريدز، تيك توك، يوتيوب، وسناب شات.","q":"إيه المنصات المدعومة؟"},{"a":"مفيش تخزين دائم عندنا لا لسجل ولا لملفات، توفيرًا للمساحة. سجل الروابط مؤقت في جلستك بس وبيتمسح تلقائيًا أول ما تقفل الصفحة.","q":"بياناتي بتتخزن فين؟"},{"a":"أيوه، اختر «صوت فقط» وهينزل ملف MP3 بيتحوّل في متصفحك، أو اختر «الاثنان معًا» للفيديو والصوت. لو التحويل فشل لأي سبب، هينزل بالصيغة الأصلية M4A مع تنبيه صريح.","q":"أقدر أنزّل الصوت بس؟"},{"a":"بتشوف كل العناصر بترتيبها الأصلي، تحدد اللي عايزه أو تنزّل الكل مرة واحدة ZIP.","q":"المنشور اللي فيه صور وفيديوهات كتير بينزل كله؟"},{"a":"لأن يوتيوب وفيسبوك بيفصلوا الصوت عن الفيديو في الجودات العالية. من الموقع بينزلوا ملفين موسومين بوضوح، وتطبيق Vidoza بيدمجهم تلقائيًا في ملف واحد.","q":"ليه الجودة العالية أحيانًا بتنزل ملفين؟"},{"a":"الموقع مجاني ومن غير حساب. حد حجم الملف الواحد من الموقع 500MB، والملفات الأكبر أنسب لها التطبيق.","q":"الموقع مجاني؟ وفيه حد لحجم التنزيل؟"}],"faqTitle":"أسئلة سريعة","features":[{"body":"الصق أو شارك الرابط، والبرنامج يتعرف على المنصة ويبدأ لوحده من غير ما تختار تبويب.","title":"اكتشاف تلقائي"},{"body":"الدقة والحجم والترميز زي ما المصدر بيقدمهم فعلًا، والحجم التقديري مكتوب عليه تقديري.","title":"جودات حقيقية"},{"body":"كل الصور والفيديوهات في المنشور الواحد بترتيبها الأصلي، حدد اللي عايزه أو نزّل الكل.","title":"منشورات متعددة"},{"body":"نزّل الفيديو بصوته، أو الصوت لوحده MP3، أو الاثنين معًا، حتى من منشور متعدد.","title":"فيديو وصوت"},{"body":"المحتوى العام بس، من غير ما تدي البرنامج حسابك أو كلمة سرك أبدًا.","title":"من غير تسجيل دخول"},{"body":"لو رابط وقف، هتعرف السبب بالعربي والخطوة الجاية، مش رسالة فشل عامة.","title":"تشخيص واضح"}],"featuresTitle":"ليه Vidoza؟","footerTagline":"نزّل المحتوى العام اللي ليك حق تنزيله، واحترم حقوق أصحابه.","heroDesc":"فيديو وصور وصوت من 8 منصات، باكتشاف تلقائي للمنصة وجودات حقيقية واختيار فيديو أو صوت أو الاثنين، من غير تسجيل دخول.","heroTitle":"الصق الرابط، وخلّي Vidoza يتعرف عليه","howTitle":"بيشتغل إزاي؟","platformsDesc":"إصلاح أي منصة ما بيأثرش على الباقي، وده نفس مبدأ Platform Engine في التطبيق.","platformsTitle":"8 منصات، محرك مستقل لكل منصة","steps":[{"body":"من أي منصة من الثمانية، أو حتى من نص طويل فيه الرابط.","title":"انسخ الرابط"},{"body":"المنصة بتتكتشف تلقائيًا ومراحل التحليل باينة قدامك.","title":"الصقه هنا"},{"body":"الجودة ونوع التنزيل والعناصر، ونزّل من الموقع مباشرة أو افتح الرابط في التطبيق.","title":"اختر ونزّل"}]},"links":{"facebook":"https://www.facebook.com/share/1DmMKQmwLF/","instagram":"","telegram":"","tiktok":"","whatsapp":"","x":"","youtube":""},"pages":{"instagram":{"heroTitle":"تنزيل إنستجرام بسهولة","heroLead":"ريلز إنستجرام ومنشوراته العامة هي أكتر محتوى بيتلصق في Vidoza. الصق رابط الريل أو المنشور، وهيتعرف عليه تلقائيًا ويعرض لك الجودات الفعلية اللي إنستجرام بيقدمها للفيديو، مع اختيار تنزيل الفيديو بصوته أو الصوت لوحده أو الاثنين معًا.","cards":[{"title":"أنواع الروابط المدعومة","body":"ريلز: instagram.com/reel/…\nمنشورات فيديو وصور: instagram.com/p/…\nمنشورات متعددة (كاروسيل): كل الصور والفيديوهات بترتيبها الأصلي\nروابط المشاركة القصيرة اللي فيها igsh بتتنضف تلقائيًا قبل التحليل"},{"title":"خطوات التنزيل","body":"افتح الريل أو المنشور في إنستجرام ودوس مشاركة ثم نسخ الرابط.\nالصقه في خانة الرابط في الصفحة الرئيسية، والتحليل هيبدأ لوحده.\nاختر الجودة ونوع التنزيل: فيديو، صوت فقط، أو الاثنان.\nفي الكاروسيل حدد العناصر اللي عايزها أو نزّل الكل مرة واحدة ZIP."},{"title":"الجودة والصوت","body":"إنستجرام بيقدم الفيديو غالبًا بعدة دقات (من 360p لحد أعلى دقة متاحة للمصدر)، وVidoza بيعرض الدقة والحجم والترميز زي ما هما فعلًا، والحجم التقديري مكتوب عليه «تقريبي». الصور بتنزل بأعلى دقة متاحة للمنشور العام."},{"title":"الحدود بصراحة","body":"الستوريز والهايلايتس مقيدة بتسجيل الدخول عند إنستجرام، فمش متاحة من غير حساب، وVidoza ما بيطلبش حسابك أبدًا.\nالحسابات الخاصة والمحتوى المحذوف أو المقيد بالعمر بيترفض برسالة عربية واضحة.\nأحيانًا إنستجرام بيحجب خوادم المواقع مؤقتًا؛ لو حصل، تطبيق Vidoza على أندرويد هو البديل الأقوى لأنه بيشتغل من شبكتك."}],"faqTitle":"أسئلة سريعة عن إنستجرام","faq":[{"q":"أقدر أنزّل صوت الريل لوحده؟","a":"أيوه، اختر «صوت فقط» وهينزل ملف صوت M4A من نفس الفيديو."},{"q":"الكاروسيل بينزل كله ولا عنصر واحد؟","a":"بتشوف كل العناصر بترتيبها، تحدد اللي عايزه، أو تنزّل الكل ZIP مرة واحدة."},{"q":"محتاج حساب إنستجرام؟","a":"لا، المحتوى العام بس ومن غير أي تسجيل دخول."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"facebook":{"heroTitle":"تنزيل فيسبوك بسهولة","heroLead":"روابط فيسبوك ليها أشكال كتير: ريلز، فيديو عادي، وروابط مشاركة قصيرة. Vidoza بيفك رابط المشاركة لحد ما يوصل للفيديو الأصلي، وبيعرض الجودات المتاحة، وبيجمع الصوت مع الفيديو لأن فيسبوك بيقدمهم منفصلين في الجودات العالية.","cards":[{"title":"أنواع الروابط المدعومة","body":"ريلز: facebook.com/reel/…\nفيديو: facebook.com/watch أو facebook.com/…/videos/…\nروابط مشاركة: facebook.com/share/v/… وshare/r وshare/p\nروابط قصيرة: fb.watch/…\nمنشورات صور وألبومات عامة"},{"title":"خطوات التنزيل","body":"انسخ رابط الفيديو أو الريل من فيسبوك، حتى لو رابط مشاركة.\nالصقه في Vidoza، وهيتحل لحد الفيديو الأصلي ويبدأ التحليل تلقائيًا.\nاختر الجودة: العالية بتنزل فيديو وصوت، أو اختر صوت فقط.\nدوس تنزيل، والملف هيوصلك بصوته."},{"title":"الجودة والصوت","body":"فيسبوك بيقدم غالبًا جودة عالية (720p أو أعلى حسب المصدر) ونسخة أخف، والصوت بييجي في مسار منفصل. Vidoza بيعرض كل جودة بحجمها الحقيقي، والجودة العالية ممكن تنزل ملفين موسومين (فيديو وصوت) من الموقع، بينما التطبيق بيدمجهم في ملف واحد تلقائيًا."},{"title":"الحدود بصراحة","body":"الفيديوهات الخاصة أو اللي في مجموعات مغلقة مش متاحة من غير حساب، وVidoza ما بيطلبش حسابك.\nالبث المباشر الجاري والمحتوى المقيد بالعمر أو المنطقة بيترفض برسالة واضحة.\nألبومات الصور بتنزل بترتيب الصفحة زي ما فيسبوك بيعرضها."}],"faqTitle":"أسئلة سريعة عن فيسبوك","faq":[{"q":"رابط المشاركة share/v بيشتغل؟","a":"أيوه، بيتحل تلقائيًا لحد الريل أو الفيديو الأصلي قبل التحليل."},{"q":"ليه الفيديو ممكن ينزل من غير صوت؟","a":"لأن فيسبوك بيفصل الصوت في الجودات العالية؛ اختر «الاثنان معًا» أو استخدم التطبيق للدمج التلقائي."},{"q":"أقدر أنزّل من مجموعة؟","a":"المجموعات العامة بس؛ المغلقة محتاجة عضوية وحساب، وده بره نطاق Vidoza."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"x":{"heroTitle":"تنزيل إكس بسهولة","heroLead":"فيديوهات إكس بتتقدم بعدة دقات جاهزة، وVidoza بيعرضها كلها قبل التنزيل عشان تختار بين الحجم والجودة. المنشور اللي فيه أكتر من صورة أو فيديو بيظهر كله بترتيبه الأصلي.","cards":[{"title":"أنواع الروابط المدعومة","body":"منشورات: x.com/…/status/…\nروابط تويتر القديمة: twitter.com/…/status/…\nروابط مختصرة: t.co/… بتتحل للمنشور الأصلي\nمنشورات فيها لحد 4 صور أو فيديو وصور معًا"},{"title":"خطوات التنزيل","body":"انسخ رابط المنشور من إكس.\nالصقه في Vidoza والتحليل هيبدأ تلقائيًا.\nاختر الدقة المناسبة من الجودات المعروضة بأحجامها.\nنزّل الفيديو بصوته، أو الصوت لوحده، أو الصور بجودتها الأصلية."},{"title":"الجودة والصوت","body":"إكس بيقدم الفيديو عادة في 3 أو 4 دقات (من 360p لحد 720p أو أعلى للفيديوهات الطويلة)، وكل نسخة فيها الصوت مدمج أصلًا، فالتنزيل بيوصلك ملف واحد جاهز. الصور بتنزل بالنسخة الأصلية عالية الدقة."},{"title":"الحدود بصراحة","body":"الحسابات المحمية (المقفولة) والمحتوى الحساس المقيد مش متاح من غير حساب.\nالمنشورات المحذوفة أو اللي صاحبها قيدها بتترفض برسالة عربية واضحة.\nمساحات Spaces الصوتية والبث المباشر مش مدعومة حاليًا."}],"faqTitle":"أسئلة سريعة عن إكس","faq":[{"q":"روابط twitter.com القديمة شغالة؟","a":"أيوه، بتتعرف وتتحلل زي روابط x.com بالظبط."},{"q":"الصورة بتنزل بجودة أصلية؟","a":"أيوه، بنطلب النسخة الأصلية من إكس مش المصغرة."},{"q":"الفيديو الطويل بينزل كامل؟","a":"لو المنشور عام والفيديو متاح، بينزل كامل بالجودة اللي تختارها، لحد حد حجم الموقع 500MB."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"pinterest":{"heroTitle":"تنزيل بينترست بسهولة","heroLead":"أهم حاجة في بينترست هي الصورة الأصلية مش النسخة المصغرة اللي بتظهر في الخلاصة. Vidoza بيجيب البن العام وبيعرض الصورة بدقتها الأصلية، ولو البن فيديو بيعرض جوداته المتاحة للتنزيل.","cards":[{"title":"أنواع الروابط المدعومة","body":"بنز: pinterest.com/pin/…\nروابط قصيرة: pin.it/… بتتحل للبن الأصلي\nبنز صور وبنز فيديو وIdea Pins العامة"},{"title":"خطوات التنزيل","body":"انسخ رابط البن من بينترست.\nالصقه في Vidoza، وهيتعرف عليه ويبدأ التحليل لوحده.\nللصورة: نزّل النسخة الأصلية مباشرة. للفيديو: اختر الجودة ونوع التنزيل."},{"title":"الجودة والصوت","body":"الصور بتنزل من مجلد originals عند بينترست، يعني أعلى دقة رفعها صاحب البن، مش مقاسات العرض 474 أو 736. فيديوهات البنز بتتقدم بدقات متعددة حسب المصدر، وVidoza بيعرض المتاح فعلًا بحجمه."},{"title":"الحدود بصراحة","body":"البوردات السرية والبنز الخاصة مش متاحة من غير حساب.\nبعض البنز بتشير لموقع خارجي من غير وسائط مباشرة، وساعتها بيظهر تنبيه واضح.\nاحترم حقوق أصحاب الصور، خصوصًا لو هتستخدمها تجاريًا."}],"faqTitle":"أسئلة سريعة عن بينترست","faq":[{"q":"الصورة بتنزل أصلية ولا مصغرة؟","a":"أصلية، بأعلى دقة متاحة للبن العام."},{"q":"روابط pin.it شغالة؟","a":"أيوه، بتتحل تلقائيًا لحد البن."},{"q":"أقدر أنزّل بورد كامل؟","a":"حاليًا بن واحد في كل مرة، عشان كل تنزيل يكون مقصود وواضح."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"threads":{"heroTitle":"تنزيل ثريدز بسهولة","heroLead":"منشورات ثريدز العامة، سواء فيديو أو صور متعددة، بتتحلل في Vidoza بترتيب عناصرها الأصلي. وروابط المشاركة اللي بتطلع من التطبيق بتتحل لحد المنشور نفسه قبل التحليل.","cards":[{"title":"أنواع الروابط المدعومة","body":"منشورات: threads.com/@user/post/…\nالنطاق القديم: threads.net/@user/post/…\nروابط مشاركة: threads.com/share/…\nمنشورات متعددة الصور والفيديوهات بترتيبها"},{"title":"خطوات التنزيل","body":"انسخ رابط المنشور من ثريدز.\nالصقه في Vidoza والتحليل هيبدأ تلقائيًا.\nحدد العناصر اللي عايزها من المنشور أو نزّل الكل.\nاختر فيديو أو صوت أو الاثنين للعناصر المرئية."},{"title":"الجودة والصوت","body":"ثريدز بيقدم الفيديو بجودات متعددة حسب المصدر، والصور بدقة عالية. Vidoza بيعرض كل عنصر في المنشور لوحده بجوداته، عشان تنزّل اللي محتاجه بس بدل المنشور كله."},{"title":"الحدود بصراحة","body":"الحسابات الخاصة ومنشوراتها مش متاحة من غير متابعة وحساب.\nالمنشورات المحذوفة أو المقيدة بتترفض برسالة واضحة.\nالردود اللي فيها وسائط بتتحلل من رابط الرد نفسه لو كان عامًا."}],"faqTitle":"أسئلة سريعة عن ثريدز","faq":[{"q":"رابط share من التطبيق بيشتغل؟","a":"أيوه، بيتحل للمنشور الأصلي تلقائيًا."},{"q":"الصور المتعددة بتنزل بترتيبها؟","a":"أيوه، بنفس ترتيب ظهورها في المنشور."},{"q":"محتاج حساب ثريدز أو إنستجرام؟","a":"لا، المحتوى العام بس."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"tiktok":{"heroTitle":"تنزيل تيك توك بسهولة","heroLead":"فيديوهات تيك توك العامة بتنزل في Vidoza بصوتها وبأعلى جودة بيقدمها المصدر، وكمان منشورات الصور (السلايدشو) بتظهر كل صورها بترتيبها مع إمكانية تنزيل الصوت المرافق.","cards":[{"title":"أنواع الروابط المدعومة","body":"فيديو: tiktok.com/@user/video/…\nروابط قصيرة: vt.tiktok.com/… وvm.tiktok.com/…\nمنشورات صور وسلايدشو: tiktok.com/@user/photo/…"},{"title":"خطوات التنزيل","body":"انسخ رابط الفيديو من تيك توك.\nالصقه في Vidoza، وهيتعرف عليه ويبدأ التحليل لوحده.\nاختر تنزيل الفيديو بصوته، أو الصوت لوحده، أو صور السلايدشو."},{"title":"الجودة والصوت","body":"تيك توك بيقدم الفيديو عادة بنسخة رئيسية واحدة عالية الجودة مع الصوت مدمج، وأحيانًا نسخ أخف لسرعات أبطأ. Vidoza بيعرض المتاح فعلًا من المصدر بحجمه، من غير وعود بدقات مش موجودة."},{"title":"الحدود بصراحة","body":"الفيديوهات الخاصة أو اللي صاحبها منع التنزيل منها ممكن تترفض.\nالمحتوى المقيد بالمنطقة أو العمر مش متاح من غير حساب.\nتيك توك بيغير طرق الحماية باستمرار، فلو رابط وقف جرّب التطبيق اللي بيشتغل من شبكتك."}],"faqTitle":"أسئلة سريعة عن تيك توك","faq":[{"q":"الفيديو بينزل بصوته؟","a":"أيوه، الصوت مدمج في نسخة تيك توك الأصلية."},{"q":"السلايدشو الصور بتنزل كلها؟","a":"أيوه، كل الصور بترتيبها، وتقدر تنزّل الصوت المرافق لوحده."},{"q":"الروابط القصيرة vt شغالة؟","a":"أيوه، بتتحل للفيديو الأصلي تلقائيًا."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"youtube":{"heroTitle":"تنزيل يوتيوب بسهولة","heroLead":"يوتيوب بيقدم أكتر عدد جودات بين المنصات: من 144p لحد أعلى دقة رفعها صاحب الفيديو. Vidoza بيعرض الجودات الفعلية كلها بالدقة والحجم والترميز، وتقدر تنزّل الفيديو أو الصوت لوحده أو الاثنين.","cards":[{"title":"أنواع الروابط المدعومة","body":"فيديو: youtube.com/watch?v=…\nروابط قصيرة: youtu.be/…\nShorts: youtube.com/shorts/…\nروابط الموبايل: m.youtube.com/…"},{"title":"خطوات التنزيل","body":"انسخ رابط الفيديو أو الـShort من يوتيوب.\nالصقه في Vidoza والتحليل هيبدأ تلقائيًا ويعرض الجودات.\nاختر الدقة: الجودات المتوسطة فيها الصوت مدمج، والعالية الصوت منفصل.\nنزّل فيديو أو صوت فقط أو الاثنين معًا."},{"title":"الجودة والصوت","body":"الجودات لحد 720p غالبًا فيها الصوت مدمج في ملف واحد. الجودات الأعلى (1080p فأكثر) يوتيوب بيقدمها من غير صوت مع مسار صوت منفصل، فمن الموقع بتنزل ملفين موسومين بوضوح، وتطبيق Vidoza بيدمجهم تلقائيًا في ملف واحد. الترميزات VP9 وAV1 بتتوسم باسمها عشان تعرف توافق جهازك."},{"title":"الحدود بصراحة","body":"الفيديوهات الخاصة والمقيدة بالعمر أو الأعضاء فقط مش متاحة من غير حساب.\nالمحتوى المحمي بحقوق نشر صارمة أو المقيد بالمنطقة ممكن يترفض.\nحد حجم التنزيل من الموقع 500MB للملف، والفيديوهات الطويلة جدًا أنسب لها التطبيق."}],"faqTitle":"أسئلة سريعة عن يوتيوب","faq":[{"q":"الـShorts بتنزل؟","a":"أيوه، زي أي فيديو وبجوداتها المتاحة."},{"q":"أقدر أنزّل الصوت بس MP3؟","a":"الصوت بينزل M4A بجودته الأصلية من غير إعادة ترميز، وبيشتغل على كل الأجهزة."},{"q":"ليه 1080p بتنزل ملفين؟","a":"لأن يوتيوب بيفصل الصوت في الجودات العالية؛ التطبيق بيدمجهم في ملف واحد."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"snapchat":{"heroTitle":"تنزيل سناب شات بسهولة","heroLead":"المحتوى العام في سناب شات، زي Spotlight والبروفايلات العامة، ممكن يتحلل ويتنزل في Vidoza من رابطه العام. المحتوى الخاص والستوريز الشخصية بره النطاق تمامًا.","cards":[{"title":"أنواع الروابط المدعومة","body":"Spotlight: snapchat.com/spotlight/…\nبروفايلات عامة: snapchat.com/@user\nروابط مشاركة عامة من التطبيق"},{"title":"خطوات التنزيل","body":"انسخ رابط الـSpotlight أو البروفايل العام من سناب شات.\nالصقه في Vidoza والتحليل هيبدأ تلقائيًا.\nاختر تنزيل الفيديو بصوته أو الصوت لوحده."},{"title":"الجودة والصوت","body":"سناب شات بيقدم المحتوى العام غالبًا بجودة واحدة رئيسية، وVidoza بيعرضها بحجمها الحقيقي من غير اختراع جودات إضافية. لو البروفايل العام فيه أكتر من فيديو، بيظهروا بترتيب المصدر."},{"title":"الحدود بصراحة","body":"الستوريز الخاصة والسنابات الشخصية مش متاحة أبدًا من غير حساب صاحبها، وVidoza ما بيطلبش حسابات.\nبعض روابط Spotlight ما بتعرضش ملف وسائط علنًا، وساعتها بيظهر تنبيه صريح بدل تنزيل وهمي.\nالمحتوى اللي اختفى أو انتهت مدته بيترفض برسالة واضحة."}],"faqTitle":"أسئلة سريعة عن سناب شات","faq":[{"q":"أقدر أنزّل ستوري صديقي؟","a":"لا، الستوريز الخاصة مش متاحة، والمحتوى العام بس هو المدعوم."},{"q":"Spotlight بينزل بصوته؟","a":"أيوه لو الرابط العام عارض ملف الوسائط، بينزل بصوته."},{"q":"محتاج حساب سناب شات؟","a":"لا، الروابط العامة بس."}],"crossTitle":"التجربة الكاملة في تطبيق Android","crossBody":"الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."},"privacy":{"heroTitle":"سياسة الخصوصية","heroLead":"باختصار: سجلك مؤقت ويتم حذفه تلقائيًا، ولا نخزّن روابطك أو ملفاتك بشكل دائم.","cards":[{"title":"السجل مؤقت ويتم حذفه تلقائيًا","body":"سجل الروابط التي تحلّلها في هذا الموقع مؤقت: يُحفظ في جلسة متصفحك فقط، ويتم حذفه تلقائيًا عند إغلاق الصفحة أو التبويب، توفيرًا لمساحة التخزين."},{"title":"لا تخزين دائم","body":"لا نخزّن روابطك أو ملفاتك بشكل دائم على خوادمنا، ولا نطلب حسابًا أو كلمة مرور لاستخدام الموقع."},{"title":"الروابط التي تلصقها","body":"اكتشاف المنصة من الرابط يتم داخل متصفحك. لا نبيع بياناتك ولا نشاركها لأغراض إعلانية، ولا توجد كوكيز تسويقية أو أدوات تتبع."},{"title":"التواصل","body":"لأي سؤال عن الخصوصية، تواصل مع المطوّر عبر صفحة VANTOM."}],"crossTitle":"راجع شروط الاستخدام كمان","crossBody":"الشروط بتوضّح الاستخدام المسؤول وحدود المحتوى المقيد، بنفس البساطة والصراحة."},"terms":{"heroTitle":"شروط الاستخدام","heroLead":"باستخدامك Vidoza فأنت توافق على الشروط دي، وهي معمولة لحمايتك وحماية أصحاب المحتوى.","cards":[{"title":"الاستخدام المسؤول","body":"Vidoza أداة لتنزيل الفيديو والصوت من المصادر المدعومة. نزّل المحتوى العام الذي لك حق تنزيله فقط، واحترم حقوق الملكية الفكرية لأصحاب المحتوى وشروط كل منصة."},{"title":"المحتوى المقيد","body":"لا يدعم الموقع تجاوز تسجيل الدخول أو الخصوصية أو القيود العمرية أو الإقليمية. المحتوى الخاص أو المقيد يظل غير متاح، ولا نطلب كلمة مرورك أبدًا."},{"title":"السجل والتخزين","body":"السجل مؤقت ويتم حذفه تلقائيًا عند إغلاق الصفحة، ولا يوجد تخزين دائم لروابطك أو ملفاتك على خوادمنا، توفيرًا لمساحة التخزين."},{"title":"إخلاء المسؤولية","body":"تُقدَّم الأداة كما هي، وقد تتغير إتاحة بعض المصادر بتغيّر سياسات المنصات. أنت مسؤول عن استخدامك للمحتوى الذي تنزّله."}],"crossTitle":"راجع سياسة الخصوصية كمان","crossBody":"الخصوصية بتوضّح إن السجل مؤقت وبيتمسح تلقائيًا، ومفيش تخزين دائم لروابطك أو ملفاتك."}}}
+/*DEFAULTS:END*/
+
+const ADMIN_COOKIE = 'vidoza_admin'
+const SESSION_TTL_S = 12 * 60 * 60
+const PBKDF2_ITERATIONS = 100_000
+const MAX_BACKUPS = 10
+
+function dbOf(env) {
+  return env && env.CONTENT_DB ? env.CONTENT_DB : null
+}
+
+let schemaReady = null
+function ensureSchema(db) {
+  if (!schemaReady) {
+    schemaReady = db.prepare(
+      'CREATE TABLE IF NOT EXISTS db (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)')
+      .run().catch((e) => { schemaReady = null; throw e })
+  }
+  return schemaReady
+}
+async function storeGet(db, key) {
+  await ensureSchema(db)
+  const row = await db.prepare('SELECT v, exp FROM db WHERE k = ?').bind(key).first()
+  if (!row) return null
+  if (row.exp && row.exp < Date.now()) {
+    await storeDelete(db, key)
+    return null
+  }
+  return row.v
+}
+async function storePut(db, key, value, ttlSeconds) {
+  await ensureSchema(db)
+  const exp = ttlSeconds ? Date.now() + ttlSeconds * 1000 : null
+  await db.prepare(
+    'INSERT INTO db (k, v, exp) VALUES (?, ?, ?) ' +
+    'ON CONFLICT(k) DO UPDATE SET v = excluded.v, exp = excluded.exp')
+    .bind(key, value, exp).run()
+}
+async function storeDelete(db, key) {
+  await ensureSchema(db)
+  await db.prepare('DELETE FROM db WHERE k = ?').bind(key).run()
+}
+async function storeKeys(db, prefix) {
+  await ensureSchema(db)
+  const { results } = await db.prepare(
+    'SELECT k FROM db WHERE k LIKE ? ORDER BY k').bind(prefix + '%').all()
+  return (results || []).map((r) => r.k)
+}
+
+function bytesToHex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16)
+  return out
+}
+function randomHex(n) {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(n)))
+}
+function timingSafeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+async function pbkdf2Hex(password, saltHex, iterations) {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: hexToBytes(saltHex), iterations }, key, 256)
+  return bytesToHex(new Uint8Array(bits))
+}
+
+async function hmacHex(secretHex, message) {
+  const key = await crypto.subtle.importKey(
+    'raw', hexToBytes(secretHex), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
+  return bytesToHex(new Uint8Array(sig))
+}
+
+function parseCookies(request) {
+  const out = {}
+  for (const part of (request.headers.get('cookie') || '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim()
+  }
+  return out
+}
+
+function sessionCookie(value, maxAge) {
+  return `${ADMIN_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`
+}
+
+async function readJsonBody(request, cap) {
+  const raw = await readCappedText(request, cap)
+  try { return JSON.parse(raw) } catch { throw err(400, 'بيانات الطلب مش سليمة.') }
+}
+
+async function getAuth(db) {
+  const raw = await storeGet(db, 'auth')
+  if (!raw) return null
+  try { return JSON.parse(raw) } catch { return null }
+}
+
+/** Returns {sid, auth} for a valid session cookie, else null. */
+async function requireSession(request, db) {
+  const auth = await getAuth(db)
+  if (!auth) return null
+  const raw = parseCookies(request)[ADMIN_COOKIE] || ''
+  const dot = raw.lastIndexOf('.')
+  if (dot < 1) return null
+  const sid = raw.slice(0, dot)
+  const sig = raw.slice(dot + 1)
+  if (!/^[0-9a-f]{32,64}$/.test(sid)) return null
+  const expected = await hmacHex(auth.sessionSecret, 'session:' + sid)
+  if (!timingSafeEqual(sig, expected)) return null
+  const sessionRaw = await storeGet(db, 'session:' + sid)
+  if (!sessionRaw) return null
+  try {
+    const session = JSON.parse(sessionRaw)
+    if (!session.expiresAt || session.expiresAt < Date.now()) return null
+  } catch { return null }
+  return { sid, auth }
+}
+
+async function createSession(db, auth) {
+  const sid = randomHex(24)
+  const now = Date.now()
+  await storePut(db, 'session:' + sid,
+    JSON.stringify({ createdAt: now, expiresAt: now + SESSION_TTL_S * 1000 }),
+    SESSION_TTL_S)
+  const sig = await hmacHex(auth.sessionSecret, 'session:' + sid)
+  return { sid, cookie: sessionCookie(`${sid}.${sig}`, SESSION_TTL_S) }
+}
+
+async function csrfToken(auth, sid) {
+  return hmacHex(auth.sessionSecret, 'csrf:' + sid)
+}
+
+async function requireAdmin(request, db) {
+  const session = await requireSession(request, db)
+  if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+  const expected = await csrfToken(session.auth, session.sid)
+  if (!timingSafeEqual(request.headers.get('x-csrf-token') || '', expected)) {
+    throw err(403, 'رمز الحماية مش صالح. حدّث الصفحة وجرّب تاني.')
+  }
+  return session
+}
+
+// ------------------------------------------------- content validation
+
+const PAGE_IDS = ['instagram', 'facebook', 'x', 'pinterest', 'threads',
+  'tiktok', 'youtube', 'snapchat', 'privacy', 'terms']
+
+function cleanStr(v, max, label) {
+  if (typeof v !== 'string') throw err(400, `قيمة «${label}» مش نص.`)
+  const s = v.replace(/\r\n/g, '\n').trim()
+  if (s.length > max) throw err(400, `«${label}» أطول من الحد المسموح (${max} حرف).`)
+  return s
+}
+function cleanUrl(v, label) {
+  const s = cleanStr(v ?? '', 500, label)
+  if (s && !s.startsWith('https://')) throw err(400, `رابط «${label}» لازم يبدأ بـ https://`)
+  return s
+}
+function cleanCards(v, maxItems, label) {
+  if (!Array.isArray(v) || v.length > maxItems) {
+    throw err(400, `قائمة «${label}» مش صالحة.`)
+  }
+  return v.map((c) => ({
+    title: cleanStr(c?.title ?? '', 160, label),
+    body: cleanStr(c?.body ?? '', 1200, label),
+  })).filter((c) => c.title || c.body)
+}
+
+/** Whitelist-validate an edited content document. Unknown keys are dropped,
+ *  every text is plain text with a length cap, links are https-only. */
+function validateContent(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw err(400, 'بيانات المحتوى مش سليمة.')
+  }
+  const a = input.announcement || {}
+  const h = input.home || {}
+  const l = input.links || {}
+  const faqIn = Array.isArray(h.faq) ? h.faq : null
+  if (!faqIn || faqIn.length > 30) throw err(400, 'قائمة الأسئلة مش صالحة.')
+  const content = {
+    announcement: {
+      enabled: a.enabled === true,
+      text: cleanStr(a.text ?? '', 300, 'نص الإعلان'),
+      url: cleanUrl(a.url, 'رابط الإعلان'),
+    },
+    home: {
+      heroTitle: cleanStr(h.heroTitle ?? '', 300, 'العنوان الرئيسي'),
+      heroDesc: cleanStr(h.heroDesc ?? '', 1000, 'الوصف الرئيسي'),
+      platformsTitle: cleanStr(h.platformsTitle ?? '', 300, 'عنوان المنصات'),
+      platformsDesc: cleanStr(h.platformsDesc ?? '', 1000, 'وصف المنصات'),
+      featuresTitle: cleanStr(h.featuresTitle ?? '', 300, 'عنوان المميزات'),
+      features: cleanCards(h.features, 12, 'المميزات'),
+      howTitle: cleanStr(h.howTitle ?? '', 300, 'عنوان بيشتغل إزاي'),
+      steps: cleanCards(h.steps, 8, 'الخطوات'),
+      appTitle: cleanStr(h.appTitle ?? '', 300, 'عنوان التطبيق'),
+      appDesc: cleanStr(h.appDesc ?? '', 1500, 'وصف التطبيق'),
+      faqTitle: cleanStr(h.faqTitle ?? '', 300, 'عنوان الأسئلة'),
+      faq: faqIn.map((f) => ({
+        q: cleanStr(f?.q ?? '', 300, 'السؤال'),
+        a: cleanStr(f?.a ?? '', 2000, 'الإجابة'),
+      })).filter((f) => f.q && f.a),
+      footerTagline: cleanStr(h.footerTagline ?? '', 300, 'نص الفوتر'),
+    },
+    links: {
+      facebook: cleanUrl(l.facebook, 'فيسبوك'),
+      instagram: cleanUrl(l.instagram, 'إنستجرام'),
+      x: cleanUrl(l.x, 'إكس'),
+      youtube: cleanUrl(l.youtube, 'يوتيوب'),
+      tiktok: cleanUrl(l.tiktok, 'تيك توك'),
+      telegram: cleanUrl(l.telegram, 'تيليجرام'),
+      whatsapp: cleanUrl(l.whatsapp, 'واتساب'),
+    },
+    pages: {},
+  }
+  if (input.pages && typeof input.pages === 'object' && !Array.isArray(input.pages)) {
+    for (const id of PAGE_IDS) {
+      const page = input.pages[id]
+      if (!page || typeof page !== 'object' || Array.isArray(page)) continue
+      const clean = {}
+      for (const [key, value] of Object.entries(page)) {
+        if (!/^[a-zA-Z0-9_-]{1,40}$/.test(key)) continue
+        if (typeof value === 'string') {
+          clean[key] = cleanStr(value, 6000, id)
+        } else if (Array.isArray(value) && value.length <= 20) {
+          clean[key] = value.map((item) => {
+            if (typeof item === 'string') return cleanStr(item, 2000, id)
+            if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const o = {}
+              for (const [k2, v2] of Object.entries(item)) {
+                if (/^[a-zA-Z0-9_-]{1,40}$/.test(k2) && typeof v2 === 'string') {
+                  o[k2] = cleanStr(v2, 4000, id)
+                }
+              }
+              return o
+            }
+            return null
+          }).filter((x) => x !== null)
+        }
+      }
+      if (Object.keys(clean).length) content.pages[id] = clean
+    }
+  }
+  if (JSON.stringify(content).length > 200_000) {
+    throw err(400, 'المحتوى أكبر من الحد المسموح.')
+  }
+  return content
+}
+
+async function backupCurrentContent(db) {
+  const current = await storeGet(db, 'content')
+  if (!current) return
+  const id = new Date().toISOString()
+  await storePut(db, 'backup:' + id, JSON.stringify({ savedAt: id, content: JSON.parse(current) }))
+  const keys = (await storeKeys(db, 'backup:')).sort()
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_BACKUPS))) {
+    await storeDelete(db, key)
+  }
+}
+
+async function listBackups(db) {
+  const keys = await storeKeys(db, 'backup:')
+  return keys.map((k) => k.slice('backup:'.length)).sort().reverse()
+}
+
+function adminJson(request, status, obj, extraHeaders = {}) {
+  const res = jsonResponse(request, status, obj)
+  for (const [k, v] of Object.entries(extraHeaders)) res.headers.set(k, v)
+  return res
+}
+
+async function handleAdmin(request, env, pathname) {
+  const db = dbOf(env)
+  const ip = clientIp(request)
+
+  if (pathname === '/api/content') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      throw err(405, 'طريقة الطلب مش صحيحة.')
+    }
+    let body = '{}'
+    if (db) {
+      try { body = (await storeGet(db, 'content')) || '{}' } catch { body = '{}' }
+    }
+    const origin = corsOrigin(request)
+    const headers = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, max-age=60, s-maxage=60',
+    }
+    if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
+    return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers })
+  }
+
+  if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه. الموقع شغال بالنصوص الافتراضية.')
+
+  if (pathname === '/api/admin/state') {
+    if (request.method !== 'GET') throw err(405, 'طريقة الطلب مش صحيحة.')
+    const auth = await getAuth(db)
+    if (!auth) return adminJson(request, 200, { setupRequired: true, authed: false })
+    const session = await requireSession(request, db)
+    if (!session) return adminJson(request, 200, { setupRequired: false, authed: false })
+    return adminJson(request, 200, {
+      setupRequired: false, authed: true,
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/setup') {
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    rateLimit(ip, 'admin-setup', 10)
+    if (await getAuth(db)) throw err(409, 'كلمة السر متعينة أصلًا. سجل دخول بيها.')
+    const body = await readJsonBody(request, 16 * 1024)
+    const password = typeof body?.password === 'string' ? body.password : ''
+    if (password.length < 8 || password.length > 200) {
+      throw err(400, 'كلمة السر لازم تكون 8 حروف على الأقل.')
+    }
+    const salt = randomHex(16)
+    const auth = {
+      salt,
+      hash: await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS),
+      iterations: PBKDF2_ITERATIONS,
+      sessionSecret: randomHex(32),
+      createdAt: new Date().toISOString(),
+    }
+    await storePut(db, 'auth', JSON.stringify(auth))
+    const { sid, cookie } = await createSession(db, auth)
+    return adminJson(request, 200,
+      { ok: true, csrf: await csrfToken(auth, sid) }, { 'Set-Cookie': cookie })
+  }
+
+  if (pathname === '/api/admin/login') {
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    rateLimit(ip, 'admin-login', 20)
+    const failKey = 'loginfail:' + ip
+    const fails = Number((await storeGet(db, failKey)) || 0)
+    if (fails >= 5) throw err(429, 'محاولات دخول كتير غلط. استنى ربع ساعة وجرّب تاني.')
+    const auth = await getAuth(db)
+    if (!auth) throw err(409, 'لسه ما اتعينتش كلمة سر. اعمل الإعداد الأول.')
+    const body = await readJsonBody(request, 16 * 1024)
+    const password = typeof body?.password === 'string' ? body.password : ''
+    const hash = await pbkdf2Hex(password, auth.salt, auth.iterations)
+    if (!timingSafeEqual(hash, auth.hash)) {
+      await storePut(db, failKey, String(fails + 1), 900)
+      throw err(401, 'كلمة السر غلط.')
+    }
+    await storeDelete(db, failKey)
+    const { sid, cookie } = await createSession(db, auth)
+    return adminJson(request, 200,
+      { ok: true, csrf: await csrfToken(auth, sid) }, { 'Set-Cookie': cookie })
+  }
+
+  if (pathname === '/api/admin/logout') {
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    const session = await requireSession(request, db)
+    if (session) await storeDelete(db, 'session:' + session.sid)
+    return adminJson(request, 200, { ok: true },
+      { 'Set-Cookie': sessionCookie('', 0) })
+  }
+
+  if (pathname === '/api/admin/content' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    const raw = await storeGet(db, 'content')
+    return adminJson(request, 200, {
+      content: raw ? JSON.parse(raw) : null,
+      defaults: CONTENT_DEFAULTS,
+      backups: await listBackups(db),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/content' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 256 * 1024)
+    const content = validateContent(body?.content)
+    await backupCurrentContent(db)
+    await storePut(db, 'content', JSON.stringify(content))
+    return adminJson(request, 200, { ok: true, backups: await listBackups(db) })
+  }
+
+  if (pathname === '/api/admin/restore') {
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    const id = typeof body?.backupId === 'string' ? body.backupId : ''
+    if (!/^[0-9T:.-]+Z$/.test(id)) throw err(400, 'النسخة الاحتياطية مش صالحة.')
+    const raw = await storeGet(db, 'backup:' + id)
+    if (!raw) throw err(404, 'النسخة الاحتياطية دي مش موجودة.')
+    const backup = JSON.parse(raw)
+    const content = validateContent(backup.content)
+    await backupCurrentContent(db)
+    await storePut(db, 'content', JSON.stringify(content))
+    return adminJson(request, 200, { ok: true, content, backups: await listBackups(db) })
+  }
+
+  throw err(404, 'المسار ده مش موجود.')
+}
+
+/** Non-API page handling: /admin serves the dashboard shell. Editable
+ *  static pages are handled here too (see phase 2 section below). */
+export async function handlePage(request, env) {
+  const { pathname } = new URL(request.url)
+  if (pathname === '/admin' || pathname === '/admin/') {
+    // Fetch /admin as-is: the asset server resolves it to admin.html.
+    // (Fetching /admin.html instead 308-redirects back to /admin = loop.)
+    const url = new URL(request.url)
+    url.pathname = '/admin'
+    const res = await env.ASSETS.fetch(new Request(url.toString(), request))
+    const headers = new Headers(res.headers)
+    headers.set('X-Robots-Tag', 'noindex, nofollow')
+    headers.set('Cache-Control', 'no-store')
+    return new Response(res.body, { status: res.status, headers })
+  }
+  return null
 }
 
 export async function handleApi(request, env) {
   const { pathname } = new URL(request.url)
   if (pathname !== '/api/analyse' && pathname !== '/api/download' &&
-      pathname !== '/api/latest-app') return null
+      pathname !== '/api/latest-app' && pathname !== '/api/content' &&
+      !pathname.startsWith('/api/admin/')) return null
   try {
     const origin = corsOrigin(request)
     if (origin === '') throw err(403, 'الطلب ده مش مسموح من الموقع ده.')
     if (request.method === 'OPTIONS') {
       const headers = { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Range', 'Access-Control-Max-Age': '86400' }
+        'Access-Control-Allow-Headers': 'Content-Type, Range, X-CSRF-Token', 'Access-Control-Max-Age': '86400' }
       if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
       return new Response(null, { status: 204, headers })
     }
     const ip = clientIp(request)
+    if (pathname === '/api/content' || pathname.startsWith('/api/admin/')) {
+      return await handleAdmin(request, env, pathname)
+    }
     if (pathname === '/api/analyse') {
       if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
       rateLimit(ip, 'analyse', 20)
@@ -1396,7 +1869,7 @@ export async function handleApi(request, env) {
         throw err(405, 'طريقة الطلب مش صحيحة.')
       }
       rateLimit(ip, 'latest-app', 30)
-      return await handleLatestApp()
+      return await handleLatestApp(env)
     }
     // /api/download
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -1439,6 +1912,12 @@ export default {
     }
     const api = await handleApi(request, env)
     if (api) return api
+    const page = await handlePage(request, env)
+    if (page) {
+      const headers = new Headers(page.headers)
+      for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value)
+      return new Response(page.body, { status: page.status, headers })
+    }
     const response = await env.ASSETS.fetch(request)
     const headers = new Headers(response.headers)
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value)

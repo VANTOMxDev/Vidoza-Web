@@ -245,6 +245,47 @@ function renderPageEditor() {
   )
 }
 
+/* «ما الجديد» editor: entries list + live plain-text preview. Content
+ * saved before this feature has no whatsNew — seed from defaults. */
+function ensureWhatsNew() {
+  if (!draft.whatsNew || typeof draft.whatsNew !== 'object' ||
+      !Array.isArray(draft.whatsNew.entries)) {
+    draft.whatsNew = clone(defaults.whatsNew || { title: 'ما الجديد في Vidoza', intro: '', entries: [] })
+  }
+}
+function renderWhatsNewPreview() {
+  const box = $('#whatsnew-preview')
+  if (!box || !draft) return
+  ensureWhatsNew()
+  box.replaceChildren()
+  box.append(el('strong', null, draft.whatsNew.title || 'ما الجديد في Vidoza'))
+  if (draft.whatsNew.intro) box.append(el('p', null, draft.whatsNew.intro))
+  for (const e of draft.whatsNew.entries) {
+    box.append(el('strong', null, [e.version, e.date].filter(Boolean).join(' — ')))
+    box.append(el('p', null, e.body || ''))
+  }
+  if (!draft.whatsNew.entries.length) box.append(el('p', 'muted', 'مفيش تحديثات لسه.'))
+}
+function renderWhatsNew() {
+  const box = $('#whatsnew-editor')
+  if (!box || !draft) return
+  ensureWhatsNew()
+  box.replaceChildren()
+  draft.whatsNew.entries.forEach((entry, i) => {
+    const wrap = el('div', 'item-card')
+    const head = el('div', 'item-head')
+    head.append(el('strong', null, `تحديث ${i + 1}`),
+      itemTools(draft.whatsNew.entries, i, renderWhatsNew, 'التحديث'))
+    const upd = (fn) => (v) => { fn(v); renderWhatsNewPreview() }
+    wrap.append(head,
+      field('الإصدار', entry.version, upd((v) => { entry.version = v }), { maxlength: 80 }),
+      field('التاريخ', entry.date, upd((v) => { entry.date = v }), { maxlength: 40 }),
+      field('نص التحديث', entry.body, upd((v) => { entry.body = v }), { rows: 3, maxlength: 2000 }))
+    box.append(wrap)
+  })
+  renderWhatsNewPreview()
+}
+
 function renderBackups() {
   const box = $('#backups-list')
   box.replaceChildren()
@@ -321,6 +362,13 @@ function renderPreview() {
   box.append(socialRow)
   box.append(el('h3', null, draft.home.appTitle))
   box.append(el('p', 'pv-desc', draft.home.appDesc))
+  ensureWhatsNew()
+  box.append(el('h3', null, draft.whatsNew.title || 'ما الجديد'))
+  for (const e of draft.whatsNew.entries) {
+    const c = el('div', 'pv-card')
+    c.append(el('h4', null, [e.version, e.date].filter(Boolean).join(' — ')), el('p', null, e.body))
+    box.append(c)
+  }
   box.append(el('h3', null, draft.home.faqTitle))
   for (const item of draft.home.faq) {
     const d = document.createElement('details')
@@ -368,12 +416,14 @@ function initLinkEyes() {
 }
 
 function refreshEditors() {
+  ensureWhatsNew()
   bindInputs()
   renderAnnouncementSchedule()
   renderLinkEyes()
   renderCards('features-editor', draft.home.features, 'ميزة')
   renderCards('steps-editor', draft.home.steps, 'خطوة')
   renderFaq()
+  renderWhatsNew()
   renderBackups()
   if (typeof renderPageEditor === 'function') renderPageEditor()
 }
@@ -1238,7 +1288,7 @@ function importPreviewText(p) {
     `روابط تواصل ممتلئة: ${fmtNum(p.linksSet)} • أيقونات مخفية: ${fmtNum(p.linksHidden)}`,
     `شريط الإعلان: ${p.announcementEnabled ? 'مفعّل' : 'موقوف'}` +
       (p.announcementScheduled ? ' (بجدولة)' : ''),
-    `تعديلات SEO: ${fmtNum(p.seoOverrides)} صفحة`,
+    `تعديلات SEO: ${fmtNum(p.seoOverrides)} صفحة • تحديثات «ما الجديد»: ${fmtNum(p.whatsNewEntries || 0)}`,
     p.appAnnouncement
       ? 'إشعار التطبيق: موجود في الملف وهيتحفظ موقوف لحد ما تفعّله بنفسك.'
       : 'إشعار التطبيق: مش موجود في الملف، والحالي هيفضل زي ما هو.',
@@ -1371,6 +1421,15 @@ function initActions() {
     draft.home.faq.push({ q: '', a: '' })
     renderFaq()
   }
+  $('#whatsnew-add').onclick = () => {
+    ensureWhatsNew()
+    draft.whatsNew.entries.unshift({ version: '', date: '', body: '' })
+    renderWhatsNew()
+    setStatus('في تعديلات لسه ما اتحفظتش.', '')
+  }
+  document.querySelectorAll('[data-path^="whatsNew."]').forEach((input) => {
+    input.addEventListener('input', renderWhatsNewPreview)
+  })
   $('#save-btn').onclick = async () => {
     const btn = $('#save-btn')
     btn.disabled = true

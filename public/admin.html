@@ -77,6 +77,7 @@
               <button type="button" data-tab="announcement" class="tab is-active">شريط الإعلان</button>
               <button type="button" data-tab="home" class="tab">الصفحة الرئيسية</button>
               <button type="button" data-tab="faq" class="tab">الأسئلة الشائعة</button>
+              <button type="button" data-tab="whats-new" class="tab">ما الجديد</button>
               <button type="button" data-tab="pages" class="tab">صفحات المنصات والقانونية</button>
               <button type="button" data-tab="seo" class="tab">SEO</button>
               <button type="button" data-tab="links" class="tab">الروابط</button>
@@ -163,7 +164,22 @@
               <button type="button" class="btn-ghost" id="faq-add">+ إضافة سؤال</button>
             </div>
 
-            <div id="tab-pages" class="tab-panel panel" hidden>
+                        <div id="tab-whats-new" class="tab-panel panel" hidden>
+              <h2>صفحة «ما الجديد»</h2>
+              <p class="muted">التحديثات اللي بتظهر للزوار في صفحة «ما الجديد»، من الأحدث للأقدم. ضيف تحديث مع كل إصدار جديد، وبدّل الترتيب بالأسهم. النصوص عادية بس، وبتتحفظ مع «حفظ ونشر» وبتدخل في النسخ الاحتياطية والتصدير والاستيراد.</p>
+              <label>عنوان الصفحة
+                <input type="text" data-path="whatsNew.title" maxlength="200" />
+              </label>
+              <label>مقدمة الصفحة
+                <textarea data-path="whatsNew.intro" rows="2" maxlength="500"></textarea>
+              </label>
+              <div id="whatsnew-editor"></div>
+              <button type="button" class="btn-ghost" id="whatsnew-add">+ إضافة تحديث</button>
+              <h3 class="ann-preview-title">معاينة «ما الجديد»</h3>
+              <div id="whatsnew-preview" class="ann-preview" aria-label="معاينة ما الجديد"></div>
+            </div>
+
+<div id="tab-pages" class="tab-panel panel" hidden>
               <h2>صفحات المنصات والخصوصية والشروط</h2>
               <p class="muted">اختر الصفحة وعدّل عناوينها ونصوصها وأسئلتها. النصوص الافتراضية هي نفس اللي على الموقع دلوقتي، وأي تعديل بيظهر بعد «حفظ ونشر».</p>
               <label>الصفحة

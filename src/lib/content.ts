@@ -6,6 +6,7 @@ import defaultsJson from './content-defaults.json'
  *  is empty or unreachable, the site renders the defaults unchanged. */
 
 export interface CardText { title: string; body: string }
+export interface WhatsNewEntry { version: string; date: string; body: string }
 export interface FaqItem { q: string; a: string }
 
 export interface SiteContent {
@@ -37,6 +38,8 @@ export interface SiteContent {
   /** Footer icon visibility per platform (dashboard eye toggle).
    *  Missing key = visible; hiding never deletes the stored URL. */
   linksVisibility: Record<string, boolean>
+  /** «ما الجديد» page, editable from the dashboard. */
+  whatsNew: { title: string; intro: string; entries: WhatsNewEntry[] }
   pages: Record<string, unknown>
 }
 
@@ -117,6 +120,21 @@ export function mergeContent(overrides: unknown): SiteContent {
       tiktok: link(l.tiktok, ''),
       telegram: link(l.telegram, ''),
       whatsapp: link(l.whatsapp, ''),
+    }
+  }
+  if (isObj(overrides.whatsNew)) {
+    const w = overrides.whatsNew
+    const entries = Array.isArray(w.entries)
+      ? w.entries.filter(isObj).map((e) => ({
+          version: typeof e.version === 'string' ? e.version.slice(0, 80) : '',
+          date: typeof e.date === 'string' ? e.date.slice(0, 40) : '',
+          body: typeof e.body === 'string' ? e.body.slice(0, 2000) : '',
+        })).filter((e) => e.version.trim() || e.body.trim())
+      : []
+    out.whatsNew = {
+      title: str(w.title, DEFAULT_CONTENT.whatsNew.title),
+      intro: typeof w.intro === 'string' ? w.intro.slice(0, 500) : DEFAULT_CONTENT.whatsNew.intro,
+      entries: entries.length ? entries : DEFAULT_CONTENT.whatsNew.entries,
     }
   }
   if (isObj(overrides.linksVisibility)) {

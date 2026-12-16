@@ -1624,6 +1624,37 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
       }
     ]
   },
+  "whatsNew": {
+    "title": "ما الجديد في Vidoza",
+    "intro": "أحدث تحديثات التطبيق والموقع، من الأحدث للأقدم.",
+    "entries": [
+      {
+        "version": "تطبيق vc43",
+        "date": "2026-12-16",
+        "body": "إعلانات لوحة التحكم بقت تظهر مع كل فتح للتطبيق على طول، من غير انتظار. نفس الإعلان مش هيتكرر بعد ما تدوس «لاحقًا»."
+      },
+      {
+        "version": "تطبيق vc42",
+        "date": "2026-12-16",
+        "body": "إصلاح توافق التثبيت: ملف التطبيق بقى موقّع بثلاث صيغ توافق، فبيتثبت فوق الإصدارات السابقة وبيشتغل مع مثبت النظام وتطبيقات التثبيت الخارجية."
+      },
+      {
+        "version": "تطبيق vc41",
+        "date": "2026-12-16",
+        "body": "إحصائيات مجمعة للوحة التحكم مصنفة بين الموقع والتطبيق، مع مفتاح إيقاف في الإعدادات. أرقام مجمعة بس، من غير أي بيانات شخصية."
+      },
+      {
+        "version": "تطبيق vc40",
+        "date": "2026-12-16",
+        "body": "أسماء المنصات الثمانية بقت كاملة ومتوازنة في صفين، من غير ما تتقص على الشاشات الصغيرة."
+      },
+      {
+        "version": "الموقع",
+        "date": "2026-12-16",
+        "body": "لوحة تحكم خاصة لتعديل نصوص الموقع والإعلانات والروابط، إحصائيات وحالة منصات مصنفة بين الموقع والتطبيق، وضع صيانة، تصدير واستيراد المحتوى، تثبيت الموقع كتطبيق، وواجهة إنجليزية للصفحة الرئيسية والأداة."
+      }
+    ]
+  },
   "links": {
     "facebook": "https://www.facebook.com/share/1DmMKQmwLF/",
     "instagram": "",
@@ -2423,6 +2454,26 @@ function validateContent(input) {
       telegram: cleanUrl(l.telegram, 'تيليجرام'),
       whatsapp: cleanUrl(l.whatsapp, 'واتساب'),
     },
+    // «ما الجديد» page entries (dashboard tab). Absent in content saved
+    // before this feature -> seeded defaults, so old saves/backups keep
+    // the page populated instead of wiping it.
+    whatsNew: (() => {
+      const w = input.whatsNew
+      if (!w || typeof w !== 'object' || Array.isArray(w)) {
+        return JSON.parse(JSON.stringify(CONTENT_DEFAULTS.whatsNew))
+      }
+      const entriesIn = Array.isArray(w.entries) ? w.entries : []
+      if (entriesIn.length > 50) throw err(400, 'قائمة «ما الجديد» أطول من الحد المسموح.')
+      return {
+        title: cleanStr(w.title ?? '', 200, 'عنوان ما الجديد') || 'ما الجديد في Vidoza',
+        intro: cleanStr(w.intro ?? '', 500, 'مقدمة ما الجديد'),
+        entries: entriesIn.map((e) => ({
+          version: cleanStr(e?.version ?? '', 80, 'إصدار ما الجديد'),
+          date: cleanStr(e?.date ?? '', 40, 'تاريخ ما الجديد'),
+          body: cleanStr(e?.body ?? '', 2000, 'نص ما الجديد'),
+        })).filter((e) => e.version || e.body),
+      }
+    })(),
     pages: {},
   }
   if (content.announcement.startAt != null && content.announcement.endAt != null &&
@@ -2710,6 +2761,41 @@ async function readStats(db, days) {
   }
 }
 
+// Public platform status for visitors («حالة المنصات»): aggregate state
+// per platform from platform_status only — state, last success/failure
+// times, failure category label, consecutive failures. No identifiers,
+// no counts of people, nothing about any visitor. Website source is the
+// headline (that is what visitors use); app source included labelled.
+async function readPublicPlatformStatus(db) {
+  const blank = STATS_PLATFORMS.map((id) => ({
+    id, state: 'unknown', lastSuccessAt: null, lastFailureAt: null,
+    lastFailureReasonAr: null, consecutiveFailures: 0,
+  }))
+  if (!db) return { generatedAt: Date.now(), web: blank, app: blank }
+  await ensureSchema(db)
+  const { results } = await db.prepare(
+    'SELECT platform, source, last_success_at, last_failure_at,' +
+    ' last_failure_reason, consecutive_failures FROM platform_status').all()
+  const view = (want) => STATS_PLATFORMS.map((id) => {
+    const r = (results || []).find((x) => x.platform === id &&
+      (x.source === 'app' ? 'app' : 'web') === want)
+    if (!r || (!r.last_success_at && !r.last_failure_at)) {
+      return { id, state: 'unknown', lastSuccessAt: null, lastFailureAt: null,
+        lastFailureReasonAr: null, consecutiveFailures: 0 }
+    }
+    const ok = (r.last_success_at || 0) >= (r.last_failure_at || 0)
+    return {
+      id,
+      state: ok ? 'ok' : ((r.consecutive_failures || 0) >= 3 ? 'down' : 'warning'),
+      lastSuccessAt: r.last_success_at || null,
+      lastFailureAt: r.last_failure_at || null,
+      lastFailureReasonAr: ok ? null : (FAILURE_LABELS[r.last_failure_reason] || null),
+      consecutiveFailures: ok ? 0 : (r.consecutive_failures || 0),
+    }
+  })
+  return { generatedAt: Date.now(), web: view('web'), app: view('app') }
+}
+
 async function backupCurrentContent(db, fallbackToDefaults = false) {
   const current = await storeGet(db, 'content')
   if (!current && !fallbackToDefaults) return
@@ -2882,6 +2968,7 @@ const MAINTENANCE_DEFAULT_MESSAGE =
   'الموقع في صيانة مؤقتة دلوقتي. هنرجع قريب، شكرًا لصبرك.'
 const MAINTENANCE_PATHS = new Set([
   ...Object.keys(SEO_PATHS), '/install', '/install.html',
+  '/status', '/status.html', '/whats-new', '/whats-new.html',
 ])
 
 async function readMaintenance(db) {
@@ -3130,6 +3217,7 @@ function importPreview(v) {
     announcementScheduled: v.content.announcement.startAt != null ||
       v.content.announcement.endAt != null,
     seoOverrides: Object.keys(v.seo).length,
+    whatsNewEntries: v.content.whatsNew?.entries?.length || 0,
     appAnnouncement: !!v.appAnnouncement,
     appAnnouncementWasEnabled: v.appAnnouncement?.wasEnabled === true,
   }
@@ -3194,6 +3282,25 @@ async function handleAdmin(request, env, pathname, ctx) {
     }
     if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
     return new Response(request.method === 'HEAD' ? null : JSON.stringify(ann),
+      { status: 200, headers })
+  }
+
+  if (pathname === '/api/platform-status') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      throw err(405, 'طريقة الطلب مش صحيحة.')
+    }
+    rateLimit(ip, 'platform-status', 60)
+    let body
+    try { body = await readPublicPlatformStatus(db) } catch {
+      body = { generatedAt: Date.now(), web: [], app: [] }
+    }
+    const origin = corsOrigin(request)
+    const headers = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, max-age=60, s-maxage=60',
+    }
+    if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
+    return new Response(request.method === 'HEAD' ? null : JSON.stringify(body),
       { status: 200, headers })
   }
 
@@ -3615,6 +3722,7 @@ export async function handleApi(request, env, ctx) {
   if (pathname !== '/api/analyse' && pathname !== '/api/download' &&
       pathname !== '/api/latest-app' && pathname !== '/api/content' &&
       pathname !== '/api/app-announcement' && pathname !== '/api/app-stats' &&
+      pathname !== '/api/platform-status' &&
       !pathname.startsWith('/api/admin/')) return null
   try {
     const origin = corsOrigin(request)
@@ -3627,7 +3735,7 @@ export async function handleApi(request, env, ctx) {
     }
     const ip = clientIp(request)
     if (pathname === '/api/content' || pathname === '/api/app-announcement' ||
-        pathname === '/api/app-stats' ||
+        pathname === '/api/app-stats' || pathname === '/api/platform-status' ||
         pathname.startsWith('/api/admin/')) {
       return await handleAdmin(request, env, pathname, ctx)
     }

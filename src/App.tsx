@@ -43,12 +43,12 @@ type Mode = 'video' | 'audio' | 'both'
 function Logo({ float = true, alt = 'شعار Vidoza' }: { float?: boolean; alt?: string }) {
   return (
     <img
-      src="/wordmark-shizenko-372.webp"
-      srcSet="/wordmark-shizenko-372.webp 372w, /wordmark-shizenko.webp 744w"
+      src="/wordmark-fortavenue-372.webp"
+      srcSet="/wordmark-fortavenue-372.webp 372w, /wordmark-fortavenue.webp 744w"
       sizes="186px"
       alt={alt}
       width={372}
-      height={106}
+      height={102}
       className={`h-12 w-auto sm:h-14${float ? ' btn-float float-delay' : ''}`}
     />
   )

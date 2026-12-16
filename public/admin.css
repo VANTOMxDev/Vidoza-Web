@@ -66,3 +66,15 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}
 @media(prefers-reduced-motion:reduce){.btn-brand{transition:none}}
 
 @media(max-width:480px){.panel{padding:1.15rem}.save-bar{border-radius:26px}.tab{padding:.5rem .85rem;font-size:.85rem}h1{font-size:1.5rem}.shell{padding:0 .9rem}}
+
+/* Social link fields: brand icon badge beside each platform label */
+.link-label{display:inline-flex;align-items:center;gap:.55rem}
+.social-badge{display:inline-flex;align-items:center;justify-content:center;width:1.9rem;height:1.9rem;border-radius:9999px;border:1px solid rgba(255,255,255,.16);flex:none}
+.social-badge svg{width:1.15rem;height:1.15rem}
+.social-facebook{background:#1877F2;box-shadow:0 6px 16px rgba(24,119,242,.4)}
+.social-instagram{background:linear-gradient(45deg,#FEDA75 0%,#FA7E1E 28%,#D62976 55%,#962FBF 80%,#4F5BD5 100%);box-shadow:0 6px 16px rgba(214,41,118,.4)}
+.social-x{background:#000;box-shadow:0 6px 16px rgba(255,255,255,.16)}
+.social-youtube{background:#FF0000;box-shadow:0 6px 16px rgba(255,0,0,.4)}
+.social-tiktok{background:#000;box-shadow:0 6px 16px rgba(37,244,238,.3)}
+.social-telegram{background:#229ED9;box-shadow:0 6px 16px rgba(34,158,217,.4)}
+.social-whatsapp{background:#25D366;box-shadow:0 6px 16px rgba(37,211,102,.4)}

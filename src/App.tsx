@@ -3,6 +3,7 @@ import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } f
 import { analyse, downloadProxyUrl, previewProxyUrl, type AnalysisResult, type MediaItem } from './lib/extraction'
 import { convertAudioToMp3, saveBlob } from './lib/mp3'
 import PlatformIcon from './components/PlatformIcon'
+import SocialIcon, { SOCIAL_META, type SocialId } from './components/SocialIcon'
 import { buildZip } from './lib/zip'
 import { DEFAULT_CONTENT, fetchContent, type SiteContent } from './lib/content'
 
@@ -777,23 +778,28 @@ export default function App() {
         <footer className="border-t border-line/60 py-10 text-center">
           <div className="flex justify-center"><Logo float /></div>
           <p className="mt-4 text-sm text-faint">{home.footerTagline}</p>
-          {(['instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some((k) => content.links[k]) && (
-            <p className="mt-4 flex flex-wrap items-center justify-center gap-5 text-sm font-bold">
-              {([
-                ['instagram', 'إنستجرام'],
-                ['x', 'إكس'],
-                ['youtube', 'يوتيوب'],
-                ['tiktok', 'تيك توك'],
-                ['telegram', 'تيليجرام'],
-                ['whatsapp', 'واتساب'],
-              ] as const)
-                .filter(([k]) => content.links[k])
-                .map(([k, label]) => (
-                  <a key={k} href={content.links[k]} target="_blank" rel="noopener noreferrer" className="text-muted hover:text-white hover:underline">
-                    {label}
+          {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some(
+            (k) => (k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]),
+          ) && (
+            <nav aria-label="روابط التواصل" className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const)
+                .map((k) => [k, k === 'facebook' ? content.links.facebook || DEFAULT_CONTENT.links.facebook : content.links[k]] as [SocialId, string])
+                .filter(([, href]) => href)
+                .map(([k, href]) => (
+                  <a
+                    key={k}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={SOCIAL_META[k].label}
+                    title={SOCIAL_META[k].label}
+                    className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 transition duration-150 hover:-translate-y-0.5 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191B1F] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+                    style={{ background: SOCIAL_META[k].bg, boxShadow: `0 8px 22px ${SOCIAL_META[k].shadow}` }}
+                  >
+                    <SocialIcon id={k} className="h-6 w-6" />
                   </a>
                 ))}
-            </p>
+            </nav>
           )}
           <p className="mt-4 flex items-center justify-center gap-5 text-sm font-bold">
             <a href="/privacy" className="text-muted hover:text-white hover:underline">سياسة الخصوصية</a>

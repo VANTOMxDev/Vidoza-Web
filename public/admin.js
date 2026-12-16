@@ -447,6 +447,154 @@ function initAppAnnouncement() {
   }
 }
 
+
+/* ---------------------------------------------------------- statistics + platform status */
+
+const PLATFORM_LABELS = {
+  instagram: 'إنستجرام', facebook: 'فيسبوك', x: 'إكس', pinterest: 'بينترست',
+  threads: 'ثريدز', tiktok: 'تيك توك', youtube: 'يوتيوب', snapchat: 'سناب شات',
+}
+const STATE_LABELS = {
+  ok: 'شغالة', warning: 'في فشل أخير', down: 'واقفة غالبًا', unknown: 'لسه مفيش بيانات',
+}
+let statsDays = 7
+let statsLoaded = false
+
+function fmtNum(n) { return Number(n || 0).toLocaleString('ar-EG') }
+function fmtRate(r) { return r == null ? '—' : fmtNum(r) + '٪' }
+function fmtWhen(ts) {
+  return ts ? new Date(ts).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+}
+function barRow(label, value, max, cls) {
+  const wrap = el('div')
+  const track = el('div', 'bar-track')
+  const fill = el('div', 'bar-fill' + (cls ? ' ' + cls : ''))
+  fill.style.width = (max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0) + '%'
+  track.append(fill)
+  wrap.append(track)
+  return wrap
+}
+
+function renderStats(data) {
+  const totals = $('#stats-totals')
+  totals.replaceChildren()
+  const cards = [
+    [data.totals.analyses, 'تحليل'],
+    [data.totals.downloads, 'بدء تنزيل'],
+    [fmtRate(data.totals.analyseSuccessRate), 'نسبة نجاح التحليل'],
+    [fmtRate(data.totals.downloadSuccessRate), 'نسبة نجاح التنزيل'],
+  ]
+  for (const [num, lbl] of cards) {
+    const card = el('div', 'stat-card')
+    card.append(el('span', 'num', typeof num === 'number' ? fmtNum(num) : num),
+      el('span', 'lbl', lbl))
+    totals.append(card)
+  }
+
+  const box = $('#stats-platforms')
+  box.replaceChildren()
+  const maxA = Math.max(0, ...data.platforms.map((p) => p.analyses))
+  const maxD = Math.max(0, ...data.platforms.map((p) => p.downloads))
+  if (!maxA && !maxD) {
+    box.append(el('p', 'muted', 'لسه مفيش أرقام في الفترة دي. الأرقام هتبدأ تتجمع من أول تحليل أو تنزيل بعد التحديث ده.'))
+  }
+  for (const p of data.platforms) {
+    const row = el('div', 'stat-row')
+    const head = el('div', 'stat-row-head')
+    head.append(el('strong', null, PLATFORM_LABELS[p.id] || p.id))
+    const nums = el('span', 'nums')
+    nums.append(
+      el('span', null, 'تحليلات '), el('b', null, fmtNum(p.analyses)),
+      el('span', null, ' (نجاح ' + fmtRate(p.analyseSuccessRate) + ') · تنزيلات '),
+      el('b', null, fmtNum(p.downloads)),
+      el('span', null, ' (نجاح ' + fmtRate(p.downloadSuccessRate) + ')'),
+    )
+    head.append(nums)
+    row.append(head, barRow('analyses', p.analyses, maxA, ''), barRow('downloads', p.downloads, maxD, 'dl'))
+    const legend = el('div', 'bar-legend')
+    legend.append(el('span', null, 'الأحمر: تحليلات'), el('span', null, 'الدهبي: تنزيلات'))
+    row.append(legend)
+    box.append(row)
+  }
+
+  const daily = $('#stats-daily')
+  daily.replaceChildren()
+  const maxDay = Math.max(0, ...data.daily.map((d) => Math.max(d.analyses, d.downloads)))
+  for (const d of data.daily) {
+    const row = el('div', 'daily-row')
+    row.append(el('span', 'day', d.day))
+    const track = el('div', 'bar-track')
+    const fill = el('div', 'bar-fill')
+    fill.style.width = (maxDay > 0 ? Math.max(2, Math.round((d.analyses / maxDay) * 100)) : 0) + '%'
+    track.append(fill)
+    row.append(track, el('span', 'nums',
+      fmtNum(d.analyses) + ' تحليل · ' + fmtNum(d.downloads) + ' تنزيل'))
+    daily.append(row)
+  }
+}
+
+function renderPlatformStatus(data) {
+  const box = $('#platform-status-list')
+  box.replaceChildren()
+  for (const st of data.status) {
+    const card = el('div', 'status-card')
+    const head = el('div', 'status-card-head')
+    head.append(el('strong', null, PLATFORM_LABELS[st.id] || st.id),
+      el('span', 'state-pill state-' + st.state, STATE_LABELS[st.state] || st.state))
+    card.append(head)
+    const line = (label, value) => {
+      const p = el('p', 'status-line')
+      p.append(el('span', null, label + ': '), el('b', null, value))
+      return p
+    }
+    card.append(
+      line('آخر نجاح', fmtWhen(st.lastSuccessAt)),
+      line('آخر فشل', fmtWhen(st.lastFailureAt)),
+    )
+    if (st.lastFailureReasonAr) card.append(line('سبب آخر فشل', st.lastFailureReasonAr))
+    if (st.consecutiveFailures > 0) {
+      card.append(line('فشل متتالي', fmtNum(st.consecutiveFailures) + ' مرة'))
+    }
+    box.append(card)
+  }
+}
+
+async function loadStats() {
+  const statusEl = $('#stats-status')
+  const statusStatusEl = $('#status-status')
+  statusEl.textContent = 'جاري التحميل…'
+  statusEl.className = ''
+  try {
+    const data = await api('/api/admin/stats?days=' + statsDays)
+    if (data.csrf) csrf = data.csrf
+    renderStats(data)
+    renderPlatformStatus(data)
+    statsLoaded = true
+    statusEl.textContent = 'آخر تحديث: ' + fmtWhen(data.generatedAt)
+    statusStatusEl.textContent = 'آخر تحديث: ' + fmtWhen(data.generatedAt)
+    statusStatusEl.className = ''
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    statusEl.textContent = e.message
+    statusEl.className = 'err'
+    statusStatusEl.textContent = e.message
+    statusStatusEl.className = 'err'
+  }
+}
+
+function initStats() {
+  document.querySelectorAll('.stats-days').forEach((btn) => {
+    btn.onclick = () => {
+      statsDays = Number(btn.getAttribute('data-days')) || 7
+      document.querySelectorAll('.stats-days').forEach((b) =>
+        b.classList.toggle('is-active', b === btn))
+      loadStats()
+    }
+  })
+  $('#stats-refresh').onclick = loadStats
+  $('#status-refresh').onclick = loadStats
+}
+
 /* ---------------------------------------------------------- password eye */
 
 function initEyeToggles() {
@@ -471,6 +619,8 @@ function initTabs() {
         p.hidden = p.id !== 'tab-' + tab.getAttribute('data-tab')
       })
       if (tab.getAttribute('data-tab') === 'preview') renderPreview()
+      if ((tab.getAttribute('data-tab') === 'stats' ||
+           tab.getAttribute('data-tab') === 'platform-status') && !statsLoaded) loadStats()
     }
   })
 }
@@ -549,6 +699,7 @@ async function init() {
   initAuth()
   initEyeToggles()
   initAppAnnouncement()
+  initStats()
   try {
     const state = await api('/api/admin/state')
     if (state.setupRequired) show('setup-view')

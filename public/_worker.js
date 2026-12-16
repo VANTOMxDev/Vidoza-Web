@@ -8,6 +8,7 @@
 //   GET  /api/latest-app -> 302 to the newest GitHub release APK
 //   GET  /api/content    -> admin-dashboard content overrides ({} = defaults)
 //   GET  /api/app-announcement -> dashboard-sent app notice (app polls on open)
+//   GET  /api/admin/stats     -> aggregate-only stats + platform status (authed)
 //   /api/admin/*         -> private dashboard auth + content editing (D1)
 // Returns null for every other path so the caller can serve assets.
 // handlePage(request, env) serves /admin and (phase 2) editable static
@@ -1493,6 +1494,7 @@ async function handleLatestApp(env) {
 //   GET  /api/app-announcement public: {enabled:false} or the live notice
 //   GET  /api/admin/app-announcement  authed: current notice state
 //   POST /api/admin/app-announcement  authed+CSRF: send (new id) / toggle
+//   GET  /api/admin/stats?days=7|30   authed: aggregate stats + status
 // Password is stored only as a salted PBKDF2-SHA256 hash in D1. Sessions
 // are random ids in D1 with an HMAC-signed cookie (HttpOnly, Secure,
 // SameSite=Strict, 12h). Editable texts are plain text only; the site
@@ -1982,9 +1984,25 @@ function dbOf(env) {
 let schemaReady = null
 function ensureSchema(db) {
   if (!schemaReady) {
-    schemaReady = db.prepare(
-      'CREATE TABLE IF NOT EXISTS db (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)')
-      .run().catch((e) => { schemaReady = null; throw e })
+    schemaReady = (async () => {
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS db (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)').run()
+      // Aggregate-only statistics: daily counters per platform and the
+      // last success/failure per platform. No IPs, user agents, URLs,
+      // cookies or any per-visitor data is ever stored here.
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS stats_daily (' +
+        'day TEXT NOT NULL, platform TEXT NOT NULL, ' +
+        'analyses INTEGER NOT NULL DEFAULT 0, analyse_ok INTEGER NOT NULL DEFAULT 0, ' +
+        'analyse_fail INTEGER NOT NULL DEFAULT 0, downloads INTEGER NOT NULL DEFAULT 0, ' +
+        'download_ok INTEGER NOT NULL DEFAULT 0, download_fail INTEGER NOT NULL DEFAULT 0, ' +
+        'PRIMARY KEY (day, platform))').run()
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS platform_status (' +
+        'platform TEXT PRIMARY KEY, last_success_at INTEGER, last_failure_at INTEGER, ' +
+        'last_failure_reason TEXT, last_event_at INTEGER, ' +
+        'consecutive_failures INTEGER NOT NULL DEFAULT 0)').run()
+    })().catch((e) => { schemaReady = null; throw e })
   }
   return schemaReady
 }
@@ -2272,6 +2290,176 @@ function publicAppAnnouncement(ann) {
   }
 }
 
+
+// ------------------------------------------------- aggregate statistics
+// Dashboard «الإحصائيات» + «حالة المنصات». Counters only: analyses and
+// download starts per platform per Cairo day, success/failure split, and
+// each platform's last success/failure (+ failure category). AGGREGATE
+// ONLY — no IPs, user agents, URLs/links, filenames or cookies are stored,
+// so nothing here can identify a visitor or what they downloaded.
+// Recording is fire-and-forget via ctx.waitUntil and never blocks or
+// breaks the analyse/download response. Preview streams (inline=1) and
+// range continuations are not counted as downloads; a counted download
+// is a download that started successfully (headers OK), which is stated
+// in the dashboard. Daily rows older than 180 days are pruned.
+
+const STATS_PLATFORMS = Object.keys(PLATFORM_HOSTS)
+const FAILURE_LABELS = {
+  blocked_login: 'المنصة حاجبة الخادم أو طالبة تسجيل دخول',
+  unavailable: 'المحتوى خاص أو محذوف أو منتهي',
+  no_media: 'مفيش وسائط قابلة للتحميل في الرابط',
+  rate_limit: 'حد الطلبات المؤقت',
+  too_large: 'الملف أكبر من حد الموقع (500MB)',
+  network: 'مشكلة شبكة أو مهلة عند المنصة',
+  other: 'سبب آخر',
+}
+
+function failureCategory(e) {
+  const msg = (e && e.errorAr) || ''
+  if (e && e.status === 429) return 'rate_limit'
+  if (/تسجيل دخول|حاجبة|حجب|محظور|login|blocked/i.test(msg)) return 'blocked_login'
+  if (/500MB|أكبر من الحد/.test(msg)) return 'too_large'
+  if (/ملقيتش وسائط|مفيش وسائط|وسائط قابلة/.test(msg)) return 'no_media'
+  if (/خاص|محذوف|انتهى|غير متاح|مش موجود/.test(msg)) return 'unavailable'
+  if (/مهلة|timeout|شبكة|اتصال/i.test(msg)) return 'network'
+  return 'other'
+}
+
+function cairoDay(ts) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(ts))
+}
+
+function recordStat(env, ctx, platform, kind, ok, category) {
+  const db = dbOf(env)
+  if (!db || !STATS_PLATFORMS.includes(platform)) return
+  const now = Date.now()
+  const p = (async () => {
+    try {
+      await ensureSchema(db)
+      const v = {
+        analyses: kind === 'analyse' ? 1 : 0,
+        analyse_ok: kind === 'analyse' && ok ? 1 : 0,
+        analyse_fail: kind === 'analyse' && !ok ? 1 : 0,
+        downloads: kind === 'download' ? 1 : 0,
+        download_ok: kind === 'download' && ok ? 1 : 0,
+        download_fail: kind === 'download' && !ok ? 1 : 0,
+      }
+      await db.prepare(
+        'INSERT INTO stats_daily (day, platform, analyses, analyse_ok, analyse_fail,' +
+        ' downloads, download_ok, download_fail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(day, platform) DO UPDATE SET ' +
+        'analyses = analyses + excluded.analyses, ' +
+        'analyse_ok = analyse_ok + excluded.analyse_ok, ' +
+        'analyse_fail = analyse_fail + excluded.analyse_fail, ' +
+        'downloads = downloads + excluded.downloads, ' +
+        'download_ok = download_ok + excluded.download_ok, ' +
+        'download_fail = download_fail + excluded.download_fail')
+        .bind(cairoDay(now), platform, v.analyses, v.analyse_ok, v.analyse_fail,
+          v.downloads, v.download_ok, v.download_fail).run()
+      if (ok) {
+        await db.prepare(
+          'INSERT INTO platform_status (platform, last_success_at, last_failure_at,' +
+          ' last_failure_reason, last_event_at, consecutive_failures)' +
+          ' VALUES (?, ?, NULL, NULL, ?, 0) ' +
+          'ON CONFLICT(platform) DO UPDATE SET last_success_at = excluded.last_success_at,' +
+          ' last_event_at = excluded.last_event_at, consecutive_failures = 0')
+          .bind(platform, now, now).run()
+      } else {
+        await db.prepare(
+          'INSERT INTO platform_status (platform, last_success_at, last_failure_at,' +
+          ' last_failure_reason, last_event_at, consecutive_failures)' +
+          ' VALUES (?, NULL, ?, ?, ?, 1) ' +
+          'ON CONFLICT(platform) DO UPDATE SET last_failure_at = excluded.last_failure_at,' +
+          ' last_failure_reason = excluded.last_failure_reason,' +
+          ' last_event_at = excluded.last_event_at,' +
+          ' consecutive_failures = consecutive_failures + 1')
+          .bind(platform, now, FAILURE_LABELS[category] ? category : 'other', now).run()
+      }
+      if (Math.random() < 0.02) {
+        await db.prepare('DELETE FROM stats_daily WHERE day < ?')
+          .bind(cairoDay(now - 180 * 86400000)).run()
+      }
+    } catch { /* stats must never break the user response */ }
+  })()
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    try { ctx.waitUntil(p) } catch { /* ignore */ }
+  }
+}
+
+async function readStats(db, days) {
+  await ensureSchema(db)
+  const now = Date.now()
+  const dayList = []
+  for (let i = days - 1; i >= 0; i--) {
+    const d = cairoDay(now - i * 86400000)
+    if (!dayList.includes(d)) dayList.push(d)
+  }
+  await db.prepare('DELETE FROM stats_daily WHERE day < ?')
+    .bind(cairoDay(now - 180 * 86400000)).run()
+  const { results: rows } = await db.prepare(
+    'SELECT day, platform, analyses, analyse_ok, analyse_fail, downloads,' +
+    ' download_ok, download_fail FROM stats_daily WHERE day >= ? ORDER BY day')
+    .bind(dayList[0]).all()
+  const { results: statusRows } = await db.prepare(
+    'SELECT platform, last_success_at, last_failure_at, last_failure_reason,' +
+    ' last_event_at, consecutive_failures FROM platform_status').all()
+
+  const blank = () => ({ analyses: 0, analyseOk: 0, analyseFail: 0,
+    downloads: 0, downloadOk: 0, downloadFail: 0 })
+  const perPlatform = Object.fromEntries(STATS_PLATFORMS.map((id) => [id, blank()]))
+  const perDay = Object.fromEntries(dayList.map((d) => [d, { day: d, analyses: 0, downloads: 0 }]))
+  for (const r of rows || []) {
+    const p = perPlatform[r.platform]
+    if (p) {
+      p.analyses += r.analyses; p.analyseOk += r.analyse_ok; p.analyseFail += r.analyse_fail
+      p.downloads += r.downloads; p.downloadOk += r.download_ok; p.downloadFail += r.download_fail
+    }
+    if (perDay[r.day]) {
+      perDay[r.day].analyses += r.analyses
+      perDay[r.day].downloads += r.downloads
+    }
+  }
+  const totals = blank()
+  for (const p of Object.values(perPlatform)) {
+    for (const k of Object.keys(totals)) totals[k] += p[k]
+  }
+  const rate = (ok, fail) => (ok + fail > 0 ? Math.round((ok / (ok + fail)) * 100) : null)
+  const platforms = STATS_PLATFORMS.map((id) => ({
+    id, ...perPlatform[id],
+    analyseSuccessRate: rate(perPlatform[id].analyseOk, perPlatform[id].analyseFail),
+    downloadSuccessRate: rate(perPlatform[id].downloadOk, perPlatform[id].downloadFail),
+  }))
+  const statusById = Object.fromEntries((statusRows || []).map((r) => [r.platform, r]))
+  const status = STATS_PLATFORMS.map((id) => {
+    const r = statusById[id]
+    if (!r || !r.last_event_at) {
+      return { id, state: 'unknown', lastSuccessAt: null, lastFailureAt: null,
+        lastFailureReason: null, lastFailureReasonAr: null,
+        lastEventAt: null, consecutiveFailures: 0 }
+    }
+    const state = (r.last_success_at || 0) >= (r.last_failure_at || 0) ? 'ok'
+      : (r.consecutive_failures >= 3 ? 'down' : 'warning')
+    return {
+      id, state,
+      lastSuccessAt: r.last_success_at || null,
+      lastFailureAt: r.last_failure_at || null,
+      lastFailureReason: r.last_failure_reason || null,
+      lastFailureReasonAr: FAILURE_LABELS[r.last_failure_reason] || null,
+      lastEventAt: r.last_event_at || null,
+      consecutiveFailures: r.consecutive_failures || 0,
+    }
+  })
+  return {
+    days, generatedAt: now, timezone: 'Africa/Cairo',
+    totals: { ...totals,
+      analyseSuccessRate: rate(totals.analyseOk, totals.analyseFail),
+      downloadSuccessRate: rate(totals.downloadOk, totals.downloadFail) },
+    platforms, daily: dayList.map((d) => perDay[d]), status,
+  }
+}
+
 async function backupCurrentContent(db) {
   const current = await storeGet(db, 'content')
   if (!current) return
@@ -2487,6 +2675,18 @@ async function handleAdmin(request, env, pathname) {
     return adminJson(request, 200, { ok: true, announcement: ann })
   }
 
+  if (pathname === '/api/admin/stats') {
+    if (request.method !== 'GET') throw err(405, 'طريقة الطلب مش صحيحة.')
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    const daysParam = new URL(request.url).searchParams.get('days')
+    const days = daysParam === '30' ? 30 : 7
+    return adminJson(request, 200, {
+      ...(await readStats(db, days)),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
   throw err(404, 'المسار ده مش موجود.')
 }
 
@@ -2508,7 +2708,7 @@ export async function handlePage(request, env) {
   return null
 }
 
-export async function handleApi(request, env) {
+export async function handleApi(request, env, ctx) {
   const { pathname } = new URL(request.url)
   if (pathname !== '/api/analyse' && pathname !== '/api/download' &&
       pathname !== '/api/latest-app' && pathname !== '/api/content' &&
@@ -2539,9 +2739,15 @@ export async function handleApi(request, env) {
         'الرابط مش صالح أو مش من منصة مدعومة. الصق رابط عام من إحدى المنصات الثمانية.')
       const platform = detectPlatform(url.hostname)
       if (!platform) throw err(400, 'المنصة دي مش مدعومة.')
-      const result = await EXTRACTORS[platform](url.toString())
-      if (!result.items?.length) throw err(422, 'ملقيتش وسائط قابلة للتحميل في الرابط ده.')
-      return jsonResponse(request, 200, result)
+      try {
+        const result = await EXTRACTORS[platform](url.toString())
+        if (!result.items?.length) throw err(422, 'ملقيتش وسائط قابلة للتحميل في الرابط ده.')
+        recordStat(env, ctx, platform, 'analyse', true)
+        return jsonResponse(request, 200, result)
+      } catch (e) {
+        recordStat(env, ctx, platform, 'analyse', false, failureCategory(e))
+        throw e
+      }
     }
     if (pathname === '/api/latest-app') {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -2555,7 +2761,24 @@ export async function handleApi(request, env) {
       throw err(405, 'طريقة الطلب مش صحيحة.')
     }
     rateLimit(ip, 'download', 30)
-    return await handleDownload(request)
+    // Count real download starts only: preview streams (inline=1), HEAD
+    // and range continuations are not downloads. Platform is whitelisted
+    // inside recordStat; nothing about the visitor or file is stored.
+    const dlParams = new URL(request.url).searchParams
+    const dlRange = (request.headers.get('range') || '').trim()
+    const countDownload = request.method === 'GET' &&
+      dlParams.get('inline') !== '1' && (!dlRange || /^bytes=0-/.test(dlRange))
+    const dlPlatform = (dlParams.get('platform') || '').toLowerCase()
+    try {
+      const res = await handleDownload(request)
+      if (countDownload) recordStat(env, ctx, dlPlatform, 'download', true)
+      return res
+    } catch (e) {
+      if (countDownload) {
+        recordStat(env, ctx, dlPlatform, 'download', false, failureCategory(e))
+      }
+      throw e
+    }
   } catch (e) {
     if (e instanceof ApiError) return jsonResponse(request, e.status, { errorAr: e.errorAr })
     return jsonResponse(request, 500, { errorAr: 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.' })
@@ -2583,13 +2806,13 @@ const SECURITY_HEADERS = {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === '/google9f88f1c849061b17.html') {
       return new Response('google-site-verification: google9f88f1c849061b17.html', {
         headers: { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS },
       })
     }
-    const api = await handleApi(request, env)
+    const api = await handleApi(request, env, ctx)
     if (api) {
       // Security headers on API responses too (admin endpoints included);
       // mutate in place so status, streaming body and Set-Cookie survive.

@@ -20,13 +20,13 @@ const SECURITY_HEADERS = {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === '/google9f88f1c849061b17.html') {
       return new Response('google-site-verification: google9f88f1c849061b17.html', {
         headers: { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS },
       })
     }
-    const api = await handleApi(request, env)
+    const api = await handleApi(request, env, ctx)
     if (api) {
       // Security headers on API responses too (admin endpoints included);
       // mutate in place so status, streaming body and Set-Cookie survive.

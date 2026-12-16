@@ -80,6 +80,8 @@
               <button type="button" data-tab="pages" class="tab">صفحات المنصات والقانونية</button>
               <button type="button" data-tab="links" class="tab">الروابط</button>
               <button type="button" data-tab="app-ann" class="tab">إشعار التطبيق</button>
+              <button type="button" data-tab="stats" class="tab">الإحصائيات</button>
+              <button type="button" data-tab="platform-status" class="tab">حالة المنصات</button>
               <button type="button" data-tab="preview" class="tab">معاينة</button>
               <button type="button" data-tab="backups" class="tab">النسخ الاحتياطية</button>
             </nav>
@@ -198,6 +200,39 @@
                 <button type="button" class="btn-ghost" id="app-ann-save">حفظ التفعيل/الإيقاف</button>
                 <span id="app-ann-status" role="status"></span>
               </div>
+            </div>
+
+<div id="tab-stats" class="tab-panel panel" hidden>
+              <h2>الإحصائيات</h2>
+              <p class="muted">
+                أرقام مجمعة بس: عدد التحليلات وبدء التنزيلات لكل منصة وكل يوم (بتوقيت القاهرة)
+                ونسبة نجاح وفشل كل منصة. مفيش أي بيانات زوار — لا روابط ولا عناوين ولا أجهزة بتتخزن.
+                المعاينة مش بتتحسب تنزيل، والتنزيل بيتحسب لما يبدأ بنجاح.
+              </p>
+              <div class="stats-controls">
+                <button type="button" class="btn-ghost stats-days is-active" data-days="7">آخر 7 أيام</button>
+                <button type="button" class="btn-ghost stats-days" data-days="30">آخر 30 يوم</button>
+                <button type="button" class="btn-ghost" id="stats-refresh">تحديث</button>
+                <span id="stats-status" role="status"></span>
+              </div>
+              <div id="stats-totals" class="stats-grid"></div>
+              <h3 class="stats-subtitle">لكل منصة</h3>
+              <div id="stats-platforms"></div>
+              <h3 class="stats-subtitle">يوم بيوم</h3>
+              <div id="stats-daily"></div>
+            </div>
+
+            <div id="tab-platform-status" class="tab-panel panel" hidden>
+              <h2>حالة المنصات</h2>
+              <p class="muted">
+                كل منصة من الثمانية: آخر نجاح، وآخر فشل وسببه، والحالة الحالية من آخر النتائج.
+                لو منصة حجبت خادم الموقع هتعرف من هنا قبل ما حد يشتكي.
+              </p>
+              <div class="stats-controls">
+                <button type="button" class="btn-ghost" id="status-refresh">تحديث</button>
+                <span id="status-status" role="status"></span>
+              </div>
+              <div id="platform-status-list" class="status-grid"></div>
             </div>
 
             <div id="tab-preview" class="tab-panel panel" hidden>

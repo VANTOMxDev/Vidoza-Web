@@ -9,6 +9,8 @@ a{text-decoration:none}
 header{display:flex;align-items:center;justify-content:space-between;padding:1.5rem 0}
 .logo{display:flex;align-items:center;gap:.75rem;color:#fff}
 .logo img{height:2.75rem;width:auto;aspect-ratio:1;object-fit:cover;border-radius:1rem;box-shadow:8px 8px 20px rgba(0,0,0,.45),-6px -6px 16px rgba(255,255,255,.03)}
+.logo img.wordmark{height:3rem;width:auto;aspect-ratio:auto;object-fit:contain;border-radius:0;box-shadow:none}
+@media (min-width:640px){.logo img.wordmark{height:3.5rem}}
 .logo .word{font-size:1.5rem;font-weight:900;letter-spacing:-.02em;line-height:1}
 .logo .word span{color:#E52A30}
 .kicker{color:#FF5A60;font-weight:800;font-size:.9rem;background:rgba(197,29,36,.12);border:1px solid rgba(229,42,48,.35);border-radius:9999px;padding:.25rem 1rem}

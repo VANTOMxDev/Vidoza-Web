@@ -40,14 +40,17 @@ function pushSessionHistory(entry: SessionEntry): SessionEntry[] {
 
 type Mode = 'video' | 'audio' | 'both'
 
-function Logo({ float = true, alt = 'أيقونة Vidoza' }: { float?: boolean; alt?: string }) {
+function Logo({ float = true, alt = 'شعار Vidoza' }: { float?: boolean; alt?: string }) {
   return (
-    <span className="flex items-center gap-3">
-      <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
-      <span dir="ltr" className="text-2xl font-black tracking-tight">
-        Vido<span className="text-brandlight">za</span>
-      </span>
-    </span>
+    <img
+      src="/wordmark-shizenko-372.webp"
+      srcSet="/wordmark-shizenko-372.webp 372w, /wordmark-shizenko.webp 744w"
+      sizes="186px"
+      alt={alt}
+      width={372}
+      height={106}
+      className={`h-12 w-auto sm:h-14${float ? ' btn-float float-delay' : ''}`}
+    />
   )
 }
 

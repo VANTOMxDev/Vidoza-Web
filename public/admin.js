@@ -1160,7 +1160,40 @@ function renderAlerts(data) {
   }
 }
 
+function crashRow(r) {
+  const row = el('div', 'alert-row')
+  const head = el('div', 'stat-row-head')
+  head.append(el('strong', '', r.exceptionClass.split('.').pop()))
+  head.append(el('span', 'state-pill', `إصدار ${fmtNum(r.versionCode)}`))
+  row.append(head)
+  row.append(el('p', 'status-line',
+    `${fmtWhen(r.receivedAt)} • أندرويد SDK ${fmtNum(r.androidSdk)} • ${r.deviceModel || 'جهاز غير معروف'}`))
+  if (r.message) row.append(el('p', 'status-line', r.message))
+  if (r.frames && r.frames.length) {
+    row.append(el('p', 'status-line', r.frames[0]))
+  }
+  return row
+}
+
+async function loadCrashReports() {
+  const box = $('#crash-reports')
+  if (!box) return
+  try {
+    const data = await api('/api/admin/crash-reports')
+    if (data.csrf) csrf = data.csrf
+    box.replaceChildren()
+    if (!data.reports || !data.reports.length) {
+      box.append(el('p', 'muted', 'لسه مفيش تقارير أعطال وصلت.'))
+    } else {
+      for (const r of data.reports) box.append(crashRow(r))
+    }
+  } catch (e) {
+    box.replaceChildren(el('p', 'muted', 'تعذر تحميل تقارير الأعطال.'))
+  }
+}
+
 async function loadAlerts() {
+  loadCrashReports()
   const status = $('#alerts-status')
   status.textContent = 'جاري التحميل…'
   status.className = ''
@@ -1384,6 +1417,130 @@ function initExportImport() {
 
 /* ---------------------------------------------------------- password eye */
 
+
+/* ---------------------------------------------------------- change log */
+
+let changelogLoaded = false
+
+function renderChangeLog(entries) {
+  const box = $('#changelog-list')
+  box.replaceChildren()
+  if (!entries.length) {
+    box.append(el('p', 'muted',
+      'لسه مفيش تغييرات متسجلة. أول حفظ أو إرسال أو تعديل من الداشبورد هيظهر هنا.'))
+    return
+  }
+  for (const e of entries) {
+    const row = el('div', 'alert-row')
+    const head = el('div', 'stat-row-head')
+    head.append(el('strong', '', e.section),
+      el('span', 'state-pill state-unknown', fmtWhen(e.at)))
+    row.append(head)
+    row.append(el('p', 'status-line', e.summary))
+    box.append(row)
+  }
+}
+
+async function loadChangeLog() {
+  const status = $('#changelog-status')
+  status.textContent = 'جاري التحميل…'
+  status.className = ''
+  try {
+    const data = await api('/api/admin/changelog')
+    if (data.csrf) csrf = data.csrf
+    renderChangeLog(data.entries || [])
+    changelogLoaded = true
+    status.textContent = ''
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    status.textContent = e.message
+    status.className = 'err'
+  }
+}
+
+function initChangeLog() {
+  $('#changelog-refresh').onclick = loadChangeLog
+}
+
+/* ---------------------------------------------------------- diagnostics */
+
+let diagnosticsLoaded = false
+const DIAG_LABELS = {
+  ok: ['سليم', 'state-ok'], warn: ['تحذير', 'state-warning'],
+  fail: ['فشل', 'state-down'], info: ['معلومة', 'state-unknown'],
+}
+
+function renderDiagnostics(report) {
+  const summary = $('#diagnostics-summary')
+  const box = $('#diagnostics-list')
+  box.replaceChildren()
+  if (!report) {
+    summary.hidden = true
+    box.append(el('p', 'muted',
+      'لسه ما اتشغّلش فحص. دوس «تشغيل الفحص دلوقتي» عشان تشوف تقرير سلامة النظام.'))
+    return
+  }
+  const s = report.summary || {}
+  summary.hidden = false
+  summary.textContent =
+    `آخر فحص: ${fmtWhen(report.ranAt)} — سليم ${fmtNum(s.ok)}، ` +
+    `تحذير ${fmtNum(s.warn)}، فشل ${fmtNum(s.fail)}، معلومة ${fmtNum(s.info)}.`
+  summary.className = 'ann-state' + (s.fail ? ' maint-on' : s.warn ? '' : ' on')
+  for (const c of report.checks || []) {
+    const [label, cls] = DIAG_LABELS[c.status] || DIAG_LABELS.info
+    const card = el('div', 'status-card')
+    const head = el('div', 'status-card-head')
+    head.append(el('strong', '', c.label),
+      el('span', 'state-pill ' + cls, label))
+    card.append(head)
+    card.append(el('p', 'status-line', c.detail))
+    if (typeof c.ms === 'number') {
+      card.append(el('p', 'status-line', 'زمن الفحص: ' + fmtNum(c.ms) + ' مللي ثانية'))
+    }
+    box.append(card)
+  }
+}
+
+async function loadDiagnostics() {
+  const status = $('#diagnostics-status')
+  status.textContent = 'جاري التحميل…'
+  status.className = ''
+  try {
+    const data = await api('/api/admin/diagnostics')
+    if (data.csrf) csrf = data.csrf
+    renderDiagnostics(data.report)
+    diagnosticsLoaded = true
+    status.textContent = ''
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    status.textContent = e.message
+    status.className = 'err'
+  }
+}
+
+function initDiagnostics() {
+  $('#diagnostics-run').onclick = async () => {
+    const btn = $('#diagnostics-run')
+    const status = $('#diagnostics-status')
+    btn.disabled = true
+    status.textContent = 'جاري فحص مكونات النظام…'
+    status.className = ''
+    try {
+      const data = await api('/api/admin/diagnostics', { method: 'POST', body: {} })
+      renderDiagnostics(data.report)
+      diagnosticsLoaded = true
+      status.textContent = 'خلص الفحص.'
+      status.className = 'ok'
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      status.textContent = e.message
+      status.className = 'err'
+    } finally {
+      btn.disabled = false
+    }
+  }
+}
+
 function initEyeToggles() {
   document.querySelectorAll('[data-eye]').forEach((btn) => {
     btn.onclick = () => {
@@ -1412,6 +1569,8 @@ function initTabs() {
       if (tab.getAttribute('data-tab') === 'seo' && !seoLoaded) loadSeo()
       if (tab.getAttribute('data-tab') === 'alerts' && !alertsLoaded) loadAlerts()
       if (tab.getAttribute('data-tab') === 'maintenance' && !maintenanceLoaded) loadMaintenance()
+      if (tab.getAttribute('data-tab') === 'changelog' && !changelogLoaded) loadChangeLog()
+      if (tab.getAttribute('data-tab') === 'diagnostics' && !diagnosticsLoaded) loadDiagnostics()
     }
   })
 }
@@ -1507,6 +1666,8 @@ async function init() {
   initAlerts()
   initMaintenance()
   initExportImport()
+  initChangeLog()
+  initDiagnostics()
   try {
     const state = await api('/api/admin/state')
     if (state.setupRequired) show('setup-view')

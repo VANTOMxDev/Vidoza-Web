@@ -9,6 +9,9 @@
 //   GET  /api/content    -> admin-dashboard content overrides ({} = defaults)
 //   GET  /api/app-announcement -> dashboard-sent app notice (app polls on open)
 //   POST /api/app-stats  {platform,kind,ok} -> aggregate app counters (source='app')
+//   POST /api/crash-report {versionCode,androidSdk,deviceModel,
+//        exceptionClass,message,frames,timestampMs} -> opt-in app
+//        crash report (default OFF in app; sanitized, no personal data)
 //   GET  /api/admin/stats     -> aggregate-only stats + platform status (authed)
 //   /api/admin/*         -> private dashboard auth + content editing (D1)
 // Returns null for every other path so the caller can serve assets.
@@ -1508,6 +1511,9 @@ async function handleLatestApp(env) {
 //   POST /api/admin/alerts/config     authed+CSRF: failure threshold
 //   POST /api/admin/export            authed+CSRF: content export JSON
 //   POST /api/admin/import            authed+CSRF: preview / import JSON
+//   GET  /api/admin/changelog         authed: admin change log (no secrets)
+//   GET  /api/admin/diagnostics       authed: last system diagnostics report
+//   POST /api/admin/diagnostics       authed+CSRF: run diagnostics now
 // Maintenance mode (off by default): public pages serve a 503
 // maintenance page and analyse/download pause with an honest error,
 // while /admin + admin APIs, /api/content, /api/app-announcement and
@@ -2136,6 +2142,22 @@ function ensureSchema(db) {
         'started_at INTEGER NOT NULL, resolved_at INTEGER, reason TEXT, ' +
         'peak_failures INTEGER NOT NULL DEFAULT 0, ' +
         'threshold INTEGER NOT NULL DEFAULT 5)').run()
+      // Admin change log («سجل التغييرات»): time + section + summary of
+      // every dashboard change, so the owner can see what changed and
+      // when. Never stores passwords, secrets, session ids or IPs.
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS admin_changelog (' +
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, ' +
+        'section TEXT NOT NULL, action TEXT NOT NULL, summary TEXT NOT NULL)').run()
+      // Opt-in app crash reports (vc44, default OFF in the app):
+      // minimal technical fields only, sanitized server-side too.
+      // No URLs, accounts, IPs or user agents are stored.
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS crash_reports (' +
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, received_at INTEGER NOT NULL, ' +
+        'version_code INTEGER NOT NULL, android_sdk INTEGER NOT NULL, ' +
+        'device_model TEXT NOT NULL, exception_class TEXT NOT NULL, ' +
+        'message TEXT NOT NULL, frames TEXT NOT NULL, client_ts INTEGER)').run()
       await migrateStatsSource(db)
     })().catch((e) => { schemaReady = null; throw e })
   }
@@ -2214,6 +2236,86 @@ function parseCookies(request) {
 
 function sessionCookie(value, maxAge) {
   return `${ADMIN_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`
+}
+
+// ------------------------------------------------- crash reports
+// vc44 opt-in crash reports from the app (Settings toggle default
+// OFF). The app sanitizes before sending; the server sanitizes
+// again and stores ONLY these minimal fields — extra fields are
+// ignored, URLs/emails/paths/tokens are stripped from the message.
+function sanitizeCrashText(raw, cap) {
+  let s = typeof raw === 'string' ? raw : ''
+  s = s.replace(/https?:\/\/\S+/g, '[url]')
+  s = s.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]')
+  s = s.replace(/(\/[^\s:]+)+/g, '[path]')
+  s = s.replace(/[A-Za-z0-9_\-]{24,}/g, '[token]')
+  s = s.replace(/\s+/g, ' ').trim()
+  return s.slice(0, cap)
+}
+
+function validateCrashReport(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const versionCode = body.versionCode
+  const androidSdk = body.androidSdk
+  if (!Number.isInteger(versionCode) || versionCode < 1 || versionCode > 100000) return null
+  if (!Number.isInteger(androidSdk) || androidSdk < 21 || androidSdk > 100) return null
+  const exceptionClass = sanitizeCrashText(body.exceptionClass, 128)
+  if (!/^[\w.$]+$/.test(exceptionClass)) return null
+  const framesIn = Array.isArray(body.frames) ? body.frames : []
+  const frames = framesIn.slice(0, 8)
+    .map((f) => sanitizeCrashText(f, 200))
+    .filter((f) => /^[\w.$:]+$/.test(f))
+  const clientTs = Number.isInteger(body.timestampMs) &&
+    body.timestampMs > 0 ? body.timestampMs : null
+  return {
+    versionCode,
+    androidSdk,
+    deviceModel: sanitizeCrashText(body.deviceModel, 64),
+    exceptionClass,
+    message: sanitizeCrashText(body.message, 200),
+    frames,
+    clientTs,
+  }
+}
+
+async function storeCrashReport(db, report) {
+  await ensureSchema(db)
+  await db.prepare(
+    'INSERT INTO crash_reports (received_at, version_code, android_sdk, ' +
+    'device_model, exception_class, message, frames, client_ts) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(Date.now(), report.versionCode, report.androidSdk,
+      report.deviceModel, report.exceptionClass, report.message,
+      JSON.stringify(report.frames), report.clientTs).run()
+  // Retention: 180 days and at most the newest 200 reports.
+  await db.prepare('DELETE FROM crash_reports WHERE received_at < ?')
+    .bind(Date.now() - 180 * 86400000).run()
+  await db.prepare(
+    'DELETE FROM crash_reports WHERE id NOT IN ' +
+    '(SELECT id FROM crash_reports ORDER BY id DESC LIMIT 200)').run()
+}
+
+async function readCrashReports(db) {
+  await ensureSchema(db)
+  const { results } = await db.prepare(
+    'SELECT id, received_at, version_code, android_sdk, device_model, ' +
+    'exception_class, message, frames FROM crash_reports ' +
+    'ORDER BY id DESC LIMIT 50').all()
+  const reports = (results || []).map((r) => ({
+    id: r.id,
+    receivedAt: r.received_at,
+    versionCode: r.version_code,
+    androidSdk: r.android_sdk,
+    deviceModel: r.device_model,
+    exceptionClass: r.exception_class,
+    message: r.message,
+    frames: (() => { try { return JSON.parse(r.frames) } catch { return [] } })(),
+  }))
+  const byException = {}
+  for (const r of reports) {
+    byException[r.exceptionClass] = (byException[r.exceptionClass] || 0) + 1
+  }
+  return { reports, total: reports.length, byException }
 }
 
 async function readJsonBody(request, cap) {
@@ -3141,6 +3243,218 @@ async function readAlerts(db) {
   }
 }
 
+
+// ------------------------------------------------- admin change log
+// «سجل التغييرات»: every dashboard change is recorded (time, section,
+// action, short Arabic summary) so any change or problem in the site
+// settings can be traced. Summaries are built server-side from fixed
+// labels only — passwords, secrets, session ids and IPs are NEVER
+// written here. Retention: last 500 entries and at most 180 days.
+// Recording is best-effort: a log failure never breaks the change.
+
+const CHANGELOG_MAX = 500
+const CHANGELOG_RETENTION_MS = 180 * 86400000
+
+async function recordAdminChange(db, section, action, summary) {
+  try {
+    await ensureSchema(db)
+    const now = Date.now()
+    await db.prepare(
+      'INSERT INTO admin_changelog (at, section, action, summary) VALUES (?, ?, ?, ?)')
+      .bind(now, String(section).slice(0, 60), String(action).slice(0, 60),
+        String(summary).slice(0, 300)).run()
+    await db.prepare('DELETE FROM admin_changelog WHERE at < ?')
+      .bind(now - CHANGELOG_RETENTION_MS).run()
+    await db.prepare(
+      'DELETE FROM admin_changelog WHERE id NOT IN ' +
+      '(SELECT id FROM admin_changelog ORDER BY id DESC LIMIT ?)')
+      .bind(CHANGELOG_MAX).run()
+  } catch { /* the log must never break the admin action */ }
+}
+
+async function readChangeLog(db, limit = 100) {
+  await ensureSchema(db)
+  const { results } = await db.prepare(
+    'SELECT id, at, section, action, summary FROM admin_changelog ' +
+    'ORDER BY id DESC LIMIT ?').bind(Math.min(200, Math.max(1, limit))).all()
+  return (results || []).map((r) => ({
+    id: r.id, at: r.at, section: r.section, action: r.action,
+    summary: r.summary,
+  }))
+}
+
+const CONTENT_SECTION_LABELS = {
+  announcement: 'شريط الإعلان', home: 'الصفحة الرئيسية والأسئلة الشائعة',
+  whatsNew: 'ما الجديد', pages: 'صفحات المنصات والقانونية',
+  links: 'روابط التواصل', linksVisibility: 'إظهار/إخفاء أيقونات الروابط',
+}
+
+/** Which top-level content sections actually changed (labels only). */
+function changedContentSections(prev, next) {
+  const out = []
+  for (const key of Object.keys(CONTENT_SECTION_LABELS)) {
+    const a = prev ? JSON.stringify(prev[key] ?? null) : null
+    const b = JSON.stringify(next[key] ?? null)
+    if (a !== b) out.push(CONTENT_SECTION_LABELS[key])
+  }
+  return out
+}
+
+// ------------------------------------------------- system diagnostics
+// «فحص سلامة النظام»: owner-triggered, read-only checks of the site's
+// own components — D1 storage, stored content, announcement, SEO,
+// maintenance state, stats/platform-status data, active alerts, auth
+// configuration, static assets and the latest-app link. Platform
+// states come from real analyse/download outcomes already recorded
+// (no probe traffic is sent to the platforms, so nothing gets rate
+// limited or blocked by the check itself). Honest scope: this cannot
+// guarantee against external platform faults or future blocking.
+
+const DIAGNOSTICS_KEY = 'diagnostics:last'
+const PLATFORM_LABELS_AR = {
+  instagram: 'إنستجرام', facebook: 'فيسبوك', x: 'إكس',
+  pinterest: 'بينترست', threads: 'ثريدز', tiktok: 'تيك توك',
+  youtube: 'يوتيوب', snapchat: 'سناب شات',
+}
+
+async function runDiagnostics(request, env, db) {
+  const checks = []
+  const add = async (id, label, fn) => {
+    const started = Date.now()
+    try {
+      const r = await fn()
+      checks.push({ id, label, status: r.status, detail: r.detail,
+        ms: Date.now() - started })
+    } catch (e) {
+      checks.push({ id, label, status: 'fail',
+        detail: 'الفحص نفسه فشل: ' + String(e?.message || e).slice(0, 160),
+        ms: Date.now() - started })
+    }
+  }
+
+  await add('storage', 'قاعدة التخزين (D1)', async () => {
+    await ensureSchema(db)
+    const row = await db.prepare('SELECT COUNT(*) AS n FROM db').first()
+    const stats = await db.prepare('SELECT COUNT(*) AS n FROM stats_daily').first()
+    const log = await db.prepare('SELECT COUNT(*) AS n FROM admin_changelog').first()
+    return { status: 'ok',
+      detail: `متصلة وشغالة. مفاتيح محفوظة: ${row?.n ?? 0}، صفوف إحصائيات: ${stats?.n ?? 0}، سجل تغييرات: ${log?.n ?? 0}.` }
+  })
+
+  await add('content', 'محتوى الموقع المحفوظ', async () => {
+    const raw = await storeGet(db, 'content')
+    if (!raw) {
+      return { status: 'info',
+        detail: 'مفيش محتوى معدل محفوظ — الموقع شغال بالنصوص الافتراضية.' }
+    }
+    const content = validateContent(JSON.parse(raw))
+    const backups = await listBackups(db)
+    return { status: 'ok',
+      detail: `المحتوى سليم وقابل للقراءة. شريط الإعلان ${content.announcement.enabled ? 'مفعّل' : 'موقوف'}، ` +
+        `أسئلة شائعة: ${content.home.faq.length}، تحديثات «ما الجديد»: ${content.whatsNew.entries.length}، ` +
+        `نسخ احتياطية: ${backups.length}.` }
+  })
+
+  await add('app-announcement', 'إشعار التطبيق', async () => {
+    const ann = await readAppAnnouncement(db)
+    if (!ann) return { status: 'info', detail: 'لسه ما اتبعتش أي إشعار للتطبيق.' }
+    return { status: ann.enabled ? 'ok' : 'info',
+      detail: ann.enabled
+        ? `مفعّل وبيوصل عند فتح التطبيق: «${String(ann.title || '').slice(0, 80)}».`
+        : 'موجود بس موقوف — مش هيظهر في التطبيق.' }
+  })
+
+  await add('maintenance', 'وضع الصيانة', async () => {
+    const maint = await readMaintenance(db)
+    return maint.enabled
+      ? { status: 'warn', detail: 'وضع الصيانة مفعّل — الزوار شايفين صفحة الصيانة والتحليل والتنزيل واقفين.' }
+      : { status: 'ok', detail: 'موقوف — الموقع مفتوح للزوار عادي.' }
+  })
+
+  await add('seo', 'تعديلات SEO', async () => {
+    const seo = validateSeo(await readSeo(db))
+    const n = Object.keys(seo).length
+    return { status: 'ok',
+      detail: n ? `${n} صفحة ليها عنوان/وصف معدل من الداشبورد.` : 'مفيش تعديلات — كل الصفحات بالعناوين الافتراضية.' }
+  })
+
+  await add('platforms', 'حالة المنصات (من الاستخدام الفعلي)', async () => {
+    const pub = await readPublicPlatformStatus(db)
+    const describe = (rows) => rows.map((r) =>
+      `${PLATFORM_LABELS_AR[r.id] || r.id}: ${
+        r.state === 'ok' ? 'شغالة' : r.state === 'warning' ? 'فيها فشل أخير'
+        : r.state === 'down' ? 'فشل متتالي' : 'لسه مفيش بيانات'}`).join('، ')
+    const bad = [...pub.web, ...pub.app].filter((r) => r.state === 'down').length
+    const warn = [...pub.web, ...pub.app].filter((r) => r.state === 'warning').length
+    return { status: bad ? 'warn' : 'ok',
+      detail: `الموقع — ${describe(pub.web)}. التطبيق — ${describe(pub.app)}.` +
+        (warn || bad ? ' دي آخر نتائج حقيقية، وممكن تكون المنصة حاجبة الخادم مؤقتًا.' : '') }
+  })
+
+  await add('alerts', 'تنبيهات الفشل', async () => {
+    const data = await readAlerts(db)
+    return data.activeCount
+      ? { status: 'warn', detail: `${data.activeCount} تنبيه شغال دلوقتي (حد الفشل المتتالي ${data.threshold}). بص على تبويب التنبيهات.` }
+      : { status: 'ok', detail: `مفيش تنبيهات شغالة (حد الفشل المتتالي ${data.threshold}).` }
+  })
+
+  await add('auth', 'أمان حساب الأدمن', async () => {
+    const auth = await getAuth(db)
+    if (!auth) return { status: 'fail', detail: 'كلمة سر الأدمن مش متعينة.' }
+    const sessions = await listSessions(db, '')
+    const fails = await readFailedLogins(db)
+    const recentFails = fails.filter((t) => Date.now() - t < 86400000).length
+    const strong = (auth.iterations || 0) >= PBKDF2_ITERATIONS
+    return { status: strong ? 'ok' : 'warn',
+      detail: `كلمة السر محفوظة مشفرة (PBKDF2 ×${auth.iterations || 0})${strong ? '' : ' — هتتحدث تلقائيًا مع أول دخول جاي'}، ` +
+        `جلسات مفتوحة: ${sessions.length}، محاولات دخول فاشلة آخر 24 ساعة: ${recentFails}.` }
+  })
+
+  await add('assets', 'صفحات وملفات الموقع', async () => {
+    if (!env.ASSETS) return { status: 'info', detail: 'رابط الملفات الثابتة مش متاح في البيئة دي.' }
+    const paths = ['/', '/admin', '/status', '/whats-new', '/privacy',
+      '/terms', '/sw.js', '/site.webmanifest', '/sitemap.xml']
+    const results = []
+    for (const path of paths) {
+      try {
+        const res = await env.ASSETS.fetch(new Request(new URL(path, request.url)))
+        results.push(`${path}: ${res.status}`)
+        try { await res.body?.cancel() } catch { /* ignore */ }
+      } catch { results.push(`${path}: فشل`) }
+    }
+    const bad = results.filter((r) => !/: (200|301|302|308)$/.test(r))
+    return { status: bad.length ? 'warn' : 'ok',
+      detail: results.join('، ') + '.' }
+  })
+
+  await add('latest-app', 'رابط أحدث إصدار للتطبيق', async () => {
+    const url = await latestAppUrl(env)
+    const ok = typeof url === 'string' && url.startsWith('https://github.com/')
+    return { status: ok ? 'ok' : 'warn',
+      detail: ok
+        ? `زر «حمّل التطبيق» بيودي على: ${url.split('/').pop()} (آخر إصدار على GitHub).`
+        : 'تعذر التأكد من رابط أحدث إصدار — الزر بيستخدم آخر رابط معروف.' }
+  })
+
+  const summary = {
+    ok: checks.filter((c) => c.status === 'ok').length,
+    warn: checks.filter((c) => c.status === 'warn').length,
+    fail: checks.filter((c) => c.status === 'fail').length,
+    info: checks.filter((c) => c.status === 'info').length,
+  }
+  const report = { ranAt: Date.now(), summary, checks }
+  try { await storePut(db, DIAGNOSTICS_KEY, JSON.stringify(report)) } catch { /* best effort */ }
+  return report
+}
+
+async function readLastDiagnostics(db) {
+  try {
+    const raw = await storeGet(db, DIAGNOSTICS_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    return parsed && Array.isArray(parsed.checks) ? parsed : null
+  } catch { return null }
+}
+
 // ------------------------------------------------- export / import
 // «تصدير واستيراد المحتوى»: one JSON file with everything editable —
 // the content document (texts, FAQ, pages, links + visibility,
@@ -3331,6 +3645,23 @@ async function handleAdmin(request, env, pathname, ctx) {
     })
   }
 
+  if (pathname === '/api/crash-report') {
+    // Opt-in crash report from the app (vc44; toggle default OFF).
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    rateLimit(ip, 'crash-report', 10)
+    const report = validateCrashReport(await readJsonBody(request, 8192))
+    if (!report) throw err(400, 'بيانات تقرير العطل مش سليمة.')
+    if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه.')
+    await storeCrashReport(db, report)
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    })
+  }
+
   if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه. الموقع شغال بالنصوص الافتراضية.')
 
   if (pathname === '/api/admin/state') {
@@ -3363,6 +3694,8 @@ async function handleAdmin(request, env, pathname, ctx) {
       createdAt: new Date().toISOString(),
     }
     await storePut(db, 'auth', JSON.stringify(auth))
+    await recordAdminChange(db, 'أمان الحساب', 'setup',
+      'اتعينت كلمة سر الأدمن لأول مرة.')
     const { sid, cookie } = await createSession(db, auth)
     return adminJson(request, 200,
       { ok: true, csrf: await csrfToken(auth, sid) }, { 'Set-Cookie': cookie })
@@ -3428,8 +3761,16 @@ async function handleAdmin(request, env, pathname, ctx) {
     await requireAdmin(request, db)
     const body = await readJsonBody(request, 256 * 1024)
     const content = validateContent(body?.content)
+    const prevRaw = await storeGet(db, 'content')
+    let prev = null
+    try { prev = validateContent(prevRaw ? JSON.parse(prevRaw) : CONTENT_DEFAULTS) } catch { prev = null }
     await backupCurrentContent(db)
     await storePut(db, 'content', JSON.stringify(content))
+    const changed = changedContentSections(prev, content)
+    await recordAdminChange(db, 'محتوى الموقع', 'save',
+      changed.length
+        ? 'اتحفظ واتنشر تعديل في: ' + changed.join('، ') + '.'
+        : 'اتحفظ المحتوى من غير تغيير فعلي في الأقسام.')
     return adminJson(request, 200, { ok: true, backups: await listBackups(db) })
   }
 
@@ -3445,6 +3786,8 @@ async function handleAdmin(request, env, pathname, ctx) {
     const content = validateContent(backup.content)
     await backupCurrentContent(db)
     await storePut(db, 'content', JSON.stringify(content))
+    await recordAdminChange(db, 'النسخ الاحتياطية', 'restore',
+      'اتسترجع محتوى الموقع من نسخة احتياطية بتاريخ ' + id + '.')
     return adminJson(request, 200, { ok: true, content, backups: await listBackups(db) })
   }
 
@@ -3489,6 +3832,12 @@ async function handleAdmin(request, env, pathname, ctx) {
       updatedAt: send || !prev?.updatedAt ? Date.now() : Number(prev.updatedAt),
     }
     await storePut(db, APP_ANN_KEY, JSON.stringify(ann))
+    await recordAdminChange(db, 'إشعار التطبيق', send ? 'send' : 'toggle',
+      send
+        ? 'اتبعت إشعار جديد للتطبيق: «' + ann.title.slice(0, 80) + '».'
+        : (ann.enabled
+          ? 'اتفعّل إشعار التطبيق: «' + ann.title.slice(0, 80) + '».'
+          : 'اتوقف إشعار التطبيق.'))
     return adminJson(request, 200, { ok: true, announcement: ann })
   }
 
@@ -3551,6 +3900,8 @@ async function handleAdmin(request, env, pathname, ctx) {
     // token) stays valid; every other session is revoked.
     await storePut(db, 'auth', JSON.stringify(auth))
     const revoked = await revokeOtherSessions(db, session.sid)
+    await recordAdminChange(db, 'أمان الحساب', 'change-password',
+      'اتغيرت كلمة سر الأدمن واتقفلت ' + revoked + ' جلسة تانية.')
     return adminJson(request, 200, { ok: true, revokedSessions: revoked })
   }
 
@@ -3560,6 +3911,8 @@ async function handleAdmin(request, env, pathname, ctx) {
     const body = await readJsonBody(request, 16 * 1024)
     if (body?.allOthers === true) {
       const revoked = await revokeOtherSessions(db, session.sid)
+      await recordAdminChange(db, 'أمان الحساب', 'close-sessions',
+        'اتقفلت كل الجلسات التانية (' + revoked + ').')
       return adminJson(request, 200, { ok: true, revokedSessions: revoked })
     }
     const ref = typeof body?.ref === 'string' ? body.ref : ''
@@ -3571,6 +3924,8 @@ async function handleAdmin(request, env, pathname, ctx) {
     for (const key of keys) {
       if (await sessionRef(key.slice('session:'.length)) === ref) {
         await storeDelete(db, key)
+        await recordAdminChange(db, 'أمان الحساب', 'close-session',
+          'اتقفلت جلسة أدمن مفتوحة.')
         return adminJson(request, 200, { ok: true, revokedSessions: 1 })
       }
     }
@@ -3592,6 +3947,8 @@ async function handleAdmin(request, env, pathname, ctx) {
     const body = await readJsonBody(request, 64 * 1024)
     const seo = validateSeo(body?.seo)
     await storePut(db, SEO_KEY, JSON.stringify(seo))
+    await recordAdminChange(db, 'SEO', 'save',
+      'اتحفظت تعديلات SEO (' + Object.keys(seo).length + ' صفحة معدلة).')
     return adminJson(request, 200, { ok: true, seo })
   }
 
@@ -3609,6 +3966,9 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
     const body = await readJsonBody(request, 16 * 1024)
     const maint = { ...validateMaintenance(body), updatedAt: Date.now() }
     await storePut(db, MAINTENANCE_KEY, JSON.stringify(maint))
+    await recordAdminChange(db, 'وضع الصيانة', maint.enabled ? 'enable' : 'disable',
+      maint.enabled ? 'اتفعّل وضع الصيانة — الموقع مقفول مؤقتًا للزوار.'
+        : 'اتوقف وضع الصيانة — الموقع مفتوح للزوار.')
     return adminJson(request, 200, { ok: true, maintenance: maint })
   }
 
@@ -3621,17 +3981,31 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
     })
   }
 
+  if (pathname === '/api/admin/crash-reports' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      ...(await readCrashReports(db)),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
   if (pathname === '/api/admin/alerts/config' && request.method === 'POST') {
     await requireAdmin(request, db)
     const body = await readJsonBody(request, 16 * 1024)
     const threshold = validateAlertsThreshold(body)
     await storePut(db, ALERTS_CONFIG_KEY, JSON.stringify({ threshold }))
+    await recordAdminChange(db, 'التنبيهات', 'config',
+      'اتغير حد تنبيه الفشل المتتالي لـ ' + threshold + '.')
     return adminJson(request, 200, { ok: true, ...(await readAlerts(db)) })
   }
 
   if (pathname === '/api/admin/export' && request.method === 'POST') {
     await requireAdmin(request, db)
-    return adminJson(request, 200, { ok: true, export: await buildExport(db) })
+    const data = await buildExport(db)
+    await recordAdminChange(db, 'تصدير واستيراد', 'export',
+      'اتصدّر ملف نسخة من محتوى الموقع وإعداداته.')
+    return adminJson(request, 200, { ok: true, export: data })
   }
 
   if (pathname === '/api/admin/import' && request.method === 'POST') {
@@ -3662,10 +4036,44 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
       }))
       appAnnouncementImported = true
     }
+    await recordAdminChange(db, 'تصدير واستيراد', 'import',
+      'اتستورد محتوى من ملف تصدير (أسئلة شائعة: ' + preview.faqCount +
+      '، صفحات SEO معدلة: ' + preview.seoOverrides +
+      (appAnnouncementImported ? '، وإشعار التطبيق اتحفظ موقوف' : '') + ').')
     return adminJson(request, 200, {
       ok: true, preview, appAnnouncementImported,
       backups: await listBackups(db),
     })
+  }
+
+  if (pathname === '/api/admin/changelog') {
+    if (request.method !== 'GET') throw err(405, 'طريقة الطلب مش صحيحة.')
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      entries: await readChangeLog(db, 100),
+      retention: { maxEntries: CHANGELOG_MAX, days: 180 },
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/diagnostics' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      report: await readLastDiagnostics(db),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/diagnostics' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    rateLimit(ip, 'admin-diagnostics', 10)
+    const report = await runDiagnostics(request, env, db)
+    await recordAdminChange(db, 'فحص سلامة النظام', 'run',
+      'اتشغّل فحص سلامة النظام: سليم ' + report.summary.ok +
+      '، تحذير ' + report.summary.warn + '، فشل ' + report.summary.fail + '.')
+    return adminJson(request, 200, { ok: true, report })
   }
 
   throw err(404, 'المسار ده مش موجود.')
@@ -3722,6 +4130,7 @@ export async function handleApi(request, env, ctx) {
   if (pathname !== '/api/analyse' && pathname !== '/api/download' &&
       pathname !== '/api/latest-app' && pathname !== '/api/content' &&
       pathname !== '/api/app-announcement' && pathname !== '/api/app-stats' &&
+      pathname !== '/api/crash-report' &&
       pathname !== '/api/platform-status' &&
       !pathname.startsWith('/api/admin/')) return null
   try {
@@ -3735,7 +4144,8 @@ export async function handleApi(request, env, ctx) {
     }
     const ip = clientIp(request)
     if (pathname === '/api/content' || pathname === '/api/app-announcement' ||
-        pathname === '/api/app-stats' || pathname === '/api/platform-status' ||
+        pathname === '/api/app-stats' || pathname === '/api/crash-report' ||
+        pathname === '/api/platform-status' ||
         pathname.startsWith('/api/admin/')) {
       return await handleAdmin(request, env, pathname, ctx)
     }

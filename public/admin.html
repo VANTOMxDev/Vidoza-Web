@@ -89,6 +89,8 @@
               <button type="button" data-tab="backups" class="tab">النسخ الاحتياطية</button>
               <button type="button" data-tab="maintenance" class="tab">وضع الصيانة</button>
               <button type="button" data-tab="export-import" class="tab">تصدير واستيراد</button>
+              <button type="button" data-tab="changelog" class="tab">سجل التغييرات</button>
+              <button type="button" data-tab="diagnostics" class="tab">فحص سلامة النظام</button>
               <button type="button" data-tab="security" class="tab">أمان الحساب</button>
             </nav>
 
@@ -338,6 +340,13 @@
               <div id="alerts-active"></div>
               <h3 class="stats-subtitle">سجل التنبيهات</h3>
               <div id="alerts-history"></div>
+              <h3 class="stats-subtitle">تقارير أعطال التطبيق</h3>
+              <p class="muted">
+                تقارير اختيارية من التطبيق (مقفولة افتراضيًا عند المستخدم ولا
+                تُرسل إلا لو فعّلها بنفسه): إصدار التطبيق ونظام الأندرويد
+                وموديل الجهاز ونوع الخطأ بس — من غير روابط أو أي بيانات شخصية.
+              </p>
+              <div id="crash-reports"><p class="muted">جاري التحميل…</p></div>
             </div>
 
             <div id="tab-maintenance" class="tab-panel panel" hidden>
@@ -408,6 +417,40 @@
               <h2>النسخ الاحتياطية</h2>
               <p class="muted">كل حفظ بيخزن نسخة من المحتوى اللي قبله (آخر 10 نسخ). الاسترجاع بيبدل المحتوى الحالي بالنسخة المختارة، وبياخد نسخة احتياطية من الحالي الأول.</p>
               <div id="backups-list"></div>
+            </div>
+
+
+            <div id="tab-changelog" class="tab-panel panel" hidden>
+              <h2>سجل التغييرات</h2>
+              <p class="muted">
+                كل تغيير بيحصل من الداشبورد بيتسجل هنا بالوقت والقسم وملخصه،
+                عشان تعرف سبب أي تغيير أو مشكلة في إعدادات الموقع وترجع له.
+                السجل بيحتفظ بآخر 500 تغيير وبحد أقصى 180 يوم، ومش بيخزن
+                كلمات سر أو أسرار أو جلسات أبدًا.
+              </p>
+              <div class="stats-controls">
+                <button type="button" class="btn-ghost" id="changelog-refresh">تحديث</button>
+                <span id="changelog-status" role="status"></span>
+              </div>
+              <div id="changelog-list"></div>
+            </div>
+
+            <div id="tab-diagnostics" class="tab-panel panel" hidden>
+              <h2>فحص سلامة النظام</h2>
+              <p class="muted">
+                فحص قراءة بس لمكونات الموقع: قاعدة التخزين، المحتوى المحفوظ،
+                إشعار التطبيق، وضع الصيانة، SEO، حالة المنصات من الاستخدام
+                الفعلي، التنبيهات، أمان الحساب، صفحات وملفات الموقع، ورابط
+                أحدث إصدار. الفحص مش بيبعت طلبات تجريبية للمنصات عشان ما
+                يتعرضش لحجب أو حدود طلبات، وبصراحة: مش بيضمن اكتشاف كل
+                أعطال المنصات الخارجية أو الحجب اللي ممكن يحصل بعدين.
+              </p>
+              <div class="ann-actions">
+                <button type="button" class="btn-brand btn-solid" id="diagnostics-run">تشغيل الفحص دلوقتي</button>
+                <span id="diagnostics-status" role="status"></span>
+              </div>
+              <p id="diagnostics-summary" class="ann-state" role="status" hidden></p>
+              <div id="diagnostics-list" class="status-grid"></div>
             </div>
 
             <div id="tab-security" class="tab-panel panel" hidden>

@@ -30,7 +30,7 @@ export const PLATFORM_HINT_EN: Record<string, string> = {
 }
 
 export const EN_HOME: SiteContent['home'] = {
-  heroTitle: 'Paste the link, and let Vidoza recognise it',
+  heroTitle: 'Paste the link, let VIDOZA recognize it',
   heroDesc:
     'Video, photos and audio from 8 platforms, with automatic platform detection, real qualities, and video / audio / both download modes — no sign-in.',
   platformsTitle: '8 platforms, an independent engine for each',
@@ -161,7 +161,7 @@ const en: Strings = {
   navLabel: 'Site sections', home: 'Home', tool: 'Tool', platforms: 'Platforms',
   features: 'Features', faq: 'FAQ', downloadApp: 'Download the app',
   installPwa: 'Install Vidoza', installDismiss: 'Hide install button',
-  heroPre: 'Paste the link, and let ', heroPost: ' recognise it',
+  heroPre: 'Paste the link, let ', heroPost: ' recognize it',
   linkLabel: 'Video or photo link', clearLink: 'Clear link',
   paste: 'Paste link', analyse: 'Analyse link', analysing: 'Analysing…',
   detected: 'Detected platform: ', autoDetect: 'The platform is detected automatically as soon as you paste the link.',

@@ -536,7 +536,7 @@ export default function App() {
           <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
             <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
               {lang === 'en' || home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
-                <>{t.heroPre}<span dir="ltr">Vido<span className="text-brandlight">za</span></span>{t.heroPost}</>
+                <>{t.heroPre}<span dir="ltr" className="font-fort-avenue text-white">VIDO<span className="text-[#E52A30]">ZA</span></span>{t.heroPost}</>
               ) : (
                 home.heroTitle
               )}

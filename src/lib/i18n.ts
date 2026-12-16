@@ -30,7 +30,7 @@ export const PLATFORM_HINT_EN: Record<string, string> = {
 }
 
 export const EN_HOME: SiteContent['home'] = {
-  heroTitle: 'Paste the link, let VIDOZA recognize it',
+  heroTitle: 'Paste the link, let Vidoza recognize it',
   heroDesc:
     'Video, photos and audio from 8 platforms, with automatic platform detection, real qualities, and video / audio / both download modes — no sign-in.',
   platformsTitle: '8 platforms, an independent engine for each',

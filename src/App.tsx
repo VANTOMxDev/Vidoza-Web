@@ -40,17 +40,14 @@ function pushSessionHistory(entry: SessionEntry): SessionEntry[] {
 
 type Mode = 'video' | 'audio' | 'both'
 
-function Logo({ float = true, alt = 'شعار Vidoza' }: { float?: boolean; alt?: string }) {
+function Logo({ float = true, alt = 'أيقونة Vidoza' }: { float?: boolean; alt?: string }) {
   return (
-    <img
-      src="/wordmark-fortavenue-372.webp"
-      srcSet="/wordmark-fortavenue-372.webp 372w, /wordmark-fortavenue.webp 744w"
-      sizes="186px"
-      alt={alt}
-      width={372}
-      height={102}
-      className={`h-12 w-auto sm:h-14${float ? ' btn-float float-delay' : ''}`}
-    />
+    <span className="flex items-center gap-3">
+      <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
+      <span dir="ltr" className="text-2xl font-black tracking-tight">
+        Vido<span className="text-brandlight">za</span>
+      </span>
+    </span>
   )
 }
 
@@ -536,7 +533,7 @@ export default function App() {
           <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
             <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
               {lang === 'en' || home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
-                <>{t.heroPre}<span dir="ltr" className="font-fort-avenue text-white">VIDO<span className="text-[#E52A30]">ZA</span></span>{t.heroPost}</>
+                <>{t.heroPre}<span dir="ltr">Vidoza</span>{t.heroPost}</>
               ) : (
                 home.heroTitle
               )}

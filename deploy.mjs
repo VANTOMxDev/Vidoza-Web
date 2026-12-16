@@ -42,8 +42,14 @@ for (const f of walk('dist')) {
 }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.webp': 'image/webp', '.css': 'text/css; charset=utf-8' }
 const smallPayload = Object.entries(manifest)
-  .filter(([rel]) => rel !== jsRel && rel !== '/_worker.js' && rel !== '/_headers')
+  .filter(([rel]) => rel !== jsRel && rel !== '/_worker.js' && rel !== '/_headers' && contents[rel].length <= 60000)
   .map(([rel, hash]) => ({ key: hash, value: contents[rel].toString('base64'), metadata: { contentType: types[path.extname(rel)] || 'application/octet-stream' }, base64: true }))
+// Large assets (e.g. lame.min.js) upload gzip+base64 one per call, like the JS bundle.
+const largeAssets = Object.entries(manifest)
+  .filter(([rel]) => rel !== jsRel && rel !== '/_worker.js' && rel !== '/_headers' && contents[rel].length > 60000)
+  .map(([rel, hash]) => ({ rel, key: hash, len: contents[rel].length,
+    gzB64: zlib.gzipSync(contents[rel], { level: 9 }).toString('base64'),
+    contentType: types[path.extname(rel)] || 'application/octet-stream' }))
 const jsGzB64 = zlib.gzipSync(contents[jsRel], { level: 9 }).toString('base64')
 const workerGzB64 = zlib.gzipSync(fs.readFileSync('dist/_worker.js'), { level: 9 }).toString('base64')
 const headersFile = fs.readFileSync('dist/_headers', 'utf8')
@@ -75,8 +81,11 @@ const phaseA = `async () => {
 runExecute(phaseA, 'phaseA')
 }
 
-const phaseB = `async () => {
-  const manifest=${JSON.stringify(manifest)};
+// Phase B split in two execute calls (2026-12-15): the worker grew with
+// the admin dashboard, so JS bundle + worker in one argument exceeded the
+// ~120 KB CLI limit. B1 uploads the JS bundle if missing; B2 upserts
+// hashes and creates the deployment with _worker.js + _headers.
+const phaseB1 = `async () => {
   const jsKey=${JSON.stringify(manifest[jsRel])};
   const jsGzB64=${JSON.stringify(jsGzB64)};
   const jsLen=${contents[jsRel].length};
@@ -93,6 +102,35 @@ const phaseB = `async () => {
     const up=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/upload",{method:"POST",headers:H,body:JSON.stringify([{key:jsKey,value:btoa(bin),metadata:{contentType:"text/javascript; charset=utf-8"},base64:true}])})).json();
     if(!up.success) return {error:"upload-js",details:up.errors};
   }
+  return {phase:"B1",jsUploaded:missing.includes(jsKey)};
+}`
+runExecute(phaseB1, 'phaseB1')
+for (const asset of largeAssets) {
+  const phaseLarge = `async () => {
+  const key=${JSON.stringify(asset.key)};
+  const gzB64=${JSON.stringify(asset.gzB64)};
+  const wantLen=${asset.len};
+  const tok=await cloudflare.request({method:"GET",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/upload-token\`});
+  const H={Authorization:"Bearer "+tok.result.jwt,"Content-Type":"application/json"};
+  const cm=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/check-missing",{method:"POST",headers:H,body:JSON.stringify({hashes:[key]})})).json();
+  const missing=cm.result||[];
+  if(missing.includes(key)){
+    const gz=Uint8Array.from(atob(gzB64),c=>c.charCodeAt(0));
+    const stream=new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const buf=new Uint8Array(await new Response(stream).arrayBuffer());
+    if(buf.length!==wantLen) return {error:"length-mismatch",got:buf.length,want:wantLen};
+    let bin=""; for(let i=0;i<buf.length;i+=32768) bin+=String.fromCharCode.apply(null,buf.subarray(i,i+32768));
+    const up=await (await fetch("https://api.cloudflare.com/client/v4/pages/assets/upload",{method:"POST",headers:H,body:JSON.stringify([{key,value:btoa(bin),metadata:{contentType:${JSON.stringify(asset.contentType)}},base64:true}])})).json();
+    if(!up.success) return {error:"upload-large",details:up.errors};
+  }
+  return {phase:"large",rel:${JSON.stringify(asset.rel)},uploaded:missing.includes(key)};
+}`
+  runExecute(phaseLarge, 'phaseLarge ' + asset.rel)
+}
+const phaseB2 = `async () => {
+  const manifest=${JSON.stringify(manifest)};
+  const tok=await cloudflare.request({method:"GET",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/upload-token\`});
+  const H={Authorization:"Bearer "+tok.result.jwt,"Content-Type":"application/json"};
   await fetch("https://api.cloudflare.com/client/v4/pages/assets/upsert-hashes",{method:"POST",headers:H,body:JSON.stringify({hashes:Object.values(manifest)})});
   const form=new FormData();
   form.append("manifest",JSON.stringify(manifest));
@@ -102,6 +140,6 @@ const phaseB = `async () => {
   form.append("_worker.js",new Blob([workerText],{type:"application/javascript+module"}),"_worker.js");
   form.append("_headers",new Blob([${JSON.stringify(headersFile)}],{type:"text/plain"}),"_headers");
   const dep=await cloudflare.request({method:"POST",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/deployments\`,body:form});
-  return {phase:"B",jsUploaded:missing.includes(jsKey),deploymentId:dep.result.id,url:dep.result.url};
+  return {phase:"B2",deploymentId:dep.result.id,url:dep.result.url};
 }`
-runExecute(phaseB, 'phaseB')
+runExecute(phaseB2, 'phaseB2')

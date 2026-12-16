@@ -17,7 +17,7 @@
       <div class="shell">
         <header>
           <a class="logo" href="/" aria-label="Vidoza - الصفحة الرئيسية">
-            <img src="/icon-88.webp" srcset="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt="أيقونة Vidoza" width="88" height="88" /><span class="word" dir="ltr">Vido<span>za</span></span>
+            <img src="/icon-88.webp" srcset="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt="أيقونة Vidoza" width="88" height="88" /><span class="word" dir="ltr"><span class="v-glitch" data-text="V">V</span>ido<span class="za">za</span></span>
           </a>
           <span class="kicker">داشبورد الأدمن</span>
         </header>
@@ -298,10 +298,12 @@
             <div id="tab-platform-status" class="tab-panel panel" hidden>
               <h2>حالة المنصات</h2>
               <p class="muted">
-                كل منصة من الثمانية مصنفة بالمصدر: حالة <strong>الموقع</strong> وحالة
-                <strong>التطبيق</strong> لوحدهم أو مجمعين — آخر نجاح، وآخر فشل وسببه،
-                والحالة الحالية من آخر النتائج. لو منصة حجبت خادم الموقع هتعرف من هنا
-                قبل ما حد يشتكي، ولو وقعت في التطبيق بس هتشوفها في حالة التطبيق.
+                مراقبة صحة المنصات الثمانية من الاستخدام الفعلي: كل منصة مصنفة
+                بالمصدر — حالة <strong>الموقع</strong> وحالة <strong>التطبيق</strong>
+                لوحدهم أو مجمعين — الحالة الصحية، معدل النجاح، متوسط زمن
+                الاستجابة، آخر نجاح وآخر فشل وسببه المصنف. لو منصة حجبت خادم
+                الموقع هتعرف من هنا قبل ما حد يشتكي، ولو وقعت في التطبيق بس
+                هتشوفها في حالة التطبيق، وفشل منصة مش بيأثر على الباقي.
               </p>
               <div class="stats-controls" role="group" aria-label="مصدر حالة المنصات">
                 <button type="button" class="btn-ghost status-source is-active" data-source="all">الكل</button>
@@ -313,6 +315,23 @@
                 <span id="status-status" role="status"></span>
               </div>
               <div id="platform-status-list" class="status-grid"></div>
+              <h3 class="stats-subtitle">تاريخ تغيّر الحالة</h3>
+              <p class="muted">
+                كل مرة حالة منصة تتغير (شغالة / أداء متدهور / غير متاحة /
+                محتاجة تسجيل دخول / محتوى غير مدعوم) بتتسجل هنا بوقتها.
+                الحالة بتتحسب من التحليلات والتنزيلات الفعلية بس، من غير
+                اختبارات آلية على المنصات، وفشل رابط واحد (خاص أو محذوف
+                مثلًا) مش بيوقع حالة المنصة.
+              </p>
+              <div id="health-history"></div>
+              <h3 class="stats-subtitle">سجل التشخيص التقني</h3>
+              <p class="muted">
+                آخر أخطاء التحليل والتنزيل مصنفة (رابط غير صالح، خاص،
+                محذوف، رفض منصة، فشل استخراج، مهلة، نقل ملف، جودة غير
+                متاحة، تخزين…) مع زمن الاستجابة. السجل ده تقني بس:
+                مفيهوش روابط ولا أسماء ملفات ولا أي بيانات زوار.
+              </p>
+              <div id="diagnostic-logs"></div>
             </div>
 
 <div id="tab-alerts" class="tab-panel panel" hidden>

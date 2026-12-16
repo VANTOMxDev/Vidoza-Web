@@ -9,8 +9,14 @@
     : { instagram: 'إنستجرام', facebook: 'فيسبوك', x: 'إكس', pinterest: 'بينترست',
         threads: 'ثريدز', tiktok: 'تيك توك', youtube: 'يوتيوب', snapchat: 'سناب شات' }
   var LABELS = EN
-    ? { ok: 'Working', warning: 'Temporary issues', down: 'Temporarily down', unknown: 'No data yet' }
-    : { ok: 'شغالة', warning: 'مشاكل مؤقتة', down: 'متوقفة مؤقتًا', unknown: 'لسه مفيش بيانات' }
+    ? { ok: 'Working', warning: 'Temporary issues', down: 'Temporarily down', unknown: 'No data yet',
+        operational: 'Working', degraded: 'Degraded', unavailable: 'Unavailable',
+        authentication_required: 'Login required / blocked',
+        unsupported_content: 'Unsupported content' }
+    : { ok: 'شغالة', warning: 'مشاكل مؤقتة', down: 'متوقفة مؤقتًا', unknown: 'لسه مفيش بيانات',
+        operational: 'شغالة', degraded: 'أداء متدهور', unavailable: 'غير متاحة حاليًا',
+        authentication_required: 'محتاجة تسجيل دخول / حجب',
+        unsupported_content: 'محتوى غير مدعوم' }
   var T = EN ? {
     unknown: 'No analyses or downloads recorded for this platform yet. Try a link and its status will appear here.',
     ok: 'Last successful analysis or download',
@@ -66,8 +72,10 @@
       var head = el('h2')
       var dot = el('span', 'status-dot ' + r.state)
       dot.setAttribute('aria-hidden', 'true')
+      var health = r.healthState || r.state
       head.append(dot, document.createTextNode(NAMES[r.id] || r.id),
-        el('span', 'status-badge ' + r.state, LABELS[r.state] || r.state))
+        el('span', 'status-badge ' + r.state,
+          (!EN && r.healthLabelAr) || LABELS[health] || health))
       card.appendChild(head)
       if (r.state === 'unknown') {
         card.appendChild(el('p', null, T.unknown))
@@ -83,6 +91,10 @@
         card.appendChild(el('p', null, msg))
         var lastOk = when(r.lastSuccessAt)
         if (lastOk) card.appendChild(el('p', null, T.lastOk + lastOk + T.cairo))
+      }
+      if (r.successRate != null && r.state !== 'unknown') {
+        card.appendChild(el('p', null,
+          (EN ? 'Success rate: ' : 'معدل النجاح: ') + r.successRate + (EN ? '%' : '٪')))
       }
       grid.appendChild(card)
     })

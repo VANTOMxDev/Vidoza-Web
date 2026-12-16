@@ -565,6 +565,12 @@ const PLATFORM_LABELS = {
 const STATE_LABELS = {
   ok: 'شغالة', warning: 'في فشل أخير', down: 'واقفة غالبًا', unknown: 'لسه مفيش بيانات',
 }
+// Phase 5A Platform Health Monitor states.
+const HEALTH_LABELS = {
+  operational: 'شغالة', degraded: 'أداء متدهور', unavailable: 'غير متاحة حاليًا',
+  authentication_required: 'محتاجة تسجيل دخول / حجب',
+  unsupported_content: 'محتوى غير مدعوم', unknown: 'لسه مفيش بيانات',
+}
 let statsDays = 7
 let statsLoaded = false
 let statsSource = 'all' // 'all' | 'web' (الموقع) | 'app' (التطبيق)
@@ -650,16 +656,24 @@ function renderStats(data) {
   }
 }
 
+function fmtMs(ms) {
+  if (ms == null) return '—'
+  return ms >= 1000 ? fmtNum(Math.round(ms / 100) / 10) + ' ثانية'
+    : fmtNum(ms) + ' مللي ثانية'
+}
+
 function renderPlatformStatus(data) {
-  data = statsView(data, statusSource)
+  const view = statsView(data, statusSource)
   const box = $('#platform-status-list')
   box.replaceChildren()
-  for (const st of data.status) {
+  for (const st of view.status) {
+    const health = st.healthState || st.state
     const card = el('div', 'status-card')
     const head = el('div', 'status-card-head')
     head.append(el('strong', null, PLATFORM_LABELS[st.id] || st.id),
       el('span', 'state-pill', SOURCE_LABELS[statusSource]),
-      el('span', 'state-pill state-' + st.state, STATE_LABELS[st.state] || st.state))
+      el('span', 'state-pill state-' + health,
+        st.healthLabelAr || HEALTH_LABELS[health] || STATE_LABELS[st.state] || health))
     card.append(head)
     const line = (label, value) => {
       const p = el('p', 'status-line')
@@ -670,11 +684,75 @@ function renderPlatformStatus(data) {
       line('آخر نجاح', fmtWhen(st.lastSuccessAt)),
       line('آخر فشل', fmtWhen(st.lastFailureAt)),
     )
+    if (st.healthSince) card.append(line('الحالة الحالية من', fmtWhen(st.healthSince)))
+    if (st.successRate != null) {
+      card.append(line('معدل النجاح',
+        fmtRate(st.successRate) + ' (' + fmtNum(st.successCount) + ' نجاح / ' +
+        fmtNum(st.failureCount) + ' فشل)'))
+    }
+    if (st.avgLatencyMs != null) {
+      card.append(line('متوسط زمن الاستجابة', fmtMs(st.avgLatencyMs)))
+    }
+    if (st.lastLatencyMs != null) {
+      card.append(line('آخر زمن استجابة', fmtMs(st.lastLatencyMs)))
+    }
     if (st.lastFailureReasonAr) card.append(line('سبب آخر فشل', st.lastFailureReasonAr))
-    if (st.consecutiveFailures > 0) {
+    if (st.faultStreak > 0) {
+      card.append(line('أعطال منصة متتالية', fmtNum(st.faultStreak) + ' مرة'))
+    } else if (st.consecutiveFailures > 0) {
       card.append(line('فشل متتالي', fmtNum(st.consecutiveFailures) + ' مرة'))
     }
     box.append(card)
+  }
+  renderHealthHistory(data)
+  renderDiagnosticLogs(data)
+}
+
+function renderHealthHistory(data) {
+  const box = $('#health-history')
+  if (!box) return
+  box.replaceChildren()
+  const rows = (data.healthHistory || []).filter(
+    (r) => statusSource === 'all' || r.source === statusSource)
+  if (!rows.length) {
+    box.append(el('p', 'muted', 'لسه مفيش تغيّرات حالة مسجلة. هتظهر هنا أول ما حالة منصة تتغير من الاستخدام الفعلي.'))
+    return
+  }
+  for (const r of rows) {
+    const row = el('div', 'backup-row')
+    row.append(el('span', null,
+      (PLATFORM_LABELS[r.platform] || r.platform) + ' (' +
+      (SOURCE_LABELS[r.source] || r.source) + '): ' +
+      (r.fromState ? (HEALTH_LABELS[r.fromState] || r.fromState) + ' إلى ' : '') +
+      (r.toStateAr || HEALTH_LABELS[r.toState] || r.toState) +
+      ' — ' + fmtWhen(r.at)))
+    box.append(row)
+  }
+}
+
+function renderDiagnosticLogs(data) {
+  const box = $('#diagnostic-logs')
+  if (!box) return
+  box.replaceChildren()
+  const rows = (data.diagnosticLogs || []).filter(
+    (r) => statusSource === 'all' || r.source === statusSource)
+  if (!rows.length) {
+    box.append(el('p', 'muted', 'لسه مفيش أخطاء مسجلة في سجل التشخيص.'))
+    return
+  }
+  for (const r of rows) {
+    const row = el('div', 'backup-row')
+    const parts = [
+      (PLATFORM_LABELS[r.platform] || r.platform) + ' (' +
+        (SOURCE_LABELS[r.source] || r.source) + ')',
+      r.kind === 'download' ? 'تنزيل' : 'تحليل',
+      r.labelAr || r.code,
+      fmtWhen(r.at),
+    ]
+    if (r.httpStatus) parts.push('HTTP ' + fmtNum(r.httpStatus))
+    if (r.latencyMs != null) parts.push(fmtMs(r.latencyMs))
+    row.append(el('span', null, parts.join(' · ')))
+    box.append(row)
   }
 }
 

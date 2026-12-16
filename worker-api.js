@@ -3,7 +3,11 @@
 // Self-contained, dependency-free ES module. Export:
 //   handleApi(request, env) -> Promise<Response|null>
 // Handles:
-//   POST /api/analyse   {url} -> AnalysisResult | {errorAr}
+//   POST /api/analyse   {url} -> AnalysisResult | {errorAr, diagnostic}
+//   Phase 5A: Platform Health Monitor + Smart Download Diagnostics
+//   are fed by real analyse/download outcomes (see DIAGNOSTICS /
+//   deriveHealthState); admin stats carry health, state history and
+//   the sanitized diagnostic log. No synthetic platform probing.
 //   GET  /api/download  ?u=<media url>&name=<filename>&platform=<id>
 //   GET  /api/latest-app -> 302 to the newest GitHub release APK
 //   GET  /api/content    -> admin-dashboard content overrides ({} = defaults)
@@ -108,14 +112,19 @@ const PLATFORM_REFERER = {
 }
 
 class ApiError extends Error {
-  constructor(status, errorAr, headers) {
+  constructor(status, errorAr, headers, diagCode) {
     super(errorAr)
     this.status = status
     this.errorAr = errorAr
     this.headers = headers || null
+    // Phase 5A: optional explicit Smart Diagnostics code (see
+    // DIAGNOSTICS below). When absent, diagnoseError() classifies from
+    // status + message, so older throw sites keep working unchanged.
+    this.diagCode = diagCode || null
   }
 }
-const err = (status, ar, headers) => new ApiError(status, ar, headers)
+const err = (status, ar, headers, diagCode) =>
+  new ApiError(status, ar, headers, diagCode)
 
 // ---------------------------------------------------------------- helpers
 
@@ -275,10 +284,14 @@ async function readCappedText(response, cap = PAGE_CAP_BYTES, deadlineMs = FETCH
     for (;;) {
       const remaining = deadline - Date.now()
       if (remaining <= 0) { try { await reader.cancel() } catch { /* ignore */ } break }
+      let timer
       const { done, value } = await Promise.race([
         reader.read(),
-        new Promise((resolve) => setTimeout(() => resolve({ done: true, value: undefined, timedOut: true }), remaining)),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve({ done: true, value: undefined, timedOut: true }), remaining)
+        }),
       ])
+      clearTimeout(timer)
       if (done) break
       total += value.byteLength
       if (total > cap) {
@@ -335,7 +348,7 @@ async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes,
     } catch {
       clearTimeout(timer)
       if (soft) return null
-      throw err(502, 'تعذر الاتصال بالمنصة. جرّب مرة تانية بعد شوية.')
+      throw err(502, 'تعذر الاتصال بالمنصة. جرّب مرة تانية بعد شوية.', null, 'timeout')
     }
     clearTimeout(timer)
     for (const c of collectCookies(response.headers)) {
@@ -361,7 +374,7 @@ async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes,
     return { status: response.status, headers: response.headers, finalUrl: url.toString(), text, cookies }
   }
   if (soft) return null
-  throw err(502, 'الرابط بيحوّل كتير ومش قادر أوصل للمحتوى.')
+  throw err(502, 'الرابط بيحوّل كتير ومش قادر أوصل للمحتوى.', null, 'extraction_failed')
 }
 
 const pageHeaders = (ua) => ({
@@ -550,7 +563,7 @@ async function extractInstagram(url) {
         (page.text.includes('video_versions') || page.text.includes('image_versions2'))) break
   }
   if (!page || page.status >= 400) {
-    throw err(502, 'تعذر فتح رابط إنستجرام. ممكن يكون المحتوى خاص أو اتحذف.')
+    throw err(502, 'تعذر فتح رابط إنستجرام. ممكن يكون المحتوى خاص أو اتحذف.', null, 'content_private')
   }
   const html = page.text
   const items = metaPlatformItems(html)
@@ -561,7 +574,7 @@ async function extractInstagram(url) {
       variants: [{ label: 'فيديو', url: ogVideo }] })
   }
   if (!items.length) {
-    throw err(422, 'المحتوى ده مش متاح علنًا من غير تسجيل دخول (حساب خاص أو ستوري أو محذوف). جرّب رابط منشور أو ريلز عام.')
+    throw err(422, 'المحتوى ده مش متاح علنًا من غير تسجيل دخول (حساب خاص أو ستوري أو محذوف). جرّب رابط منشور أو ريلز عام.', null, 'authentication_required')
   }
   if (!items[0].thumbnailUrl && ogImage) items[0].thumbnailUrl = ogImage
   const username = html.match(/"username"\s*:\s*"([^"]+)"/)?.[1]
@@ -581,7 +594,7 @@ async function extractThreads(url) {
         (page.text.includes('video_versions') || page.text.includes('image_versions2'))) break
   }
   if (!page || page.status >= 400) {
-    throw err(502, 'تعذر فتح رابط ثريدز. ممكن يكون المنشور خاص أو اتحذف.')
+    throw err(502, 'تعذر فتح رابط ثريدز. ممكن يكون المنشور خاص أو اتحذف.', null, 'content_private')
   }
   const html = page.text
   const finalUrl = page.finalUrl
@@ -593,7 +606,7 @@ async function extractThreads(url) {
   }
   const items = metaPlatformItems(html, anchor)
   if (!items.length) {
-    throw err(422, 'تعذر استخراج وسائط منشور ثريدز ده. تأكد إنه عام وفيه فيديو أو صورة، وجرّب تاني.')
+    throw err(422, 'تعذر استخراج وسائط منشور ثريدز ده. تأكد إنه عام وفيه فيديو أو صورة، وجرّب تاني.', null, 'extraction_failed')
   }
   const ogImage = httpsOnly(meta(html, 'og:image'))
   if (!items[0].thumbnailUrl && ogImage) items[0].thumbnailUrl = ogImage
@@ -710,7 +723,7 @@ async function extractFacebook(url) {
    if (bestScore >= 4) break
   }
   if (!page) {
-    throw err(502, 'تعذر فتح رابط فيسبوك. ممكن يكون المحتوى خاص أو اتحذف.')
+    throw err(502, 'تعذر فتح رابط فيسبوك. ممكن يكون المحتوى خاص أو اتحذف.', null, 'content_private')
   }
   const html = page.text
   const title = meta(html, 'og:title')
@@ -771,7 +784,7 @@ async function extractFacebook(url) {
       { id: '0', position: 0, isVideo: false, thumbnailUrl: ogImage,
         variants: [{ label: 'صورة', url: ogImage }] }] }
   }
-  throw err(422, 'تعذر استخراج وسائط من رابط فيسبوك ده. ممكن يكون المحتوى خاص أو داخل جروب مغلق، أو فيسبوك حاجب خادم الموقع مؤقتًا رغم إن المنشور عام. جرّب مرة تانية أو استخدم التطبيق.')
+  throw err(422, 'تعذر استخراج وسائط من رابط فيسبوك ده. ممكن يكون المحتوى خاص أو داخل جروب مغلق، أو فيسبوك حاجب خادم الموقع مؤقتًا رغم إن المنشور عام. جرّب مرة تانية أو استخدم التطبيق.', null, 'platform_refused')
 }
 
 // ------------------------------------------------------------------------- X
@@ -793,7 +806,7 @@ async function extractX(rawUrl) {
     pageFallback = await safeFetch(url, {
       headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
     tweetId = pageFallback?.finalUrl.match(/\/status(?:es)?\/(\d+)/)?.[1]
-    if (!tweetId) throw err(400, 'الرابط المدخل مش رابط منشور إكس صالح.')
+    if (!tweetId) throw err(400, 'الرابط المدخل مش رابط منشور إكس صالح.', null, 'invalid_link')
   }
   // 1) Syndication API (public embed endpoint, no login).
   for (const token of [syndicationToken(tweetId), 'a', 'x']) {
@@ -881,7 +894,7 @@ async function extractX(rawUrl) {
         }) }
     }
   }
-  throw err(422, 'تعذر استخراج وسائط من منشور إكس ده. تأكد إنه عام ومش محذوف وفيه فيديو أو صورة.')
+  throw err(422, 'تعذر استخراج وسائط من منشور إكس ده. تأكد إنه عام ومش محذوف وفيه فيديو أو صورة.', null, 'extraction_failed')
 }
 
 // ----------------------------------------------------------------- Pinterest
@@ -1039,14 +1052,15 @@ async function extractPinterest(url) {
       headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
   }
   if (!page || page.status >= 400) {
-    throw err(502, 'تعذر فتح رابط بينترست. ممكن يكون الـ Pin خاص أو اتحذف، أو بينترست حاجبة الطلب مؤقتًا.')
+    throw err(502, 'تعذر فتح رابط بينترست. ممكن يكون الـ Pin خاص أو اتحذف، أو بينترست حاجبة الطلب مؤقتًا.', null, 'platform_refused')
   }
   const parsed = parsePinterestPage(page.text)
   if (parsed) return parsed
   const gated = /auth_gate|\/(login|signup)\//.test(page.finalUrl || '')
   throw err(422, gated
     ? 'بينترست حاجبة خادم الموقع عن الـ Pin ده مؤقتًا رغم إنه عام. جرّب مرة تانية بعد شوية أو استخدم التطبيق.'
-    : 'تعذر استخراج وسائط من الـ Pin ده. تأكد إنه عام ومتاح وجرّب تاني.')
+    : 'تعذر استخراج وسائط من الـ Pin ده. تأكد إنه عام ومتاح وجرّب تاني.',
+    null, gated ? 'authentication_required' : 'extraction_failed')
 }
 
 // -------------------------------------------------------------------- TikTok
@@ -1085,7 +1099,7 @@ async function extractTikTok(url) {
     headers: { ...pageHeaders(UA_MOBILE), Referer: 'https://www.tiktok.com/' },
     suffixes: ALL_PLATFORM_HOSTS, soft: true })
   if (!page || page.status >= 400) {
-    throw err(502, 'تعذر فتح رابط تيك توك. ممكن يكون الفيديو خاص أو اتحذف.')
+    throw err(502, 'تعذر فتح رابط تيك توك. ممكن يكون الفيديو خاص أو اتحذف.', null, 'content_private')
   }
   const item = parseTikTokItem(page.text)
   const author = item.author?.uniqueId ? '@' + item.author.uniqueId : undefined
@@ -1130,7 +1144,7 @@ async function extractTikTok(url) {
   pushVariant(video.playAddrH264, 'H.264')
   const finalVariants = dedupeVariants(variants)
   if (!finalVariants.length) {
-    throw err(422, 'تعذر استخراج رابط فيديو تيك توك ده. تأكد إنه عام وجرّب تاني.')
+    throw err(422, 'تعذر استخراج رابط فيديو تيك توك ده. تأكد إنه عام وجرّب تاني.', null, 'extraction_failed')
   }
   return {
     platform: 'tiktok', title, account: author, durationSeconds: duration,
@@ -1166,7 +1180,7 @@ function youtubeId(url) {
 async function extractYouTube(url) {
   const videoId = youtubeId(url)
   if (!videoId || !/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
-    throw err(400, 'الرابط المدخل مش رابط فيديو يوتيوب صالح.')
+    throw err(400, 'الرابط المدخل مش رابط فيديو يوتيوب صالح.', null, 'invalid_link')
   }
   // Datacenter egress IPs are flagged intermittently: the same public
   // video can hit the LOGIN_REQUIRED bot wall on one request and pass
@@ -1193,7 +1207,9 @@ async function extractYouTube(url) {
     ? 'يوتيوب حاجب خادم الموقع مؤقتًا (فحص تسجيل دخول على مراكز البيانات) رغم إن الفيديو عام. جرّب مرة تانية بعد شوية أو استخدم التطبيق.'
     : restricted
       ? 'الفيديو ده خاص أو مقيّد بالعمر أو غير متاح علنًا من غير تسجيل دخول. جرّب فيديو عام تاني أو استخدم التطبيق.'
-      : 'تعذر استخراج روابط فيديو يوتيوب ده حاليًا. جرّب مرة تانية أو استخدم التطبيق.')
+      : 'تعذر استخراج روابط فيديو يوتيوب ده حاليًا. جرّب مرة تانية أو استخدم التطبيق.',
+    null, botWall ? 'authentication_required'
+      : restricted ? 'content_private' : 'extraction_failed')
 }
 
 async function tryYouTubeOnce(videoId, round = 0) {
@@ -1291,7 +1307,7 @@ async function tryYouTubeOnce(videoId, round = 0) {
 async function extractSnapchat(url) {
   const page = await safeFetch(url, {
     headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
-  if (!page) throw err(502, 'تعذر الاتصال بسناب شات. تأكد من الاتصال وجرّب تاني.')
+  if (!page) throw err(502, 'تعذر الاتصال بسناب شات. تأكد من الاتصال وجرّب تاني.', null, 'timeout')
   // Snapchat's payload is escaped JSON inside the flight data
   // (\"rawSnapId\":\"...\"), so unescape quotes before matching.
   const html = unescapeHtml(page.text).replace(/\\"/g, '"')
@@ -1299,17 +1315,17 @@ async function extractSnapchat(url) {
     url.match(/\/spotlight\/([A-Za-z0-9_-]+)/)?.[1]
   if (spotlightId) {
     if (html.includes('data-resolved="unavailable"')) {
-      throw err(422, 'فيديو Spotlight ده مش متاح علنًا — ممكن يكون اتحذف أو بقى خاص. جرّب رابط Spotlight عام تاني.')
+      throw err(422, 'فيديو Spotlight ده مش متاح علنًا — ممكن يكون اتحذف أو بقى خاص. جرّب رابط Spotlight عام تاني.', null, 'content_deleted')
     }
     const idx = html.indexOf(`"rawSnapId":"${spotlightId}"`)
     if (idx < 0) {
-      throw err(422, 'فيديو Spotlight ده مش متاح علنًا من غير تسجيل دخول. جرّب رابط Spotlight عام تاني.')
+      throw err(422, 'فيديو Spotlight ده مش متاح علنًا من غير تسجيل دخول. جرّب رابط Spotlight عام تاني.', null, 'authentication_required')
     }
     const window_ = html.slice(Math.max(0, idx - 300), idx + 4000)
     const field = (name) => window_.match(new RegExp(`"${name}"\\s*:\\s*"([^"]*)"`))?.[1]
     const videoUrl = httpsOnly(field('videoUrl'))
     if (!videoUrl) {
-      throw err(422, 'فيديو Spotlight ده مش متاح علنًا من غير تسجيل دخول (سناب شات مخبي رابط الفيديو). جرّب رابط تاني أو استخدم التطبيق.')
+      throw err(422, 'فيديو Spotlight ده مش متاح علنًا من غير تسجيل دخول (سناب شات مخبي رابط الفيديو). جرّب رابط تاني أو استخدم التطبيق.', null, 'authentication_required')
     }
     const username = field('postingUsername')
     return {
@@ -1335,7 +1351,8 @@ async function extractSnapchat(url) {
   if (!ordered.length) {
     throw err(422, page.status === 404
       ? 'رابط سناب شات ده مش متاح علنًا من غير تسجيل دخول (القصص خاصة بأصحابها). جرّب رابط Spotlight أو بروفايل عام.'
-      : 'تعذر استخراج وسائط من سناب شات. تأكد إن المحتوى عام وجرّب رابط Spotlight أو بروفايل عام.')
+      : 'تعذر استخراج وسائط من سناب شات. تأكد إن المحتوى عام وجرّب رابط Spotlight أو بروفايل عام.',
+      null, page.status === 404 ? 'unsupported_content' : 'extraction_failed')
   }
   const username = html.match(/data-testid="user-profile-handle"[^>]*>([^<]+)</)?.[1]?.trim() ||
     page.finalUrl.match(/\/@([^/]+)/)?.[1] || page.finalUrl.match(/\/add\/([^/]+)/)?.[1]
@@ -1419,11 +1436,21 @@ async function signAnalysisResult(env, result) {
 // SEC-W02 actual streaming cap: counts real bytes delivered, aborts the
 // upstream fetch past the cap / overall deadline / inactivity limit,
 // bounded memory (chunk-at-a-time, no buffering of the whole file).
-function cappedDownloadStream(upstreamBody, controller, { maxBytes, deadlineMs, inactivityMs }) {
+function cappedDownloadStream(upstreamBody, controller,
+  { maxBytes, deadlineMs, inactivityMs, onError }) {
   const reader = upstreamBody.getReader()
   let delivered = 0
+  let errorReported = false
   const startedAt = Date.now()
   let lastChunkAt = startedAt
+  // Phase 5A: report a mid-stream transfer failure exactly once (never
+  // on downstream cancel) so health/diagnostics see it. The callback
+  // receives only a fixed code + elapsed ms — no URL or file data.
+  const reportError = (code) => {
+    if (errorReported || typeof onError !== 'function') return
+    errorReported = true
+    try { onError(code, Date.now() - startedAt) } catch { /* ignore */ }
+  }
   const stopUpstream = async () => {
     try { controller.abort() } catch { /* ignore */ }
     try { await reader.cancel() } catch { /* ignore */ }
@@ -1434,7 +1461,7 @@ function cappedDownloadStream(upstreamBody, controller, { maxBytes, deadlineMs, 
       const wait = Math.min(
         deadlineMs - (now - startedAt),
         inactivityMs - (now - lastChunkAt))
-      if (wait <= 0) { await stopUpstream(); out.error(new Error('download stream timeout')); return }
+      if (wait <= 0) { reportError('timeout'); await stopUpstream(); out.error(new Error('download stream timeout')); return }
       let timer
       try {
         const { done, value } = await Promise.race([
@@ -1446,6 +1473,7 @@ function cappedDownloadStream(upstreamBody, controller, { maxBytes, deadlineMs, 
         delivered += value.byteLength
         lastChunkAt = Date.now()
         if (delivered > maxBytes) {
+          reportError('storage')
           await stopUpstream()
           out.error(new Error('download exceeds size cap'))
           return
@@ -1453,6 +1481,7 @@ function cappedDownloadStream(upstreamBody, controller, { maxBytes, deadlineMs, 
         out.enqueue(value)
       } catch (e) {
         clearTimeout(timer)
+        reportError(/timeout/.test(e?.message || '') ? 'timeout' : 'transfer_failed')
         await stopUpstream()
         out.error(e)
       }
@@ -1461,7 +1490,7 @@ function cappedDownloadStream(upstreamBody, controller, { maxBytes, deadlineMs, 
   })
 }
 
-async function handleDownload(request, env) {
+async function handleDownload(request, env, ctx, countDownload) {
   const params = new URL(request.url).searchParams
   const target = params.get('u') || ''
   const platform = (params.get('platform') || '').toLowerCase()
@@ -1532,7 +1561,7 @@ async function handleDownload(request, env) {
     const location = response.headers.get('location')
     if ([301, 302, 303, 307, 308].includes(response.status) && location) {
       try { await response.body?.cancel() } catch { /* ignore */ }
-      if (hop === MAX_REDIRECTS) throw err(502, 'رابط الوسائط بيحوّل كتير.')
+      if (hop === MAX_REDIRECTS) throw err(502, 'رابط الوسائط بيحوّل كتير.', null, 'transfer_failed')
       url = validateFetchUrl(new URL(location, url).toString(), CDN_SUFFIXES,
         'رابط التحميل حوّل لمكان غير معروف، فمش هقدر أنزّله.')
       continue
@@ -1545,13 +1574,15 @@ async function handleDownload(request, env) {
     try { await response?.body?.cancel() } catch { /* ignore */ }
     throw err(502, response?.status === 403 || response?.status === 410
       ? 'رابط الوسائط انتهى أو المنصة رفضته. حلّل الرابط من جديد وجرّب التحميل فورًا.'
-      : 'تعذر تحميل الملف من المنصة. حلّل الرابط من جديد وجرّب تاني.')
+      : 'تعذر تحميل الملف من المنصة. حلّل الرابط من جديد وجرّب تاني.',
+      null, response?.status === 403 || response?.status === 410
+        ? 'platform_refused' : 'transfer_failed')
   }
   const contentType = response.headers.get('content-type') || ''
   if (!/^(video|image|audio)\//.test(contentType) &&
       !contentType.startsWith('application/octet-stream')) {
     try { await response.body?.cancel() } catch { /* ignore */ }
-    throw err(502, 'المنصة رجّعت محتوى مش ملف وسائط، فمش هنزّله.')
+    throw err(502, 'المنصة رجّعت محتوى مش ملف وسائط، فمش هنزّله.', null, 'transfer_failed')
   }
   const contentRange = response.headers.get('content-range')
   const totalFromRange = contentRange?.match(/\/(\d+)$/)?.[1]
@@ -1560,7 +1591,7 @@ async function handleDownload(request, env) {
     DOWNLOAD_MAX_BYTES, 1024, DOWNLOAD_MAX_BYTES)
   if (declared > maxBytes) {
     try { await response.body?.cancel() } catch { /* ignore */ }
-    throw err(413, 'الملف أكبر من الحد المسموح للتحميل من الموقع (500MB). استخدم التطبيق للملفات الكبيرة.')
+    throw err(413, 'الملف أكبر من الحد المسموح للتحميل من الموقع (500MB). استخدم التطبيق للملفات الكبيرة.', null, 'storage')
   }
   const filename = sanitiseFilename(params.get('name'), contentType)
   const out = new Headers()
@@ -1584,6 +1615,13 @@ async function handleDownload(request, env) {
           DOWNLOAD_DEADLINE_MS, 100, DOWNLOAD_DEADLINE_MS),
         inactivityMs: envInt(env, 'VIDOZA_DOWNLOAD_INACTIVITY_MS',
           DOWNLOAD_INACTIVITY_MS, 100, DOWNLOAD_INACTIVITY_MS),
+        // Mid-stream failure: health + diagnostic log only; the daily
+        // download counter already counted this download's start, so
+        // it must not be counted twice (countDaily: false).
+        onError: countDownload
+          ? (code, elapsedMs) => recordStat(env, ctx, platform, 'download',
+              false, code, 'web', { latencyMs: elapsedMs, countDaily: false })
+          : undefined,
       })
     : null
   return new Response(body, { status: response.status, headers: out })
@@ -2299,6 +2337,31 @@ async function migrateStatsSource(db) {
   }
 }
 
+/** Phase 5A migration: add Reliability Engine columns to an existing
+ *  platform_status table (additive only, no data loss). No-op on a
+ *  fresh database, whose CREATE TABLE already carries the columns. */
+async function migrateHealthColumns(db) {
+  const { results } = await db.prepare('PRAGMA table_info(platform_status)').all()
+  const have = new Set((results || []).map((c) => c.name))
+  const wanted = {
+    health_state: 'TEXT', health_since: 'INTEGER',
+    last_latency_ms: 'INTEGER',
+    latency_sum_ms: 'INTEGER NOT NULL DEFAULT 0',
+    latency_count: 'INTEGER NOT NULL DEFAULT 0',
+    success_count: 'INTEGER NOT NULL DEFAULT 0',
+    failure_count: 'INTEGER NOT NULL DEFAULT 0',
+    fault_streak: 'INTEGER NOT NULL DEFAULT 0',
+    unsupported_streak: 'INTEGER NOT NULL DEFAULT 0',
+    last_error_code: 'TEXT',
+  }
+  for (const [name, type] of Object.entries(wanted)) {
+    if (!have.has(name)) {
+      await db.prepare(
+        `ALTER TABLE platform_status ADD COLUMN ${name} ${type}`).run()
+    }
+  }
+}
+
 function ensureSchema(db) {
   if (!schemaReady) {
     schemaReady = (async () => {
@@ -2325,7 +2388,33 @@ function ensureSchema(db) {
         'last_success_at INTEGER, last_failure_at INTEGER, ' +
         'last_failure_reason TEXT, last_event_at INTEGER, ' +
         'consecutive_failures INTEGER NOT NULL DEFAULT 0, ' +
+        // Phase 5A Reliability Engine (additive; existing rows keep
+        // working and the new counters simply start from zero):
+        'health_state TEXT, health_since INTEGER, ' +
+        'last_latency_ms INTEGER, latency_sum_ms INTEGER NOT NULL DEFAULT 0, ' +
+        'latency_count INTEGER NOT NULL DEFAULT 0, ' +
+        'success_count INTEGER NOT NULL DEFAULT 0, ' +
+        'failure_count INTEGER NOT NULL DEFAULT 0, ' +
+        'fault_streak INTEGER NOT NULL DEFAULT 0, ' +
+        'unsupported_streak INTEGER NOT NULL DEFAULT 0, last_error_code TEXT, ' +
         'PRIMARY KEY (platform, source))').run()
+      // Phase 5A: health-state change history (aggregate only).
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS platform_health_history (' +
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, ' +
+        "source TEXT NOT NULL DEFAULT 'web', " +
+        'from_state TEXT, to_state TEXT NOT NULL, at INTEGER NOT NULL, ' +
+        'error_code TEXT)').run()
+      // Phase 5A: separate technical diagnostic log. Fixed fields only
+      // (platform/source/kind/code/http status/latency) — never URLs,
+      // filenames, IPs, cookies or any visitor data.
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS diagnostic_logs (' +
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, ' +
+        'platform TEXT NOT NULL, ' +
+        "source TEXT NOT NULL DEFAULT 'web', " +
+        'kind TEXT NOT NULL, code TEXT NOT NULL, http_status INTEGER, ' +
+        'latency_ms INTEGER)').run()
       // In-dashboard failure alerts (aggregate platform state only).
       await db.prepare(
         'CREATE TABLE IF NOT EXISTS alerts (' +
@@ -2351,6 +2440,7 @@ function ensureSchema(db) {
         'device_model TEXT NOT NULL, exception_class TEXT NOT NULL, ' +
         'message TEXT NOT NULL, frames TEXT NOT NULL, client_ts INTEGER)').run()
       await migrateStatsSource(db)
+      await migrateHealthColumns(db)
     })().catch((e) => { schemaReady = null; throw e })
   }
   return schemaReady
@@ -2869,25 +2959,200 @@ function publicAppAnnouncement(ann) {
 // in the dashboard. Daily rows older than 180 days are pruned.
 
 const STATS_PLATFORMS = Object.keys(PLATFORM_HOSTS)
+
+// ------------------------------------------- Phase 5A Reliability Engine
+// Platform Health Monitor + Smart Download Diagnostics, fed ONLY by
+// real analyse/download outcomes (no synthetic probing of external
+// services, no extra load on platforms). Each platform+source is
+// tracked independently: one platform failing never affects another,
+// and recording is fire-and-forget so it never breaks a user response.
+//
+// Health states: operational | degraded | unavailable |
+// authentication_required | unsupported_content | unknown.
+// Thresholds are deliberately forgiving — a single bad link must not
+// mark an engine down:
+//   * content-specific failures (invalid link, private/deleted
+//     content, unsupported content, quality unavailable, oversized
+//     file) are recorded and diagnosed, but they are NOT platform
+//     faults: they never raise the fault streak and never degrade
+//     health on their own;
+//   * 1-2 consecutive platform faults  -> degraded (not unavailable);
+//   * >=3 consecutive platform faults  -> unavailable, unless the
+//     dominant cause is an auth/login wall -> authentication_required;
+//   * repeated unsupported-content outcomes (>=3 in a row with no
+//     success in between) -> unsupported_content;
+//   * a success resets the streaks and returns to operational,
+//     unless the recent success rate / average latency is poor
+//     enough (>=10 samples) to stay degraded;
+//   * no recorded events yet -> unknown.
+
+const HEALTH_STATES = ['operational', 'degraded', 'unavailable',
+  'authentication_required', 'unsupported_content', 'unknown']
+const HEALTH_LABELS_AR = {
+  operational: 'شغالة',
+  degraded: 'أداء متدهور',
+  unavailable: 'غير متاحة حاليًا',
+  authentication_required: 'محتاجة تسجيل دخول / المنصة حاجبة',
+  unsupported_content: 'محتوى غير مدعوم',
+  unknown: 'لسه مفيش بيانات',
+}
+const HEALTH_UNAVAILABLE_STREAK = 3
+const HEALTH_UNSUPPORTED_STREAK = 3
+const HEALTH_DEGRADED_MIN_SAMPLES = 10
+const HEALTH_DEGRADED_RATE = 70 // % success below this (with samples) = degraded
+const HEALTH_DEGRADED_LATENCY_MS = 8000
+
+// Smart Download Diagnostics taxonomy. `fault: true` means the failure
+// counts against platform health; content-specific causes do not.
+// Every code carries a clear Arabic label + a suggested next step for
+// the user. Technical detail goes to diagnostic_logs (fixed fields
+// only, no URLs or visitor data).
+const DIAGNOSTICS = {
+  invalid_link: {
+    labelAr: 'رابط غير صالح', fault: false, retryable: false,
+    suggestionAr: 'تأكد إنك نسخت الرابط كامل من المنصة نفسها، والصقه زي ما هو من غير تعديل.',
+  },
+  content_deleted: {
+    labelAr: 'المحتوى محذوف أو منتهي', fault: false, retryable: false,
+    suggestionAr: 'المحتوى ده غالبًا اتحذف أو انتهى. جرّب رابط محتوى تاني لسه موجود.',
+  },
+  content_private: {
+    labelAr: 'المحتوى خاص', fault: false, retryable: false,
+    suggestionAr: 'المحتوى ده خاص أو مقيّد. جرّب رابط منشور أو فيديو عام.',
+  },
+  authentication_required: {
+    labelAr: 'المنصة طالبة تسجيل دخول / حاجبة الخادم', fault: true, retryable: true,
+    suggestionAr: 'المنصة حاجبة خادم الموقع مؤقتًا رغم إن المحتوى ممكن يكون عام. جرّب مرة تانية بعد شوية، أو استخدم تطبيق Vidoza.',
+  },
+  platform_refused: {
+    labelAr: 'المنصة رفضت الطلب', fault: true, retryable: true,
+    suggestionAr: 'المنصة رفضت الطلب المرة دي. حلّل الرابط من جديد وجرّب فورًا، أو استخدم التطبيق.',
+  },
+  extraction_failed: {
+    labelAr: 'فشل استخراج الوسائط', fault: true, retryable: true,
+    suggestionAr: 'تأكد إن الرابط عام وفيه فيديو أو صورة، وجرّب مرة تانية. لو اتكررت، جرّب رابط تاني من نفس المنصة.',
+  },
+  timeout: {
+    labelAr: 'مهلة الاتصال انتهت', fault: true, retryable: true,
+    suggestionAr: 'المنصة اتأخرت في الرد. استنى شوية وجرّب تاني، وتأكد من اتصالك بالإنترنت.',
+  },
+  transfer_failed: {
+    labelAr: 'فشل نقل الملف', fault: true, retryable: true,
+    suggestionAr: 'نقل الملف وقف قبل ما يخلص. حلّل الرابط من جديد وجرّب التحميل فورًا، ويفضل على اتصال ثابت.',
+  },
+  quality_unavailable: {
+    labelAr: 'الجودة المطلوبة غير متاحة', fault: false, retryable: true,
+    suggestionAr: 'الجودة دي مش متاحة للمحتوى ده من المصدر. اختر جودة تانية من الجودات المعروضة.',
+  },
+  storage: {
+    labelAr: 'حجم/تخزين', fault: false, retryable: false,
+    suggestionAr: 'الملف أكبر من حد التحميل من الموقع (500MB) أو مفيش مساحة كفاية. استخدم تطبيق Vidoza للملفات الكبيرة وحرّر مساحة على جهازك.',
+  },
+  unsupported_content: {
+    labelAr: 'نوع محتوى غير مدعوم', fault: false, retryable: false,
+    suggestionAr: 'نوع المحتوى ده مش مدعوم للتنزيل. جرّب رابط منشور أو فيديو أو صورة عامة.',
+  },
+  try_another_link: {
+    labelAr: 'جرّب رابط آخر', fault: false, retryable: true,
+    suggestionAr: 'ملقيناش وسائط قابلة للتحميل في الرابط ده. جرّب رابط تاني فيه فيديو أو صورة.',
+  },
+  rate_limit: {
+    labelAr: 'حد الطلبات المؤقت', fault: false, retryable: true,
+    suggestionAr: 'طلبات كتير في وقت قصير. استنى دقيقة وجرّب تاني.',
+  },
+  other: {
+    labelAr: 'سبب آخر', fault: true, retryable: true,
+    suggestionAr: 'جرّب مرة تانية بعد شوية، ولو اتكررت جرّب رابط تاني أو استخدم التطبيق.',
+  },
+}
+
+// Legacy failure categories (rows recorded before Phase 5A) mapped to
+// the new taxonomy so old platform_status/alerts rows still render.
+const LEGACY_FAILURE_CODES = {
+  blocked_login: 'authentication_required',
+  unavailable: 'content_private',
+  no_media: 'try_another_link',
+  too_large: 'storage',
+  network: 'timeout',
+}
 const FAILURE_LABELS = {
+  ...Object.fromEntries(Object.entries(DIAGNOSTICS).map(([k, v]) => [k, v.labelAr])),
   blocked_login: 'المنصة حاجبة الخادم أو طالبة تسجيل دخول',
   unavailable: 'المحتوى خاص أو محذوف أو منتهي',
   no_media: 'مفيش وسائط قابلة للتحميل في الرابط',
-  rate_limit: 'حد الطلبات المؤقت',
   too_large: 'الملف أكبر من حد الموقع (500MB)',
   network: 'مشكلة شبكة أو مهلة عند المنصة',
-  other: 'سبب آخر',
 }
 
-function failureCategory(e) {
-  const msg = (e && e.errorAr) || ''
-  if (e && e.status === 429) return 'rate_limit'
-  if (/تسجيل دخول|حاجبة|حجب|محظور|login|blocked/i.test(msg)) return 'blocked_login'
-  if (/500MB|أكبر من الحد/.test(msg)) return 'too_large'
-  if (/ملقيتش وسائط|مفيش وسائط|وسائط قابلة/.test(msg)) return 'no_media'
-  if (/خاص|محذوف|انتهى|غير متاح|مش موجود/.test(msg)) return 'unavailable'
-  if (/مهلة|timeout|شبكة|اتصال/i.test(msg)) return 'network'
+function normaliseDiagCode(code) {
+  if (DIAGNOSTICS[code]) return code
+  if (LEGACY_FAILURE_CODES[code]) return LEGACY_FAILURE_CODES[code]
   return 'other'
+}
+
+/** Classify an analyse/download error into the diagnostics taxonomy.
+ *  Explicit diagCode (set at the throw site) wins; otherwise the HTTP
+ *  status + Arabic message are matched. Pure; never sees the URL. */
+function diagnoseError(e, kind) {
+  let code = e && DIAGNOSTICS[e.diagCode] ? e.diagCode : null
+  const msg = (e && e.errorAr) || ''
+  const status = e && e.status
+  if (!code) {
+    if (status === 429) code = 'rate_limit'
+    else if (status === 413 || /500MB|أكبر من الحد/.test(msg)) code = 'storage'
+    else if (/مش رابط.*صالح|مش صالح أو مش من منصة|المنصة دي مش مدعومة|المنصة مش معروفة|مش من شبكة وسائط/.test(msg)) code = 'invalid_link'
+    else if (/انتهت صلاحيته|مش مصرح/.test(msg)) code = 'platform_refused'
+    else if (/تسجيل دخول|حاجبة|حجب|محظور|login|blocked/i.test(msg)) code = 'authentication_required'
+    else if (/ملقيتش وسائط|مفيش وسائط|وسائط قابلة/.test(msg)) code = 'try_another_link'
+    else if (/اتحذف|محذوف|انتهى|منتهي/.test(msg) && !/خاص/.test(msg)) code = 'content_deleted'
+    else if (/خاص|غير متاح علنًا|مش متاح علنًا|جروب مغلق/.test(msg)) code = 'content_private'
+    else if (/تعذر استخراج/.test(msg)) code = 'extraction_failed'
+    else if (/مهلة|timeout|تعذر الاتصال|شبكة/i.test(msg)) code = 'timeout'
+    else if (/تعذر تحميل الملف|نقل|مش ملف وسائط/.test(msg)) code = 'transfer_failed'
+    else if (kind === 'download') code = 'transfer_failed'
+    else code = 'other'
+  }
+  const d = DIAGNOSTICS[code]
+  return {
+    code, labelAr: d.labelAr, suggestionAr: d.suggestionAr,
+    retryable: d.retryable, platformFault: d.fault,
+  }
+}
+
+function failureCategory(e, kind) {
+  return diagnoseError(e, kind).code
+}
+
+/** Derive the health state from aggregate counters. Pure function so
+ *  thresholds are unit-testable without a database. */
+function deriveHealthState(h) {
+  const total = (h.successCount || 0) + (h.failureCount || 0)
+  if (!total && !h.lastEventAt) return 'unknown'
+  const streak = h.faultStreak || 0
+  if (streak >= HEALTH_UNAVAILABLE_STREAK) {
+    return h.lastErrorCode === 'authentication_required'
+      ? 'authentication_required' : 'unavailable'
+  }
+  // unsupportedStreak resets on success/other outcomes by construction.
+  if ((h.unsupportedStreak || 0) >= HEALTH_UNSUPPORTED_STREAK) {
+    return 'unsupported_content'
+  }
+  if (streak >= 1) {
+    // One or two platform faults in a row: degraded, never unavailable.
+    // A fresh auth wall is surfaced as such once it repeats.
+    if (streak >= 2 && h.lastErrorCode === 'authentication_required') {
+      return 'authentication_required'
+    }
+    return 'degraded'
+  }
+  if (total >= HEALTH_DEGRADED_MIN_SAMPLES) {
+    const rate = ((h.successCount || 0) / total) * 100
+    if (rate < HEALTH_DEGRADED_RATE) return 'degraded'
+    if (h.avgLatencyMs != null && h.avgLatencyMs > HEALTH_DEGRADED_LATENCY_MS) {
+      return 'degraded'
+    }
+  }
+  return 'operational'
 }
 
 function cairoDay(ts) {
@@ -2897,68 +3162,163 @@ function cairoDay(ts) {
 }
 
 const STATS_SOURCES = ['web', 'app']
+const DIAGNOSTIC_LOG_MAX = 500
+const DIAGNOSTIC_LOG_RETENTION_MS = 30 * 86400000
+const HEALTH_HISTORY_RETENTION_MS = 180 * 86400000
 
-function recordStat(env, ctx, platform, kind, ok, category, source = 'web') {
+/** Record one real analyse/download outcome: daily counters, platform
+ *  status + health (latency, success/failure counts, fault streak,
+ *  state + state-change history) and, on failure, a sanitized
+ *  diagnostic log row. Fire-and-forget; returns the promise for tests.
+ *  opts: { latencyMs, httpStatus, countDaily (default true) }.
+ *  A failure here never breaks the user response or other platforms. */
+function recordStat(env, ctx, platform, kind, ok, category, source = 'web', opts = {}) {
   const db = dbOf(env)
-  if (!db || !STATS_PLATFORMS.includes(platform)) return
+  if (!db || !STATS_PLATFORMS.includes(platform)) return Promise.resolve()
   if (!STATS_SOURCES.includes(source)) source = 'web'
   const now = Date.now()
+  const code = ok ? null : normaliseDiagCode(category)
+  const latencyMs = Number.isFinite(opts.latencyMs)
+    ? Math.min(600000, Math.max(0, Math.round(opts.latencyMs))) : null
   const p = (async () => {
     try {
       await ensureSchema(db)
-      const v = {
-        analyses: kind === 'analyse' ? 1 : 0,
-        analyse_ok: kind === 'analyse' && ok ? 1 : 0,
-        analyse_fail: kind === 'analyse' && !ok ? 1 : 0,
-        downloads: kind === 'download' ? 1 : 0,
-        download_ok: kind === 'download' && ok ? 1 : 0,
-        download_fail: kind === 'download' && !ok ? 1 : 0,
+      if (opts.countDaily !== false) {
+        const v = {
+          analyses: kind === 'analyse' ? 1 : 0,
+          analyse_ok: kind === 'analyse' && ok ? 1 : 0,
+          analyse_fail: kind === 'analyse' && !ok ? 1 : 0,
+          downloads: kind === 'download' ? 1 : 0,
+          download_ok: kind === 'download' && ok ? 1 : 0,
+          download_fail: kind === 'download' && !ok ? 1 : 0,
+        }
+        await db.prepare(
+          'INSERT INTO stats_daily (day, platform, source, analyses, analyse_ok,' +
+          ' analyse_fail, downloads, download_ok, download_fail)' +
+          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+          'ON CONFLICT(day, platform, source) DO UPDATE SET ' +
+          'analyses = analyses + excluded.analyses, ' +
+          'analyse_ok = analyse_ok + excluded.analyse_ok, ' +
+          'analyse_fail = analyse_fail + excluded.analyse_fail, ' +
+          'downloads = downloads + excluded.downloads, ' +
+          'download_ok = download_ok + excluded.download_ok, ' +
+          'download_fail = download_fail + excluded.download_fail')
+          .bind(cairoDay(now), platform, source, v.analyses, v.analyse_ok,
+            v.analyse_fail, v.downloads, v.download_ok, v.download_fail).run()
       }
+
+      // Health update: read-modify-write of this platform+source row
+      // only (isolated per platform). Content-specific failures do not
+      // raise the fault streak; a success resets both streaks.
+      const prev = await db.prepare(
+        'SELECT last_success_at, last_failure_at, consecutive_failures,' +
+        ' health_state, health_since, latency_sum_ms, latency_count,' +
+        ' success_count, failure_count, fault_streak, unsupported_streak,' +
+        ' last_error_code' +
+        ' FROM platform_status WHERE platform = ? AND source = ?')
+        .bind(platform, source).first()
+      const isFault = !ok && DIAGNOSTICS[code].fault
+      const isUnsupported = !ok &&
+        (code === 'unsupported_content' || code === 'try_another_link')
+      const next = {
+        lastSuccessAt: ok ? now : (prev?.last_success_at || null),
+        lastFailureAt: ok ? (prev?.last_failure_at || null) : now,
+        // consecutive_failures keeps its legacy meaning for alerts,
+        // but only platform faults raise it now: private/deleted/
+        // invalid links must not open a platform alert.
+        consecutiveFailures: ok ? 0
+          : isFault ? (prev?.consecutive_failures || 0) + 1
+          : (prev?.consecutive_failures || 0),
+        latencySum: (prev?.latency_sum_ms || 0) + (latencyMs || 0),
+        latencyCount: (prev?.latency_count || 0) + (latencyMs != null ? 1 : 0),
+        successCount: (prev?.success_count || 0) + (ok ? 1 : 0),
+        failureCount: (prev?.failure_count || 0) + (ok ? 0 : 1),
+        faultStreak: ok ? 0 : isFault ? (prev?.fault_streak || 0) + 1 : (prev?.fault_streak || 0),
+        lastErrorCode: ok ? (prev?.last_error_code || null) : code,
+      }
+      // Unsupported-content streak: grows only on unsupported
+      // outcomes, resets on success or any other outcome.
+      const unsupportedStreak = ok ? 0
+        : isUnsupported
+          ? ((prev?.last_error_code === 'unsupported_content' ||
+              prev?.last_error_code === 'try_another_link') &&
+             (prev?.last_failure_at || 0) > (prev?.last_success_at || 0)
+              ? (prev?.unsupported_streak || 0) + 1 : 1)
+          : 0
+      next.unsupportedStreak = unsupportedStreak
+      const avgLatencyMs = next.latencyCount
+        ? Math.round(next.latencySum / next.latencyCount) : null
+      const state = deriveHealthState({
+        successCount: next.successCount, failureCount: next.failureCount,
+        faultStreak: next.faultStreak, unsupportedStreak,
+        lastErrorCode: next.lastErrorCode, avgLatencyMs,
+        lastSuccessAt: next.lastSuccessAt, lastFailureAt: next.lastFailureAt,
+        lastEventAt: now,
+      })
+      const prevState = prev?.health_state || null
+      const stateSince = state !== prevState ? now : (prev?.health_since || now)
       await db.prepare(
-        'INSERT INTO stats_daily (day, platform, source, analyses, analyse_ok,' +
-        ' analyse_fail, downloads, download_ok, download_fail)' +
-        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
-        'ON CONFLICT(day, platform, source) DO UPDATE SET ' +
-        'analyses = analyses + excluded.analyses, ' +
-        'analyse_ok = analyse_ok + excluded.analyse_ok, ' +
-        'analyse_fail = analyse_fail + excluded.analyse_fail, ' +
-        'downloads = downloads + excluded.downloads, ' +
-        'download_ok = download_ok + excluded.download_ok, ' +
-        'download_fail = download_fail + excluded.download_fail')
-        .bind(cairoDay(now), platform, source, v.analyses, v.analyse_ok,
-          v.analyse_fail, v.downloads, v.download_ok, v.download_fail).run()
-      if (ok) {
+        'INSERT INTO platform_status (platform, source, last_success_at,' +
+        ' last_failure_at, last_failure_reason, last_event_at,' +
+        ' consecutive_failures, health_state, health_since, last_latency_ms,' +
+        ' latency_sum_ms, latency_count, success_count, failure_count,' +
+        ' fault_streak, unsupported_streak, last_error_code)' +
+        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(platform, source) DO UPDATE SET' +
+        ' last_success_at = excluded.last_success_at,' +
+        ' last_failure_at = excluded.last_failure_at,' +
+        ' last_failure_reason = COALESCE(excluded.last_failure_reason, last_failure_reason),' +
+        ' last_event_at = excluded.last_event_at,' +
+        ' consecutive_failures = excluded.consecutive_failures,' +
+        ' health_state = excluded.health_state,' +
+        ' health_since = excluded.health_since,' +
+        ' last_latency_ms = COALESCE(excluded.last_latency_ms, last_latency_ms),' +
+        ' latency_sum_ms = excluded.latency_sum_ms,' +
+        ' latency_count = excluded.latency_count,' +
+        ' success_count = excluded.success_count,' +
+        ' failure_count = excluded.failure_count,' +
+        ' fault_streak = excluded.fault_streak,' +
+        ' unsupported_streak = excluded.unsupported_streak,' +
+        ' last_error_code = excluded.last_error_code')
+        .bind(platform, source, next.lastSuccessAt, next.lastFailureAt,
+          ok ? null : code, now, next.consecutiveFailures, state, stateSince,
+          latencyMs, next.latencySum, next.latencyCount, next.successCount,
+          next.failureCount, next.faultStreak, unsupportedStreak,
+          next.lastErrorCode).run()
+      if (state !== prevState) {
         await db.prepare(
-          'INSERT INTO platform_status (platform, source, last_success_at,' +
-          ' last_failure_at, last_failure_reason, last_event_at, consecutive_failures)' +
-          ' VALUES (?, ?, ?, NULL, NULL, ?, 0) ' +
-          'ON CONFLICT(platform, source) DO UPDATE SET' +
-          ' last_success_at = excluded.last_success_at,' +
-          ' last_event_at = excluded.last_event_at, consecutive_failures = 0')
-          .bind(platform, source, now, now).run()
-      } else {
+          'INSERT INTO platform_health_history (platform, source,' +
+          ' from_state, to_state, at, error_code) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(platform, source, prevState, state, now, code).run()
+      }
+      if (!ok) {
         await db.prepare(
-          'INSERT INTO platform_status (platform, source, last_success_at,' +
-          ' last_failure_at, last_failure_reason, last_event_at, consecutive_failures)' +
-          ' VALUES (?, ?, NULL, ?, ?, ?, 1) ' +
-          'ON CONFLICT(platform, source) DO UPDATE SET' +
-          ' last_failure_at = excluded.last_failure_at,' +
-          ' last_failure_reason = excluded.last_failure_reason,' +
-          ' last_event_at = excluded.last_event_at,' +
-          ' consecutive_failures = consecutive_failures + 1')
-          .bind(platform, source, now,
-            FAILURE_LABELS[category] ? category : 'other', now).run()
+          'INSERT INTO diagnostic_logs (at, platform, source, kind, code,' +
+          ' http_status, latency_ms) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(now, platform, source,
+            kind === 'download' ? 'download' : 'analyse', code,
+            Number.isInteger(opts.httpStatus) ? opts.httpStatus : null,
+            latencyMs).run()
       }
       await evaluatePlatformAlert(db, platform, source)
       if (Math.random() < 0.02) {
         await db.prepare('DELETE FROM stats_daily WHERE day < ?')
           .bind(cairoDay(now - 180 * 86400000)).run()
+        await db.prepare('DELETE FROM platform_health_history WHERE at < ?')
+          .bind(now - HEALTH_HISTORY_RETENTION_MS).run()
+        await db.prepare('DELETE FROM diagnostic_logs WHERE at < ?')
+          .bind(now - DIAGNOSTIC_LOG_RETENTION_MS).run()
+        await db.prepare(
+          'DELETE FROM diagnostic_logs WHERE id NOT IN' +
+          ' (SELECT id FROM diagnostic_logs ORDER BY id DESC LIMIT ?)')
+          .bind(DIAGNOSTIC_LOG_MAX).run()
       }
-    } catch { /* stats must never break the user response */ }
+    } catch { /* stats/health must never break the user response */ }
   })()
   if (ctx && typeof ctx.waitUntil === 'function') {
     try { ctx.waitUntil(p) } catch { /* ignore */ }
   }
+  return p
 }
 
 async function readStats(db, days) {
@@ -2977,7 +3337,18 @@ async function readStats(db, days) {
     .bind(dayList[0]).all()
   const { results: statusRows } = await db.prepare(
     'SELECT platform, source, last_success_at, last_failure_at, last_failure_reason,' +
-    ' last_event_at, consecutive_failures FROM platform_status').all()
+    ' last_event_at, consecutive_failures, health_state, health_since,' +
+    ' last_latency_ms, latency_sum_ms, latency_count, success_count,' +
+    ' failure_count, fault_streak, unsupported_streak, last_error_code' +
+    ' FROM platform_status').all()
+  // Phase 5A admin-only detail: recent state changes + diagnostic log
+  // (fixed technical fields only, no visitor data).
+  const { results: historyRows } = await db.prepare(
+    'SELECT platform, source, from_state, to_state, at, error_code' +
+    ' FROM platform_health_history ORDER BY at DESC, id DESC LIMIT 50').all()
+  const { results: diagRows } = await db.prepare(
+    'SELECT at, platform, source, kind, code, http_status, latency_ms' +
+    ' FROM diagnostic_logs ORDER BY at DESC, id DESC LIMIT 50').all()
 
   const blank = () => ({ analyses: 0, analyseOk: 0, analyseFail: 0,
     downloads: 0, downloadOk: 0, downloadFail: 0 })
@@ -3010,33 +3381,12 @@ async function readStats(db, days) {
       analyseSuccessRate: rate(perPlatform[id].analyseOk, perPlatform[id].analyseFail),
       downloadSuccessRate: rate(perPlatform[id].downloadOk, perPlatform[id].downloadFail),
     }))
-    // Platform status classified the same way. 'all' merges web+app:
-    // latest success/failure across both, failures summed only while
-    // the newest event overall is a failure streak on either source.
+    // Platform health classified the same way. 'all' merges web+app
+    // counters; streaks sum only across sources currently failing.
     const status = STATS_PLATFORMS.map((id) => {
       const mine = (statusRows || []).filter((r) => r.platform === id &&
         (want === 'all' || (r.source === 'app' ? 'app' : 'web') === want))
-      const lastSuccessAt = Math.max(0, ...mine.map((r) => r.last_success_at || 0)) || null
-      const lastFailureAt = Math.max(0, ...mine.map((r) => r.last_failure_at || 0)) || null
-      const lastEventAt = Math.max(0, ...mine.map((r) => r.last_event_at || 0)) || null
-      if (!lastEventAt) {
-        return { id, state: 'unknown', lastSuccessAt: null, lastFailureAt: null,
-          lastFailureReason: null, lastFailureReasonAr: null,
-          lastEventAt: null, consecutiveFailures: 0 }
-      }
-      const failRow = mine.find((r) => (r.last_failure_at || 0) === lastFailureAt)
-      const consecutiveFailures = (lastSuccessAt || 0) >= (lastFailureAt || 0)
-        ? 0
-        : mine.reduce((n, r) => n + ((r.last_failure_at || 0) > (r.last_success_at || 0)
-          ? (r.consecutive_failures || 0) : 0), 0)
-      const state = (lastSuccessAt || 0) >= (lastFailureAt || 0) ? 'ok'
-        : (consecutiveFailures >= 3 ? 'down' : 'warning')
-      return {
-        id, state, lastSuccessAt, lastFailureAt,
-        lastFailureReason: failRow?.last_failure_reason || null,
-        lastFailureReasonAr: FAILURE_LABELS[failRow?.last_failure_reason] || null,
-        lastEventAt, consecutiveFailures,
-      }
+      return healthStatusView(id, mine)
     })
     return {
       totals: { ...totals,
@@ -3052,39 +3402,128 @@ async function readStats(db, days) {
     // Top level stays the combined view for older dashboard builds.
     ...sources.all,
     sources,
+    healthHistory: (historyRows || []).map((r) => ({
+      platform: r.platform, source: r.source === 'app' ? 'app' : 'web',
+      fromState: r.from_state || null, toState: r.to_state,
+      toStateAr: HEALTH_LABELS_AR[r.to_state] || r.to_state,
+      at: r.at, errorCode: r.error_code || null,
+    })),
+    diagnosticLogs: (diagRows || []).map((r) => ({
+      at: r.at, platform: r.platform,
+      source: r.source === 'app' ? 'app' : 'web', kind: r.kind,
+      code: r.code, labelAr: FAILURE_LABELS[r.code] || r.code,
+      httpStatus: r.http_status ?? null, latencyMs: r.latency_ms ?? null,
+    })),
+  }
+}
+
+// Legacy coarse state kept for older dashboard/status-page builds.
+const LEGACY_STATE = {
+  operational: 'ok', degraded: 'warning', unavailable: 'down',
+  authentication_required: 'warning', unsupported_content: 'warning',
+  unknown: 'unknown',
+}
+
+/** Merge platform_status rows (one source, or web+app) into the health
+ *  view the dashboard/public page render. Pre-Phase-5A rows (counters
+ *  still zero) fall back to the old last-success/failure logic. */
+function healthStatusView(id, mine) {
+  const lastSuccessAt = Math.max(0, ...mine.map((r) => r.last_success_at || 0)) || null
+  const lastFailureAt = Math.max(0, ...mine.map((r) => r.last_failure_at || 0)) || null
+  const lastEventAt = Math.max(0, ...mine.map((r) => r.last_event_at || 0)) || null
+  const blankHealth = {
+    id, state: 'unknown', healthState: 'unknown',
+    healthLabelAr: HEALTH_LABELS_AR.unknown, healthSince: null,
+    lastSuccessAt: null, lastFailureAt: null, lastFailureReason: null,
+    lastFailureReasonAr: null, lastErrorCode: null, lastEventAt: null,
+    consecutiveFailures: 0, faultStreak: 0, successCount: 0,
+    failureCount: 0, successRate: null, lastLatencyMs: null,
+    avgLatencyMs: null,
+  }
+  if (!lastEventAt) return blankHealth
+  const failRow = mine.find((r) => (r.last_failure_at || 0) === lastFailureAt)
+  const eventRow = mine.find((r) => (r.last_event_at || 0) === lastEventAt)
+  const successCount = mine.reduce((n, r) => n + (r.success_count || 0), 0)
+  const failureCount = mine.reduce((n, r) => n + (r.failure_count || 0), 0)
+  const latencySum = mine.reduce((n, r) => n + (r.latency_sum_ms || 0), 0)
+  const latencyCount = mine.reduce((n, r) => n + (r.latency_count || 0), 0)
+  const avgLatencyMs = latencyCount ? Math.round(latencySum / latencyCount) : null
+  // Stored streaks reset on success per source, so they are current
+  // by construction — summing them avoids timestamp ties (events in
+  // the same millisecond) flipping the derived state.
+  const consecutiveFailures = mine.reduce(
+    (n, r) => n + (r.consecutive_failures || 0), 0)
+  const faultStreak = mine.reduce((n, r) => n + (r.fault_streak || 0), 0)
+  const unsupportedStreak = mine.reduce(
+    (n, r) => n + (r.unsupported_streak || 0), 0)
+  const lastErrorCode = failRow
+    ? normaliseDiagCode(failRow.last_error_code || failRow.last_failure_reason)
+    : null
+  let healthState
+  if (successCount + failureCount > 0) {
+    healthState = deriveHealthState({
+      successCount, failureCount, faultStreak, unsupportedStreak,
+      lastErrorCode, avgLatencyMs, lastSuccessAt, lastFailureAt, lastEventAt,
+    })
+  } else {
+    // Row predates Phase 5A counters: map the old logic, forgivingly.
+    healthState = (lastSuccessAt || 0) >= (lastFailureAt || 0) ? 'operational'
+      : consecutiveFailures >= HEALTH_UNAVAILABLE_STREAK ? 'unavailable'
+      : 'degraded'
+  }
+  return {
+    id,
+    state: LEGACY_STATE[healthState] || 'unknown',
+    healthState,
+    healthLabelAr: HEALTH_LABELS_AR[healthState] || healthState,
+    healthSince: eventRow?.health_since || null,
+    lastSuccessAt, lastFailureAt,
+    lastFailureReason: failRow?.last_failure_reason || null,
+    lastFailureReasonAr: failRow
+      ? (FAILURE_LABELS[failRow.last_failure_reason] || null) : null,
+    lastErrorCode,
+    lastEventAt, consecutiveFailures, faultStreak,
+    successCount, failureCount,
+    successRate: successCount + failureCount > 0
+      ? Math.round((successCount / (successCount + failureCount)) * 100) : null,
+    lastLatencyMs: eventRow?.last_latency_ms ?? null,
+    avgLatencyMs,
   }
 }
 
 // Public platform status for visitors («حالة المنصات»): aggregate state
-// per platform from platform_status only — state, last success/failure
-// times, failure category label, consecutive failures. No identifiers,
-// no counts of people, nothing about any visitor. Website source is the
-// headline (that is what visitors use); app source included labelled.
+// per platform from platform_status only — health state, last
+// success/failure times, failure category label, success rate. No
+// identifiers, no counts of people, nothing about any visitor.
+// Website source is the headline (that is what visitors use); app
+// source included labelled.
 async function readPublicPlatformStatus(db) {
-  const blank = STATS_PLATFORMS.map((id) => ({
-    id, state: 'unknown', lastSuccessAt: null, lastFailureAt: null,
-    lastFailureReasonAr: null, consecutiveFailures: 0,
-  }))
+  const blank = STATS_PLATFORMS.map((id) => healthStatusView(id, []))
+    .map(({ id, state, healthState, healthLabelAr, lastSuccessAt,
+      lastFailureAt, lastFailureReasonAr, consecutiveFailures, successRate }) => ({
+      id, state, healthState, healthLabelAr, lastSuccessAt, lastFailureAt,
+      lastFailureReasonAr, consecutiveFailures, successRate,
+    }))
   if (!db) return { generatedAt: Date.now(), web: blank, app: blank }
   await ensureSchema(db)
   const { results } = await db.prepare(
     'SELECT platform, source, last_success_at, last_failure_at,' +
-    ' last_failure_reason, consecutive_failures FROM platform_status').all()
+    ' last_failure_reason, last_event_at, consecutive_failures,' +
+    ' health_state, health_since, last_latency_ms, latency_sum_ms,' +
+    ' latency_count, success_count, failure_count, fault_streak,' +
+    ' unsupported_streak, last_error_code FROM platform_status').all()
   const view = (want) => STATS_PLATFORMS.map((id) => {
-    const r = (results || []).find((x) => x.platform === id &&
+    const mine = (results || []).filter((x) => x.platform === id &&
       (x.source === 'app' ? 'app' : 'web') === want)
-    if (!r || (!r.last_success_at && !r.last_failure_at)) {
-      return { id, state: 'unknown', lastSuccessAt: null, lastFailureAt: null,
-        lastFailureReasonAr: null, consecutiveFailures: 0 }
-    }
-    const ok = (r.last_success_at || 0) >= (r.last_failure_at || 0)
+    const h = healthStatusView(id, mine)
+    const ok = h.healthState === 'operational'
     return {
-      id,
-      state: ok ? 'ok' : ((r.consecutive_failures || 0) >= 3 ? 'down' : 'warning'),
-      lastSuccessAt: r.last_success_at || null,
-      lastFailureAt: r.last_failure_at || null,
-      lastFailureReasonAr: ok ? null : (FAILURE_LABELS[r.last_failure_reason] || null),
-      consecutiveFailures: ok ? 0 : (r.consecutive_failures || 0),
+      id, state: h.state, healthState: h.healthState,
+      healthLabelAr: h.healthLabelAr,
+      lastSuccessAt: h.lastSuccessAt, lastFailureAt: h.lastFailureAt,
+      lastFailureReasonAr: ok ? null : h.lastFailureReasonAr,
+      consecutiveFailures: h.consecutiveFailures,
+      successRate: h.successRate,
     }
   })
   return { generatedAt: Date.now(), web: view('web'), app: view('app') }
@@ -3573,9 +4012,7 @@ async function runDiagnostics(request, env, db) {
   await add('platforms', 'حالة المنصات (من الاستخدام الفعلي)', async () => {
     const pub = await readPublicPlatformStatus(db)
     const describe = (rows) => rows.map((r) =>
-      `${PLATFORM_LABELS_AR[r.id] || r.id}: ${
-        r.state === 'ok' ? 'شغالة' : r.state === 'warning' ? 'فيها فشل أخير'
-        : r.state === 'down' ? 'فشل متتالي' : 'لسه مفيش بيانات'}`).join('، ')
+      `${PLATFORM_LABELS_AR[r.id] || r.id}: ${r.healthLabelAr || 'لسه مفيش بيانات'}`).join('، ')
     const bad = [...pub.web, ...pub.app].filter((r) => r.state === 'down').length
     const warn = [...pub.web, ...pub.app].filter((r) => r.state === 'warning').length
     return { status: bad ? 'warn' : 'ok',
@@ -3827,7 +4264,14 @@ async function handleAdmin(request, env, pathname, ctx) {
         typeof ok !== 'boolean') {
       throw err(400, 'بيانات الإحصائية مش سليمة.')
     }
-    if (db) recordStat(env, ctx, platform, kind, ok, ok ? undefined : 'other', 'app')
+    // Phase 5A (optional, backward compatible): the app may also send
+    // latencyMs and a diagnostics errorCode; both are whitelisted/
+    // clamped here and anything else is ignored as before.
+    const appLatency = Number.isFinite(body?.latencyMs)
+      ? Math.min(120000, Math.max(0, Math.round(body.latencyMs))) : undefined
+    const appCode = !ok && DIAGNOSTICS[body?.errorCode] ? body.errorCode : 'other'
+    if (db) recordStat(env, ctx, platform, kind, ok, ok ? undefined : appCode,
+      'app', { latencyMs: appLatency })
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: {
@@ -4359,13 +4803,26 @@ export async function handleApi(request, env, ctx) {
         'الرابط مش صالح أو مش من منصة مدعومة. الصق رابط عام من إحدى المنصات الثمانية.')
       const platform = detectPlatform(url.hostname)
       if (!platform) throw err(400, 'المنصة دي مش مدعومة.')
+      const analyseStartedAt = Date.now()
       try {
         const result = await EXTRACTORS[platform](url.toString())
-        if (!result.items?.length) throw err(422, 'ملقيتش وسائط قابلة للتحميل في الرابط ده.')
-        recordStat(env, ctx, platform, 'analyse', true)
-        return jsonResponse(request, 200, await signAnalysisResult(env, result))
+        if (!result.items?.length) {
+          throw err(422, 'ملقيتش وسائط قابلة للتحميل في الرابط ده.',
+            null, 'try_another_link')
+        }
+        if (!result.items.some((i) => i.variants?.length)) {
+          throw err(422, 'لقينا المحتوى بس مفيش جودة قابلة للتحميل متاحة منه دلوقتي.',
+            null, 'quality_unavailable')
+        }
+        const signed = await signAnalysisResult(env, result)
+        recordStat(env, ctx, platform, 'analyse', true, undefined, 'web',
+          { latencyMs: Date.now() - analyseStartedAt })
+        return jsonResponse(request, 200, signed)
       } catch (e) {
-        recordStat(env, ctx, platform, 'analyse', false, failureCategory(e))
+        recordStat(env, ctx, platform, 'analyse', false,
+          failureCategory(e, 'analyse'), 'web',
+          { latencyMs: Date.now() - analyseStartedAt,
+            httpStatus: e instanceof ApiError ? e.status : 500 })
         throw e
       }
     }
@@ -4389,23 +4846,47 @@ export async function handleApi(request, env, ctx) {
     const countDownload = request.method === 'GET' &&
       dlParams.get('inline') !== '1' && (!dlRange || /^bytes=0-/.test(dlRange))
     const dlPlatform = (dlParams.get('platform') || '').toLowerCase()
+    const downloadStartedAt = Date.now()
     try {
-      const res = await handleDownload(request, env)
-      if (countDownload) recordStat(env, ctx, dlPlatform, 'download', true)
+      const res = await handleDownload(request, env, ctx, countDownload)
+      if (countDownload) {
+        recordStat(env, ctx, dlPlatform, 'download', true, undefined, 'web',
+          { latencyMs: Date.now() - downloadStartedAt })
+      }
       return res
     } catch (e) {
       if (countDownload) {
-        recordStat(env, ctx, dlPlatform, 'download', false, failureCategory(e))
+        recordStat(env, ctx, dlPlatform, 'download', false,
+          failureCategory(e, 'download'), 'web',
+          { latencyMs: Date.now() - downloadStartedAt,
+            httpStatus: e instanceof ApiError ? e.status : 500 })
       }
       throw e
     }
   } catch (e) {
+    // Smart Download Diagnostics: analyse/download errors carry a
+    // structured {code, labelAr, suggestionAr, retryable} alongside
+    // the existing errorAr (unchanged, so older clients keep working).
+    const isMediaPath = pathname === '/api/analyse' || pathname === '/api/download'
+    const kind = pathname === '/api/download' ? 'download' : 'analyse'
     if (e instanceof ApiError) {
-      const res = jsonResponse(request, e.status, { errorAr: e.errorAr })
+      const body = { errorAr: e.errorAr }
+      if (isMediaPath) {
+        const d = diagnoseError(e, kind)
+        body.diagnostic = { code: d.code, labelAr: d.labelAr,
+          suggestionAr: d.suggestionAr, retryable: d.retryable }
+      }
+      const res = jsonResponse(request, e.status, body)
       if (e.headers) for (const [k, v] of Object.entries(e.headers)) res.headers.set(k, v)
       return res
     }
-    return jsonResponse(request, 500, { errorAr: 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.' })
+    const body = { errorAr: 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.' }
+    if (isMediaPath) {
+      const d = diagnoseError(null, kind)
+      body.diagnostic = { code: d.code, labelAr: d.labelAr,
+        suggestionAr: d.suggestionAr, retryable: d.retryable }
+    }
+    return jsonResponse(request, 500, body)
   }
 }
 
@@ -4414,4 +4895,14 @@ export async function handleApi(request, env, ctx) {
 export const __securityTest = {
   signDownloadUrl, verifyDownloadSig, cappedDownloadStream,
   durableRateLimit, clientIp, readCappedText, DOWNLOAD_MAX_BYTES,
+}
+
+// Local Phase 5A reliability-test hooks (pure functions + recorders
+// against a local fake D1; no secrets). Used by
+// tests/reliability-phase5a.test.mjs; harmless in production.
+export const __reliabilityTest = {
+  DIAGNOSTICS, HEALTH_STATES, diagnoseError, deriveHealthState,
+  normaliseDiagCode, recordStat, readStats, readPublicPlatformStatus,
+  healthStatusView, ensureSchema,
+  resetSchemaCache() { schemaReady = null },
 }

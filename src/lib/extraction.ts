@@ -40,10 +40,52 @@ export interface AnalysisResult {
   items: MediaItem[]
 }
 
+/** Phase 5A Smart Download Diagnostics: structured error cause +
+ *  suggested next step from the server (Arabic, user-facing). */
+export interface Diagnostic {
+  code: string
+  labelAr: string
+  suggestionAr: string
+  retryable: boolean
+}
+
 export type AnalyseOutcome =
   | { status: 'ok'; result: AnalysisResult }
   | { status: 'backend-required' }
-  | { status: 'error'; messageAr: string }
+  | { status: 'error'; messageAr: string; diagnostic?: Diagnostic }
+
+function sanitiseDiagnostic(raw: unknown): Diagnostic | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const d = raw as Record<string, unknown>
+  if (typeof d.code !== 'string' || !/^[a-z_]{3,40}$/.test(d.code)) return undefined
+  if (typeof d.labelAr !== 'string' || typeof d.suggestionAr !== 'string') return undefined
+  return {
+    code: d.code,
+    labelAr: d.labelAr.slice(0, 120),
+    suggestionAr: d.suggestionAr.slice(0, 300),
+    retryable: d.retryable === true,
+  }
+}
+
+/** Message + suggested fix, without repeating the suggestion when the
+ *  server message already ends with the same advice. */
+export function formatDiagnostic(messageAr: string, diagnostic?: Diagnostic): string {
+  if (!diagnostic?.suggestionAr) return messageAr
+  if (messageAr.includes(diagnostic.suggestionAr)) return messageAr
+  return `${messageAr} الحل المقترح: ${diagnostic.suggestionAr}`
+}
+
+/** Read a download-proxy error body ({errorAr, diagnostic}) if present. */
+export async function readDownloadDiagnostic(
+  res: Response,
+): Promise<{ messageAr?: string; diagnostic?: Diagnostic }> {
+  const body = (await res.json().catch(() => null)) as
+    { errorAr?: string; diagnostic?: unknown } | null
+  return {
+    messageAr: typeof body?.errorAr === 'string' ? body.errorAr : undefined,
+    diagnostic: sanitiseDiagnostic(body?.diagnostic),
+  }
+}
 
 const API_URL =
   (import.meta.env.VITE_EXTRACTION_API_URL as string | undefined)?.replace(/\/$/, '') ?? ''
@@ -81,10 +123,12 @@ export async function analyse(url: string): Promise<AnalyseOutcome> {
       referrerPolicy: 'no-referrer',
     })
     if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { errorAr?: string } | null
+      const body = (await res.json().catch(() => null)) as
+        { errorAr?: string; diagnostic?: unknown } | null
       return {
         status: 'error',
         messageAr: body?.errorAr ?? 'تعذر تحليل الرابط من الخادم. جرّب مرة تانية أو استخدم التطبيق.',
+        diagnostic: sanitiseDiagnostic(body?.diagnostic),
       }
     }
     const result = sanitiseResult(await res.json())
@@ -93,7 +137,14 @@ export async function analyse(url: string): Promise<AnalyseOutcome> {
     }
     return { status: 'ok', result }
   } catch {
-    return { status: 'error', messageAr: 'تعذر الاتصال بخادم التحليل. تأكد من اتصالك وجرّب تاني.' }
+    return {
+      status: 'error',
+      messageAr: 'تعذر الاتصال بخادم التحليل. تأكد من اتصالك وجرّب تاني.',
+      diagnostic: {
+        code: 'timeout', labelAr: 'مهلة الاتصال انتهت', retryable: true,
+        suggestionAr: 'استنى شوية وجرّب تاني، وتأكد من اتصالك بالإنترنت.',
+      },
+    }
   } finally {
     clearTimeout(timer)
   }

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { detectPlatform, normaliseUrl } from '../lib/platforms'
-import { analyse, downloadProxyUrl, type AnalysisResult } from '../lib/extraction'
+import { analyse, downloadProxyUrl, formatDiagnostic, type AnalysisResult } from '../lib/extraction'
 import { convertAudioToMp3, saveBlob } from '../lib/mp3'
 import type { Lang, Strings } from '../lib/i18n'
 import PlatformIcon from './PlatformIcon'
@@ -185,7 +185,7 @@ export default function BatchPanel({
           error:
             outcome.status === 'backend-required'
               ? t.backendRequired(lang === 'en' ? platform.nameEn : platform.nameAr)
-              : t.serverError(outcome.messageAr),
+              : t.serverError(formatDiagnostic(outcome.messageAr, outcome.diagnostic)),
         })
         continue
       }

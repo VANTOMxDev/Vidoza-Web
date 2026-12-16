@@ -70,3 +70,13 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}footer .sig:hover{te
 .wn-date{font-size:.85rem;color:#92959D;font-weight:700}
 .wn-card p{margin:.5rem 0 0;line-height:1.9;color:#A5A5AA;white-space:pre-line}
 @media(min-width:768px){.status-grid{grid-template-columns:1fr 1fr}}
+
+/* Fort Avenue glitch on the letter V only: real selectable text,
+   the supplied Fort Avenue font (subset to V) with CSS glitch slices. */
+.v-glitch{position:relative;display:inline-block;color:#fff;font-family:'Fort Avenue',Tajawal,sans-serif;font-weight:900;-webkit-text-stroke:.045em #fff;text-shadow:.018em 0 0 #fff,-.018em 0 0 #fff,0 .018em 0 #fff,0 -.018em 0 #fff}
+.v-glitch::before,.v-glitch::after{content:attr(data-text);position:absolute;inset:0;color:#fff;pointer-events:none}
+.v-glitch::before{clip-path:inset(16% 0 64% 0);transform:translateX(.08em)}
+.v-glitch::after{clip-path:inset(56% 0 20% 0);transform:translateX(-.08em)}
+
+.logo .word .v-glitch{color:#fff}
+.logo .word .za{color:#E52A30}

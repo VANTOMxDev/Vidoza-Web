@@ -10,9 +10,14 @@ export const LANG_KEY = 'vidoza-lang'
 
 export function initialLang(): Lang {
   try {
+    // The visitor's saved choice wins over ?lang= so a refresh never
+    // flips the language back (VANTOM, 2026-12-16). ?lang= only seeds
+    // the first visit, before any choice is saved.
+    const saved = localStorage.getItem(LANG_KEY)
+    if (saved === 'en' || saved === 'ar') return saved
     const q = new URLSearchParams(window.location.search).get('lang')
     if (q === 'en' || q === 'ar') return q
-    return localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'ar'
+    return 'ar'
   } catch {
     return 'ar'
   }

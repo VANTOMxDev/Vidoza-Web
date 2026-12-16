@@ -140,6 +140,11 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}
 .state-warning{color:#FBBF24;border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.1)}
 .state-down{color:#FF5A60;border-color:rgba(229,42,48,.55);background:rgba(197,29,36,.14)}
 .state-unknown{color:#A5A5AA;border-color:#373940;background:rgba(255,255,255,.04)}
+.state-operational{color:#4ADE80;border-color:rgba(74,222,128,.45);background:rgba(74,222,128,.1)}
+.state-degraded{color:#FBBF24;border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.1)}
+.state-unavailable{color:#FF5A60;border-color:rgba(229,42,48,.55);background:rgba(197,29,36,.14)}
+.state-authentication_required{color:#F0ABFC;border-color:rgba(240,171,252,.45);background:rgba(240,171,252,.08)}
+.state-unsupported_content{color:#93C5FD;border-color:rgba(147,197,253,.45);background:rgba(147,197,253,.08)}
 .status-line{color:#C9C9CE;line-height:1.9;font-size:.92rem}
 .status-line b{color:#fff}
 @media(prefers-reduced-motion:reduce){.bar-fill{transition:none}}
@@ -180,3 +185,13 @@ input[type=number],input[type=file]{display:block;width:100%;margin-top:.45rem;b
 #changelog-status.err,#diagnostics-status.err{color:#FF5A60}
 #diagnostics-summary{margin:1rem 0}
 #diagnostics-list .status-line{margin:.25rem 0 0}
+
+/* Fort Avenue glitch on the letter V only: real selectable text,
+   the supplied Fort Avenue font (subset to V) with CSS glitch slices. */
+.v-glitch{position:relative;display:inline-block;color:#fff;font-family:'Fort Avenue',Tajawal,sans-serif;font-weight:900;-webkit-text-stroke:.045em #fff;text-shadow:.018em 0 0 #fff,-.018em 0 0 #fff,0 .018em 0 #fff,0 -.018em 0 #fff}
+.v-glitch::before,.v-glitch::after{content:attr(data-text);position:absolute;inset:0;color:#fff;pointer-events:none}
+.v-glitch::before{clip-path:inset(16% 0 64% 0);transform:translateX(.08em)}
+.v-glitch::after{clip-path:inset(56% 0 20% 0);transform:translateX(-.08em)}
+
+.logo .word .v-glitch{color:#fff}
+.logo .word .za{color:#E52A30}

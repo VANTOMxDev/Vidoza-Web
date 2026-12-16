@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
-import { analyse, downloadProxyUrl, previewProxyUrl, type AnalysisResult, type MediaItem } from './lib/extraction'
+import { analyse, downloadProxyUrl, formatDiagnostic, previewProxyUrl, readDownloadDiagnostic, type AnalysisResult, type MediaItem } from './lib/extraction'
 import { convertAudioToMp3, saveBlob } from './lib/mp3'
 import PlatformIcon from './components/PlatformIcon'
 import SocialIcon, { SOCIAL_META, type SocialId } from './components/SocialIcon'
@@ -45,7 +45,7 @@ function Logo({ float = true, alt = 'أيقونة Vidoza' }: { float?: boolean; 
     <span className="flex items-center gap-3">
       <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
       <span dir="ltr" className="text-2xl font-black tracking-tight">
-        Vido<span className="text-brandlight">za</span>
+        <span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span>
       </span>
     </span>
   )
@@ -243,6 +243,15 @@ export default function App() {
         ? 'Vidoza - Online Video Downloader for 8 Platforms'
         : 'Vidoza - تنزيل الفيديو والصوت بسهولة'
     try { localStorage.setItem(LANG_KEY, lang) } catch { /* ignore */ }
+    // Keep an existing ?lang= in sync with the chosen language so a
+    // refresh (or a copied link) cannot flip it back.
+    try {
+      const url = new URL(window.location.href)
+      if (url.searchParams.has('lang') && url.searchParams.get('lang') !== lang) {
+        url.searchParams.set('lang', lang)
+        window.history.replaceState(null, '', url.toString())
+      }
+    } catch { /* ignore */ }
   }, [lang])
   // Dashboard-edited Arabic content applies in AR; EN uses built-in English.
   const home = lang === 'en' ? EN_HOME : content.home
@@ -375,7 +384,7 @@ export default function App() {
       setNotice(t.backendRequired(lang === 'en' ? detected.nameEn : detected.nameAr))
     } else {
       setStage(-1)
-      setNotice(t.serverError(outcome.messageAr))
+      setNotice(t.serverError(formatDiagnostic(outcome.messageAr, outcome.diagnostic)))
     }
   }
 
@@ -426,7 +435,12 @@ export default function App() {
         const ext = item.isVideo ? 'mp4' : 'jpg'
         try {
           const res = await fetch(downloadProxyUrl(v.url, result.platform, `item.${ext}`, urls[0], v.sig), { signal: ctrl.signal })
-          if (!res.ok) throw new Error(String(res.status))
+          if (!res.ok) {
+            const d = await readDownloadDiagnostic(res)
+            throw new Error(d.diagnostic
+              ? formatDiagnostic(d.messageAr ?? 'تعذر تنزيل العنصر.', d.diagnostic)
+              : String(res.status))
+          }
           entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.${ext}`, data: new Uint8Array(await res.arrayBuffer()) })
           if (mode !== 'video' && v.audioUrl) {
             try {
@@ -442,9 +456,11 @@ export default function App() {
               if (ar.ok) entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.m4a`, data: new Uint8Array(await ar.arrayBuffer()) })
             }
           }
-        } catch {
+        } catch (e) {
           if (ctrl.signal.aborted) throw new Error('aborted')
-          failures.push(t.zipItem(item.position + 1))
+          const detail = e instanceof Error && /[\u0600-\u06FF]/.test(e.message)
+            ? ` (${e.message})` : ''
+          failures.push(t.zipItem(item.position + 1) + detail)
         }
       }
       if (!entries.length) { setZipState(t.zipNone); return }
@@ -533,7 +549,7 @@ export default function App() {
           <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
             <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
               {lang === 'en' || home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
-                <>{t.heroPre}<span dir="ltr">Vidoza</span>{t.heroPost}</>
+                <>{t.heroPre}<span dir="ltr"><span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span></span>{t.heroPost}</>
               ) : (
                 home.heroTitle
               )}

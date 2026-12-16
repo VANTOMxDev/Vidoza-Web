@@ -6,12 +6,12 @@ a{text-decoration:none}
 .page{position:relative;min-height:100vh;overflow:hidden;background:#191B1F}
 .disc{position:absolute;border-radius:9999px;background:radial-gradient(circle at 32% 28%,#23242a 0%,#1e1f23 62%,#1b1c20 100%);box-shadow:18px 22px 44px rgba(0,0,0,.5),inset 1px 1px 0 rgba(255,255,255,.05);pointer-events:none}
 .shell{position:relative;margin:0 auto;width:100%;max-width:72rem;padding:0 1.25rem}
-header{display:flex;align-items:center;justify-content:space-between;padding:1.5rem 0}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:1.5rem 0}
 .logo{display:flex;align-items:center;gap:.75rem;color:#fff}
 .logo img{height:2.75rem;width:auto;aspect-ratio:1;object-fit:cover;border-radius:1rem;box-shadow:8px 8px 20px rgba(0,0,0,.45),-6px -6px 16px rgba(255,255,255,.03)}
 .logo .word{font-size:1.5rem;font-weight:900;letter-spacing:-.02em;line-height:1}
 .logo .word span{color:#E52A30}
-nav.main{display:none;align-items:center;gap:1.75rem;font-size:.875rem;font-weight:500}
+nav.main{display:flex;order:3;width:100%;flex-wrap:wrap;justify-content:center;align-items:center;gap:.9rem 1.25rem;padding-top:.9rem;font-size:.9rem;font-weight:700}
 nav.main a{color:#A5A5AA}nav.main a:hover{color:#fff}
 .btn-brand{background:linear-gradient(135deg,#E52A30,#C51D24 55%,#951519);transition:transform .15s ease,box-shadow .15s ease,filter .15s ease}
 .btn-brand:hover{filter:brightness(1.08);transform:translateY(-1px)}
@@ -51,5 +51,5 @@ footer .links a{color:#A5A5AA}footer .links a:hover{color:#fff;text-decoration:u
 footer .links a[aria-current]{color:#FF5A60}
 footer .dev{margin:1.5rem 0 0;font-size:.75rem;color:#92959D}
 footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}footer .sig:hover{text-decoration:underline}
-@media(min-width:768px){nav.main{display:flex}.hero{padding-top:4rem}h1{font-size:3.75rem;line-height:1.15}.grid{grid-template-columns:1fr 1fr}.cross{flex-direction:row;text-align:start}.cross .actions{justify-content:flex-start}}
+@media(min-width:768px){nav.main{order:0;width:auto;flex-wrap:nowrap;gap:1.75rem;padding-top:0;font-size:.875rem;font-weight:500}.hero{padding-top:4rem}h1{font-size:3.75rem;line-height:1.15}.grid{grid-template-columns:1fr 1fr}.cross{flex-direction:row;text-align:start}.cross .actions{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){.rise{animation:none}.btn-brand,.card{transition:none}}

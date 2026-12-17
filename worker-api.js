@@ -1094,6 +1094,31 @@ function parseTikTokItem(html) {
   return null
 }
 
+// TikTok answers region-restricted videos with HTTP 200 and NO
+// itemStruct: the rehydration JSON carries only a status block
+// (mobile: webapp.reflow.video.detail {statusCode:10231}, desktop:
+// webapp.video-detail {statusCode:10231,
+// statusMsg:"cross_border_violation"} — proven live 2026-12-17 on
+// @.music.live10/video/7717451089615916294; oEmbed still answered,
+// so the video exists and is public, just not served to the
+// server's region). Reading item.author on the null item used to
+// crash the analyse handler into a generic 500.
+function parseTikTokStatus(html) {
+  const scriptMatch = html.match(
+    /<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/)
+  if (!scriptMatch) return null
+  try {
+    const scope = JSON.parse(scriptMatch[1])?.__DEFAULT_SCOPE__ || {}
+    const detail = scope['webapp.reflow.video.detail'] || scope['webapp.video-detail']
+    if (!detail || typeof detail !== 'object') return null
+    return {
+      code: Number(detail.statusCode) || 0,
+      msg: typeof detail.statusMsg === 'string' ? detail.statusMsg
+        : typeof detail.statusMessage === 'string' ? detail.statusMessage : '',
+    }
+  } catch { return null }
+}
+
 async function extractTikTok(url) {
   const page = await safeFetch(url, {
     headers: { ...pageHeaders(UA_MOBILE), Referer: 'https://www.tiktok.com/' },
@@ -1102,6 +1127,17 @@ async function extractTikTok(url) {
     throw err(502, 'تعذر فتح رابط تيك توك. ممكن يكون الفيديو خاص أو اتحذف.', null, 'content_private')
   }
   const item = parseTikTokItem(page.text)
+  if (!item) {
+    const status = parseTikTokStatus(page.text)
+    if (status && (status.code === 10231 || status.msg === 'cross_border_violation')) {
+      throw err(422,
+        'تيك توك مقيّد الفيديو ده جغرافيًا، فمش متاح لخادم الموقع رغم إنه عام. جرّب تنزيله من تطبيق Vidoza على موبايلك.',
+        null, 'region_restricted')
+    }
+    throw err(422,
+      'تعذر استخراج وسائط فيديو تيك توك ده. ممكن يكون خاص أو اتحذف أو مقيّد. تأكد إنه عام وجرّب تاني أو استخدم التطبيق.',
+      null, 'extraction_failed')
+  }
   const author = item.author?.uniqueId ? '@' + item.author.uniqueId : undefined
   const title = typeof item.desc === 'string' && item.desc.trim() ? item.desc.trim() : undefined
   // Photo / slideshow post.
@@ -1328,9 +1364,12 @@ async function extractSnapchat(url) {
       throw err(422, 'فيديو Spotlight ده مش متاح علنًا من غير تسجيل دخول (سناب شات مخبي رابط الفيديو). جرّب رابط تاني أو استخدم التطبيق.', null, 'authentication_required')
     }
     const username = field('postingUsername')
+    // Snapchat emits the literal "$undefined" when there is no caption.
+    const caption = field('caption')
     return {
       platform: 'snapchat',
-      title: field('caption') || undefined,
+      title: caption && !['$undefined', 'undefined', 'null'].includes(caption.trim().toLowerCase())
+        ? caption : undefined,
       account: username ? '@' + username : undefined,
       items: [{ id: spotlightId, position: 0, isVideo: true,
         thumbnailUrl: httpsOnly(field('posterUrl')), variants: [{ label: 'فيديو', url: videoUrl }] }],
@@ -1737,7 +1776,8 @@ async function handleLatestApp(env) {
 //   POST /api/admin/seo               authed+CSRF: save SEO overrides
 //   GET  /api/admin/maintenance       authed: maintenance mode state
 //   POST /api/admin/maintenance       authed+CSRF: toggle + message
-//   GET  /api/admin/alerts            authed: alert center + threshold
+//   GET  /api/admin/alerts            authed: unified alerts center + threshold
+//   POST /api/admin/alerts/action     authed+CSRF: read/clear (soft dismiss)
 //   POST /api/admin/alerts/config     authed+CSRF: failure threshold
 //   POST /api/admin/export            authed+CSRF: content export JSON
 //   POST /api/admin/import            authed+CSRF: preview / import JSON
@@ -1857,37 +1897,6 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
       {
         "body": "الجودة ونوع التنزيل والعناصر، ونزّل من الموقع مباشرة أو افتح الرابط في التطبيق.",
         "title": "اختر ونزّل"
-      }
-    ]
-  },
-  "whatsNew": {
-    "title": "ما الجديد في Vidoza",
-    "intro": "أحدث تحديثات التطبيق والموقع، من الأحدث للأقدم.",
-    "entries": [
-      {
-        "version": "تطبيق vc43",
-        "date": "2026-12-16",
-        "body": "إعلانات لوحة التحكم بقت تظهر مع كل فتح للتطبيق على طول، من غير انتظار. نفس الإعلان مش هيتكرر بعد ما تدوس «لاحقًا»."
-      },
-      {
-        "version": "تطبيق vc42",
-        "date": "2026-12-16",
-        "body": "إصلاح توافق التثبيت: ملف التطبيق بقى موقّع بثلاث صيغ توافق، فبيتثبت فوق الإصدارات السابقة وبيشتغل مع مثبت النظام وتطبيقات التثبيت الخارجية."
-      },
-      {
-        "version": "تطبيق vc41",
-        "date": "2026-12-16",
-        "body": "إحصائيات مجمعة للوحة التحكم مصنفة بين الموقع والتطبيق، مع مفتاح إيقاف في الإعدادات. أرقام مجمعة بس، من غير أي بيانات شخصية."
-      },
-      {
-        "version": "تطبيق vc40",
-        "date": "2026-12-16",
-        "body": "أسماء المنصات الثمانية بقت كاملة ومتوازنة في صفين، من غير ما تتقص على الشاشات الصغيرة."
-      },
-      {
-        "version": "الموقع",
-        "date": "2026-12-16",
-        "body": "لوحة تحكم خاصة لتعديل نصوص الموقع والإعلانات والروابط، إحصائيات وحالة منصات مصنفة بين الموقع والتطبيق، وضع صيانة، تصدير واستيراد المحتوى، تثبيت الموقع كتطبيق، وواجهة إنجليزية للصفحة الرئيسية والأداة."
       }
     ]
   },
@@ -2362,6 +2371,26 @@ async function migrateHealthColumns(db) {
   }
 }
 
+/** Alerts-center migration (additive only): read/dismissed state on
+ *  platform alerts + crash reports, plus alert_state for virtual items
+ *  (sent app announcement, system notices) that have no row of their
+ *  own. Clearing in the center is a soft dismiss — the underlying
+ *  rows are never hard-deleted here. No-op once migrated. */
+async function migrateAlertCenterColumns(db) {
+  for (const table of ['alerts', 'crash_reports']) {
+    const { results } = await db.prepare(`PRAGMA table_info(${table})`).all()
+    const have = new Set((results || []).map((c) => c.name))
+    for (const name of ['read_at', 'dismissed_at']) {
+      if (!have.has(name)) {
+        await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${name} INTEGER`).run()
+      }
+    }
+  }
+  await db.prepare(
+    'CREATE TABLE IF NOT EXISTS alert_state (' +
+    'item_key TEXT PRIMARY KEY, read_at INTEGER, dismissed_at INTEGER)').run()
+}
+
 function ensureSchema(db) {
   if (!schemaReady) {
     schemaReady = (async () => {
@@ -2422,7 +2451,8 @@ function ensureSchema(db) {
         "source TEXT NOT NULL DEFAULT 'web', " +
         'started_at INTEGER NOT NULL, resolved_at INTEGER, reason TEXT, ' +
         'peak_failures INTEGER NOT NULL DEFAULT 0, ' +
-        'threshold INTEGER NOT NULL DEFAULT 5)').run()
+        'threshold INTEGER NOT NULL DEFAULT 5, read_at INTEGER, ' +
+        'dismissed_at INTEGER)').run()
       // Admin change log («سجل التغييرات»): time + section + summary of
       // every dashboard change, so the owner can see what changed and
       // when. Never stores passwords, secrets, session ids or IPs.
@@ -2438,9 +2468,11 @@ function ensureSchema(db) {
         'id INTEGER PRIMARY KEY AUTOINCREMENT, received_at INTEGER NOT NULL, ' +
         'version_code INTEGER NOT NULL, android_sdk INTEGER NOT NULL, ' +
         'device_model TEXT NOT NULL, exception_class TEXT NOT NULL, ' +
-        'message TEXT NOT NULL, frames TEXT NOT NULL, client_ts INTEGER)').run()
+        'message TEXT NOT NULL, frames TEXT NOT NULL, client_ts INTEGER, ' +
+        'read_at INTEGER, dismissed_at INTEGER)').run()
       await migrateStatsSource(db)
       await migrateHealthColumns(db)
+      await migrateAlertCenterColumns(db)
     })().catch((e) => { schemaReady = null; throw e })
   }
   return schemaReady
@@ -2668,6 +2700,66 @@ async function requireAdmin(request, db) {
   return session
 }
 
+// Temporary caches only: last diagnostics report + cached latest-app
+// URL. Clearing them never touches content, sessions, settings or stats;
+// both rebuild themselves on next use.
+const TEMP_CACHE_KEYS = ['diagnostics:last', 'latestApp']
+async function clearTempCache(db) {
+  const cleared = []
+  for (const key of TEMP_CACHE_KEYS) {
+    if (await storeGet(db, key)) cleared.push(key)
+    await storeDelete(db, key)
+  }
+  latestAppCache = { url: null, at: 0, ttl: 0 }
+  return cleared
+}
+
+// ------------------------------------------------- ad slots
+// «المساحات الإعلانية»: owner-controlled, OFF by default. Two slots
+// (below the tool, between sections). Sources: Google AdSense
+// (publisher+slot ids only), an image+link, or custom code which the
+// site renders inside a sandboxed iframe — never inline in the page.
+const ADS_KEY = 'ads'
+const AD_SLOT_IDS = ['below-tool', 'between-sections']
+const emptyAdSlot = () => ({ enabled: false, source: 'adsense',
+  publisherId: '', slotId: '', code: '', imageUrl: '', linkUrl: '', alt: '' })
+function validateAds(input) {
+  const out = {}
+  for (const id of AD_SLOT_IDS) {
+    const v = input?.[id] && typeof input[id] === 'object' ? input[id] : {}
+    const source = ['adsense', 'custom', 'image'].includes(v.source) ? v.source : 'adsense'
+    const slot = {
+      enabled: v.enabled === true, source,
+      publisherId: cleanStr(v.publisherId ?? '', 40, 'معرف الناشر'),
+      slotId: cleanStr(v.slotId ?? '', 40, 'معرف الوحدة'),
+      code: typeof v.code === 'string' ? v.code.slice(0, 8000) : '',
+      imageUrl: cleanUrl(v.imageUrl, 'رابط صورة الإعلان'),
+      linkUrl: cleanUrl(v.linkUrl, 'رابط الإعلان'),
+      alt: cleanStr(v.alt ?? '', 200, 'نص الإعلان البديل'),
+    }
+    if (slot.publisherId && !/^ca-pub-\d{10,20}$/.test(slot.publisherId)) {
+      throw err(400, 'معرف ناشر AdSense لازم يكون بصيغة ca-pub- وبعده أرقام.')
+    }
+    if (slot.slotId && !/^\d{5,20}$/.test(slot.slotId)) {
+      throw err(400, 'معرف وحدة AdSense لازم يكون أرقام بس.')
+    }
+    out[id] = slot
+  }
+  return out
+}
+async function readAds(db) {
+  const empty = Object.fromEntries(AD_SLOT_IDS.map((id) => [id, emptyAdSlot()]))
+  if (!db) return empty
+  try {
+    const raw = await storeGet(db, ADS_KEY)
+    return raw ? validateAds(JSON.parse(raw)) : empty
+  } catch { return empty }
+}
+const adSlotReady = (slot) => Boolean(slot.enabled && (
+  (slot.source === 'adsense' && slot.publisherId && slot.slotId) ||
+  (slot.source === 'custom' && slot.code.trim()) ||
+  (slot.source === 'image' && slot.imageUrl && slot.linkUrl)))
+
 // ------------------------------------------------- account security
 // «أمان الحساب»: change password, open sessions, failed-login log.
 // Privacy: only timestamps are stored/shown — no IPs or device data.
@@ -2676,6 +2768,30 @@ async function requireAdmin(request, db) {
 
 const LOGIN_FAIL_LOG_KEY = 'loginfail-log'
 const LOGIN_LOCK_THRESHOLD = 5
+const LOGIN_LOCK_SECONDS = 900
+
+/** Lockout counter key: truncated SHA-256 of the IP, like the rate
+ *  limiter buckets — a raw IP is never stored in D1. */
+async function loginFailKey(ip) {
+  return 'loginfail:' + (await ipBucketKey(ip))
+}
+
+/** Current consecutive-fail count for this IP. Reads the legacy
+ *  raw-IP key too so an in-progress lockout survives the upgrade;
+ *  writes always go to the hashed key and drop the legacy row. */
+async function readLoginFails(db, ip) {
+  const hashed = Number((await storeGet(db, await loginFailKey(ip))) || 0)
+  const legacy = Number((await storeGet(db, 'loginfail:' + ip)) || 0)
+  return Math.max(hashed, legacy)
+}
+async function writeLoginFails(db, ip, count) {
+  await storePut(db, await loginFailKey(ip), String(count), LOGIN_LOCK_SECONDS)
+  try { await storeDelete(db, 'loginfail:' + ip) } catch { /* legacy cleanup */ }
+}
+async function clearLoginFails(db, ip) {
+  await storeDelete(db, await loginFailKey(ip))
+  try { await storeDelete(db, 'loginfail:' + ip) } catch { /* legacy cleanup */ }
+}
 
 async function sessionRef(sid) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('session-ref:' + sid))
@@ -2838,26 +2954,6 @@ function validateContent(input) {
       telegram: cleanUrl(l.telegram, 'تيليجرام'),
       whatsapp: cleanUrl(l.whatsapp, 'واتساب'),
     },
-    // «ما الجديد» page entries (dashboard tab). Absent in content saved
-    // before this feature -> seeded defaults, so old saves/backups keep
-    // the page populated instead of wiping it.
-    whatsNew: (() => {
-      const w = input.whatsNew
-      if (!w || typeof w !== 'object' || Array.isArray(w)) {
-        return JSON.parse(JSON.stringify(CONTENT_DEFAULTS.whatsNew))
-      }
-      const entriesIn = Array.isArray(w.entries) ? w.entries : []
-      if (entriesIn.length > 50) throw err(400, 'قائمة «ما الجديد» أطول من الحد المسموح.')
-      return {
-        title: cleanStr(w.title ?? '', 200, 'عنوان ما الجديد') || 'ما الجديد في Vidoza',
-        intro: cleanStr(w.intro ?? '', 500, 'مقدمة ما الجديد'),
-        entries: entriesIn.map((e) => ({
-          version: cleanStr(e?.version ?? '', 80, 'إصدار ما الجديد'),
-          date: cleanStr(e?.date ?? '', 40, 'تاريخ ما الجديد'),
-          body: cleanStr(e?.body ?? '', 2000, 'نص ما الجديد'),
-        })).filter((e) => e.version || e.body),
-      }
-    })(),
     pages: {},
   }
   if (content.announcement.startAt != null && content.announcement.endAt != null &&
@@ -3020,6 +3116,10 @@ const DIAGNOSTICS = {
     labelAr: 'المحتوى خاص', fault: false, retryable: false,
     suggestionAr: 'المحتوى ده خاص أو مقيّد. جرّب رابط منشور أو فيديو عام.',
   },
+  region_restricted: {
+    labelAr: 'المحتوى مقيّد جغرافيًا', fault: false, retryable: false,
+    suggestionAr: 'المنصة مش بتسمح بعرض المحتوى ده في منطقة خادم الموقع. جرّب تنزيله من تطبيق Vidoza على موبايلك، لأنه بيشتغل من منطقتك.',
+  },
   authentication_required: {
     labelAr: 'المنصة طالبة تسجيل دخول / حاجبة الخادم', fault: true, retryable: true,
     suggestionAr: 'المنصة حاجبة خادم الموقع مؤقتًا رغم إن المحتوى ممكن يكون عام. جرّب مرة تانية بعد شوية، أو استخدم تطبيق Vidoza.',
@@ -3145,7 +3245,15 @@ function deriveHealthState(h) {
     }
     return 'degraded'
   }
-  if (total >= HEALTH_DEGRADED_MIN_SAMPLES) {
+  // Recent success wins over lifetime counters: old failures
+  // (e.g. a region-restricted video counted before that cause was
+  // classified) must not keep a working platform degraded. A
+  // content-specific last failure is not a platform fault either.
+  const lastWasSuccess = (h.lastSuccessAt || 0) > (h.lastFailureAt || 0)
+  const lastWasContent = h.lastErrorCode &&
+    DIAGNOSTICS[h.lastErrorCode] && !DIAGNOSTICS[h.lastErrorCode].fault
+  if (!lastWasSuccess && !lastWasContent &&
+      total >= HEALTH_DEGRADED_MIN_SAMPLES) {
     const rate = ((h.successCount || 0) / total) * 100
     if (rate < HEALTH_DEGRADED_RATE) return 'degraded'
     if (h.avgLatencyMs != null && h.avgLatencyMs > HEALTH_DEGRADED_LATENCY_MS) {
@@ -3701,7 +3809,7 @@ const MAINTENANCE_DEFAULT_MESSAGE =
   'الموقع في صيانة مؤقتة دلوقتي. هنرجع قريب، شكرًا لصبرك.'
 const MAINTENANCE_PATHS = new Set([
   ...Object.keys(SEO_PATHS), '/install', '/install.html',
-  '/status', '/status.html', '/whats-new', '/whats-new.html',
+  '/status', '/status.html',
 ])
 
 async function readMaintenance(db) {
@@ -3854,7 +3962,8 @@ async function readAlerts(db) {
   await syncAlerts(db)
   const { results } = await db.prepare(
     'SELECT id, platform, source, started_at, resolved_at, reason, peak_failures,' +
-    ' threshold FROM alerts ORDER BY started_at DESC, id DESC LIMIT 50').all()
+    ' threshold, read_at FROM alerts WHERE dismissed_at IS NULL' +
+    ' ORDER BY started_at DESC, id DESC LIMIT 100').all()
   const alerts = (results || []).map((r) => ({
     id: r.id,
     platform: r.platform,
@@ -3866,12 +3975,324 @@ async function readAlerts(db) {
     reasonAr: FAILURE_LABELS[r.reason] || FAILURE_LABELS.other,
     peakFailures: r.peak_failures || 0,
     threshold: r.threshold || ALERTS_DEFAULT_THRESHOLD,
+    read: Boolean(r.read_at),
   }))
   return {
     threshold: await readAlertsThreshold(db),
     activeCount: alerts.filter((a) => a.active).length,
     alerts,
   }
+}
+
+// ------------------------------------------------- alerts center
+// «مركز التنبيهات»: one unified, classified list for the dashboard —
+// platform failure alerts (موقع/تطبيق), app crash reports (خطأ),
+// the sent app announcement (إعلان) and system notices (نظام:
+// maintenance on, external-alert channel not chosen yet). Every item
+// carries categories + severity + time + details and a read state.
+// Clearing is a SOFT dismiss (dismissed_at): rows are never
+// hard-deleted from the center, an active platform alert that was
+// cleared stays cleared while that failure streak lasts (it does not
+// reopen on the next sync), and clearing the announcement item never
+// disables or deletes the announcement itself. Auth/CSRF are the
+// existing dashboard ones — nothing here changes password/sessions.
+
+const ALERT_SEVERITIES = ['critical', 'high', 'medium', 'low']
+
+/** Severity of a platform failure alert. Pure; unit-tested. */
+function platformAlertSeverity(a) {
+  if (!a.active) return 'low'
+  const peak = a.peakFailures || 0
+  const threshold = a.threshold || ALERTS_DEFAULT_THRESHOLD
+  return peak >= Math.max(10, threshold * 2) ? 'critical' : 'high'
+}
+
+/** Severity of an app crash report (repeats escalate). Pure. */
+function crashAlertSeverity(sameExceptionCount) {
+  return sameExceptionCount >= 5 ? 'high' : 'medium'
+}
+
+async function readAlertState(db) {
+  const { results } = await db.prepare(
+    'SELECT item_key, read_at, dismissed_at FROM alert_state').all()
+  const map = new Map()
+  for (const r of results || []) {
+    map.set(r.item_key, { read: Boolean(r.read_at), dismissed: Boolean(r.dismissed_at) })
+  }
+  return map
+}
+
+async function readAlertCenter(db) {
+  await ensureSchema(db)
+  const base = await readAlerts(db)
+  const state = await readAlertState(db)
+  const items = []
+
+  for (const a of base.alerts) {
+    const sourceLabel = a.source === 'app' ? 'التطبيق' : 'الموقع'
+    const platformLabel = PLATFORM_LABELS_AR[a.platform] || a.platform
+    items.push({
+      id: 'alert:' + a.id,
+      kind: 'platform',
+      categories: [a.source === 'app' ? 'app' : 'web', 'error'],
+      severity: platformAlertSeverity(a),
+      title: `تنبيه فشل ${platformLabel} — ${sourceLabel}`,
+      body: a.active
+        ? `المنصة فشلت ${a.peakFailures} مرة ورا بعض على ${sourceLabel} (حد التنبيه ${a.threshold}) والتنبيه لسه شغال.`
+        : `التنبيه اتقفل تلقائيًا مع أول نجاح بعد ${a.peakFailures} فشل متتالي على ${sourceLabel}.`,
+      details: [
+        `المنصة: ${platformLabel}`,
+        `المصدر: ${sourceLabel}`,
+        `الحالة: ${a.active ? 'شغال دلوقتي' : 'اتقفل'}`,
+        `السبب: ${a.reasonAr}`,
+        `أعلى فشل متتالي: ${a.peakFailures} (الحد ${a.threshold})`,
+      ],
+      at: a.startedAt,
+      resolvedAt: a.resolvedAt,
+      active: a.active,
+      read: a.read,
+    })
+  }
+
+  const { results: crashRows } = await db.prepare(
+    'SELECT id, received_at, version_code, android_sdk, device_model,' +
+    ' exception_class, message, frames, read_at FROM crash_reports' +
+    ' WHERE dismissed_at IS NULL ORDER BY id DESC LIMIT 100').all()
+  const crashes = crashRows || []
+  const byException = {}
+  for (const r of crashes) {
+    byException[r.exception_class] = (byException[r.exception_class] || 0) + 1
+  }
+  for (const r of crashes) {
+    const shortName = String(r.exception_class).split('.').pop()
+    let frames = []
+    try { frames = JSON.parse(r.frames) || [] } catch { frames = [] }
+    items.push({
+      id: 'crash:' + r.id,
+      kind: 'crash',
+      categories: ['app', 'error'],
+      severity: crashAlertSeverity(byException[r.exception_class] || 1),
+      title: `تقرير عطل في التطبيق — ${shortName}`,
+      body: r.message || 'تقرير عطل اختياري وصل من التطبيق من غير رسالة.',
+      details: [
+        `نوع الخطأ: ${r.exception_class}`,
+        `إصدار التطبيق: ${r.version_code}`,
+        `أندرويد SDK: ${r.android_sdk}`,
+        `الجهاز: ${r.device_model || 'جهاز غير معروف'}`,
+        ...(byException[r.exception_class] > 1
+          ? [`اتكرر نفس الخطأ ${byException[r.exception_class]} مرة في التقارير الظاهرة.`] : []),
+        ...(frames.length ? [`أول إطار: ${frames[0]}`] : []),
+      ],
+      at: r.received_at,
+      resolvedAt: null,
+      active: false,
+      read: Boolean(r.read_at),
+    })
+  }
+
+  const ann = await readAppAnnouncement(db)
+  if (ann && ann.id && (String(ann.title || '').trim() || String(ann.text || '').trim())) {
+    const key = 'announcement:' + String(ann.id)
+    const st = state.get(key)
+    if (!st?.dismissed) {
+      items.push({
+        id: key,
+        kind: 'announcement',
+        categories: ['announcement', 'app'],
+        severity: 'low',
+        title: `إشعار تطبيق مرسل${ann.enabled ? '' : ' (موقوف حاليًا)'}: ${String(ann.title || 'من غير عنوان')}`,
+        body: String(ann.text || ''),
+        details: [
+          `الحالة: ${ann.enabled ? 'مفعّل وبيظهر عند فتح التطبيق' : 'موقوف — مش بيظهر في التطبيق'}`,
+          ...(ann.url ? [`الرابط: ${String(ann.url)}`] : []),
+          'مسح التنبيه ده من المركز مش بيوقف الإشعار ولا بيمسحه؛ التحكم فيه من تبويب «إشعار التطبيق».',
+        ],
+        at: Number(ann.updatedAt) || null,
+        resolvedAt: null,
+        active: ann.enabled === true,
+        read: Boolean(st?.read),
+      })
+    }
+  }
+
+  const maint = await readMaintenance(db)
+  if (maint.enabled) {
+    const key = 'system:maintenance:' + (maint.updatedAt || 0)
+    const st = state.get(key)
+    if (!st?.dismissed) {
+      items.push({
+        id: key,
+        kind: 'system',
+        categories: ['system', 'web'],
+        severity: 'high',
+        title: 'تنبيه نظام: وضع الصيانة مفعّل',
+        body: maint.message,
+        details: [
+          'الزوار شايفين صفحة الصيانة، والتحليل والتنزيل من الموقع واقفين.',
+          'الداشبورد وإشعار التطبيق وتنزيل أحدث إصدار شغالين عادي.',
+          'مسح التنبيه ده من المركز مش بيوقف وضع الصيانة؛ التحكم فيه من تبويب «وضع الصيانة».',
+        ],
+        at: maint.updatedAt,
+        resolvedAt: null,
+        active: true,
+        read: Boolean(st?.read),
+      })
+    }
+  }
+
+  {
+    // Failed admin logins: visible in the center from 2 in 24h so a
+    // guessing attempt is noticed, times only — no IPs are stored.
+    // Keyed by the newest failure, so dismissing hides this batch and
+    // a newer failure surfaces a fresh item.
+    const failLog = await readFailedLogins(db)
+    const recent = failLog.filter((t) => Date.now() - t < 86400000)
+    if (recent.length >= 2) {
+      const key = 'system:login-fails:' + recent[0]
+      const st = state.get(key)
+      if (!st?.dismissed) {
+        items.push({
+          id: key,
+          kind: 'system',
+          categories: ['system', 'error'],
+          severity: recent.length >= LOGIN_LOCK_THRESHOLD ? 'high' : 'medium',
+          title: `تنبيه أمان: ${recent.length} محاولة دخول فاشلة للداشبورد آخر 24 ساعة`,
+          body: 'لو المحاولات دي مش منك، راجع الجلسات المفتوحة في تبويب «أمان الحساب» واقفل أي جلسة مش بتاعتك، وفكّر في تغيير كلمة السر.',
+          details: [
+            ...recent.slice(0, 10).map((t) =>
+              'محاولة فاشلة: ' + new Date(t).toLocaleString('ar-EG',
+                { timeZone: 'Africa/Cairo', dateStyle: 'medium', timeStyle: 'short' }) +
+              ' (بتوقيت القاهرة)'),
+            `الحماية الشغالة: قفل مؤقت ربع ساعة بعد ${LOGIN_LOCK_THRESHOLD} محاولات غلط من نفس الشبكة، وتقييد معدل على محاولات الدخول.`,
+            'مش بنخزن عناوين IP ولا بيانات جهاز في سجل المحاولات — أوقات بس.',
+          ],
+          at: recent[0],
+          resolvedAt: null,
+          active: false,
+          read: Boolean(st?.read),
+        })
+      }
+    }
+  }
+
+  {
+    const key = 'system:external-alerts'
+    const st = state.get(key)
+    if (!st?.dismissed) {
+      items.push({
+        id: key,
+        kind: 'system',
+        categories: ['system'],
+        severity: 'low',
+        title: 'تنبيه نظام: التنبيه الخارجي لسه مش مفعّل',
+        body: 'التنبيهات جوه الداشبورد بس دلوقتي — التنبيه الخارجي (إيميل أو تيليجرام) لسه محتاج تختار القناة ونظبطها، فمش هيوصلك إشعار بره الداشبورد لحد ما نعمل كده.',
+        details: ['مفيش أي بيانات زوار في التنبيهات.'],
+        at: null,
+        resolvedAt: null,
+        active: false,
+        read: Boolean(st?.read),
+      })
+    }
+  }
+
+  items.sort((x, y) => (y.at || 0) - (x.at || 0))
+  return {
+    threshold: base.threshold,
+    activeCount: base.activeCount,
+    unreadCount: items.filter((i) => !i.read).length,
+    totalCount: items.length,
+    readCount: items.filter((i) => i.read).length,
+    items,
+    alerts: base.alerts,
+  }
+}
+
+const ALERT_ITEM_ID_RE = /^(alert|crash):\d+$|^(announcement|system):[A-Za-z0-9:_-]{1,80}$/
+const ALERT_ACTIONS = ['read', 'unread', 'read-all', 'clear-one', 'clear-read', 'clear-all']
+
+/** Validate an alerts-center action body. Pure; unit-tested. */
+function validateAlertAction(input) {
+  const action = input?.action
+  if (!ALERT_ACTIONS.includes(action)) {
+    throw err(400, 'إجراء التنبيهات مش صالح.')
+  }
+  let ids = []
+  if (action === 'read' || action === 'unread' || action === 'clear-one') {
+    ids = Array.isArray(input?.ids) ? input.ids : []
+    if (!ids.length || ids.length > 200 ||
+        ids.some((id) => typeof id !== 'string' || !ALERT_ITEM_ID_RE.test(id))) {
+      throw err(400, 'معرّفات التنبيهات مش صالحة.')
+    }
+  }
+  return { action, ids }
+}
+
+async function setAlertItemState(db, id, patch, now) {
+  if (id.startsWith('alert:')) {
+    const rowId = Number(id.slice(6))
+    if ('read' in patch) {
+      await db.prepare('UPDATE alerts SET read_at = ? WHERE id = ?')
+        .bind(patch.read ? now : null, rowId).run()
+    }
+    if (patch.dismissed) {
+      await db.prepare('UPDATE alerts SET dismissed_at = ? WHERE id = ?')
+        .bind(now, rowId).run()
+    }
+    return
+  }
+  if (id.startsWith('crash:')) {
+    const rowId = Number(id.slice(6))
+    if ('read' in patch) {
+      await db.prepare('UPDATE crash_reports SET read_at = ? WHERE id = ?')
+        .bind(patch.read ? now : null, rowId).run()
+    }
+    if (patch.dismissed) {
+      await db.prepare('UPDATE crash_reports SET dismissed_at = ? WHERE id = ?')
+        .bind(now, rowId).run()
+    }
+    return
+  }
+  // Virtual items (announcement / system): state row keyed by item id.
+  const existing = await db.prepare(
+    'SELECT read_at, dismissed_at FROM alert_state WHERE item_key = ?')
+    .bind(id).first()
+  const readAt = 'read' in patch ? (patch.read ? now : null) : (existing?.read_at ?? null)
+  const dismissedAt = patch.dismissed ? now : (existing?.dismissed_at ?? null)
+  await db.prepare(
+    'INSERT INTO alert_state (item_key, read_at, dismissed_at) VALUES (?, ?, ?)' +
+    ' ON CONFLICT(item_key) DO UPDATE SET read_at = excluded.read_at,' +
+    ' dismissed_at = excluded.dismissed_at')
+    .bind(id, readAt, dismissedAt).run()
+}
+
+/**
+ * Apply a center action and return the fresh center. clear-read /
+ * clear-all are computed server-side from the live list (never from
+ * stale client ids); the UI confirms with the user before calling.
+ */
+async function applyAlertAction(db, input) {
+  await ensureSchema(db)
+  const { action, ids } = validateAlertAction(input)
+  const now = Date.now()
+  if (action === 'read' || action === 'unread') {
+    for (const id of ids) await setAlertItemState(db, id, { read: action === 'read' }, now)
+  } else if (action === 'clear-one') {
+    for (const id of ids) await setAlertItemState(db, id, { dismissed: true }, now)
+  } else {
+    const center = await readAlertCenter(db)
+    const targets = action === 'read-all'
+      ? center.items.filter((i) => !i.read)
+      : action === 'clear-read'
+        ? center.items.filter((i) => i.read)
+        : center.items
+    for (const item of targets) {
+      await setAlertItemState(
+        db, item.id,
+        action === 'read-all' ? { read: true } : { dismissed: true },
+        now)
+    }
+  }
+  return readAlertCenter(db)
 }
 
 
@@ -3916,7 +4337,7 @@ async function readChangeLog(db, limit = 100) {
 
 const CONTENT_SECTION_LABELS = {
   announcement: 'شريط الإعلان', home: 'الصفحة الرئيسية والأسئلة الشائعة',
-  whatsNew: 'ما الجديد', pages: 'صفحات المنصات والقانونية',
+ pages: 'صفحات المنصات والقانونية',
   links: 'روابط التواصل', linksVisibility: 'إظهار/إخفاء أيقونات الروابط',
 }
 
@@ -3982,7 +4403,7 @@ async function runDiagnostics(request, env, db) {
     const backups = await listBackups(db)
     return { status: 'ok',
       detail: `المحتوى سليم وقابل للقراءة. شريط الإعلان ${content.announcement.enabled ? 'مفعّل' : 'موقوف'}، ` +
-        `أسئلة شائعة: ${content.home.faq.length}، تحديثات «ما الجديد»: ${content.whatsNew.entries.length}، ` +
+        `أسئلة شائعة: ${content.home.faq.length}، ` +
         `نسخ احتياطية: ${backups.length}.` }
   })
 
@@ -4034,14 +4455,17 @@ async function runDiagnostics(request, env, db) {
     const fails = await readFailedLogins(db)
     const recentFails = fails.filter((t) => Date.now() - t < 86400000).length
     const strong = (auth.iterations || 0) >= PBKDF2_ITERATIONS
-    return { status: strong ? 'ok' : 'warn',
-      detail: `كلمة السر محفوظة مشفرة (PBKDF2 ×${auth.iterations || 0})${strong ? '' : ' — هتتحدث تلقائيًا مع أول دخول جاي'}، ` +
-        `جلسات مفتوحة: ${sessions.length}، محاولات دخول فاشلة آخر 24 ساعة: ${recentFails}.` }
+    return { status: 'ok',
+      detail: `كلمة السر محفوظة مشفرة (PBKDF2 ×${auth.iterations || 0})` +
+        (strong ? ' — ده المعيار القوي الحالي.' :
+          ` — محمية، والترقية لـ×${PBKDF2_ITERATIONS} مجدولة تلقائيًا عند تسجيل الخروج والدخول من جديد، من غير ما تغيّر كلمة السر. الجلسة المفتوحة الحالية ما بتفعّلش الترقية، وده طبيعي ومش خطر.`) +
+        ` جلسات مفتوحة: ${sessions.length} (راجعها واقفل أي جلسة مش بتاعتك من تبويب «أمان الحساب»)، ` +
+        `محاولات دخول فاشلة آخر 24 ساعة: ${recentFails} (القفل المؤقت بيشتغل بعد ${LOGIN_LOCK_THRESHOLD} محاولات غلط من نفس الشبكة).` }
   })
 
   await add('assets', 'صفحات وملفات الموقع', async () => {
     if (!env.ASSETS) return { status: 'info', detail: 'رابط الملفات الثابتة مش متاح في البيئة دي.' }
-    const paths = ['/', '/admin', '/status', '/whats-new', '/privacy',
+    const paths = ['/', '/admin', '/status', '/privacy',
       '/terms', '/sw.js', '/site.webmanifest', '/sitemap.xml']
     const results = []
     for (const path of paths) {
@@ -4160,7 +4584,6 @@ function importPreview(v) {
     announcementScheduled: v.content.announcement.startAt != null ||
       v.content.announcement.endAt != null,
     seoOverrides: Object.keys(v.seo).length,
-    whatsNewEntries: v.content.whatsNew?.entries?.length || 0,
     appAnnouncement: !!v.appAnnouncement,
     appAnnouncementWasEnabled: v.appAnnouncement?.wasEnabled === true,
   }
@@ -4193,22 +4616,44 @@ async function handleAdmin(request, env, pathname, ctx) {
     if (body !== '{}') {
       try {
         const doc = JSON.parse(body)
-        if (doc && typeof doc === 'object' && doc.announcement &&
-            typeof doc.announcement === 'object') {
-          doc.announcement = {
-            ...doc.announcement,
-            enabled: announcementEffective(doc.announcement),
+        if (doc && typeof doc === 'object') {
+          if (doc.announcement && typeof doc.announcement === 'object') {
+            doc.announcement = {
+              ...doc.announcement,
+              enabled: announcementEffective(doc.announcement),
+            }
           }
-          body = JSON.stringify(doc)
+          // Homepage scope: only what it renders. The full document
+          // (8 guide pages + What's New) was ~32KB on the critical
+          // path; scope=home cuts it to the home slice.
+          const scope = new URL(request.url).searchParams.get('scope')
+          body = scope === 'home'
+            ? JSON.stringify({
+                announcement: doc.announcement, home: doc.home,
+                links: doc.links, linksVisibility: doc.linksVisibility,
+              })
+            : JSON.stringify(doc)
         }
       } catch { /* corrupt stored doc: serve as-is, client falls back */ }
     }
     const origin = corsOrigin(request)
+    // ETag + stale-while-revalidate: repeat visits answer instantly
+    // from cache while a fresh copy is fetched behind the scenes.
+    let hash = 0
+    for (let i = 0; i < body.length; i++) {
+      hash = ((hash << 5) - hash + body.charCodeAt(i)) | 0
+    }
+    const etag = `"c${(hash >>> 0).toString(36)}-${body.length}"`
     const headers = {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'public, max-age=60, s-maxage=60',
+      'Cache-Control':
+        'public, max-age=60, s-maxage=300, stale-while-revalidate=86400',
+      ETag: etag,
     }
     if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
+    if (request.headers.get('If-None-Match') === etag) {
+      return new Response(null, { status: 304, headers })
+    }
     return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers })
   }
 
@@ -4340,11 +4785,13 @@ async function handleAdmin(request, env, pathname, ctx) {
   if (pathname === '/api/admin/login') {
     if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
     await durableRateLimit(env, ip, 'admin-login')
-    const failKey = 'loginfail:' + ip
-    const fails = Number((await storeGet(db, failKey)) || 0)
+    const fails = await readLoginFails(db, ip)
     if (fails >= LOGIN_LOCK_THRESHOLD) {
-      await recordFailedLogin(db)
-      throw err(429, 'محاولات دخول كتير غلط. استنى ربع ساعة وجرّب تاني.')
+      // Locked attempts are refused before any password check and are
+      // NOT added to the failed-login log, so hammering during the
+      // lock cannot inflate the owner's security history.
+      throw err(429, 'محاولات دخول كتير غلط. استنى ربع ساعة وجرّب تاني.',
+        { 'Retry-After': String(LOGIN_LOCK_SECONDS) })
     }
     const auth = await getAuth(db)
     if (!auth) throw err(409, 'لسه ما اتعينتش كلمة سر. اعمل الإعداد الأول.')
@@ -4352,18 +4799,22 @@ async function handleAdmin(request, env, pathname, ctx) {
     const password = typeof body?.password === 'string' ? body.password : ''
     const hash = await pbkdf2Hex(password, auth.salt, auth.iterations)
     if (!timingSafeEqual(hash, auth.hash)) {
-      await storePut(db, failKey, String(fails + 1), 900)
+      await writeLoginFails(db, ip, fails + 1)
       await recordFailedLogin(db)
       throw err(401, 'كلمة السر غلط.')
     }
-    await storeDelete(db, failKey)
+    await clearLoginFails(db, ip)
     // Transparent work-factor upgrade: rehash at the current iteration
     // count now that the password is proven. Best-effort — a failure here
     // must never block a valid login.
     try {
       if ((auth.iterations || 0) < PBKDF2_ITERATIONS) {
-        auth.hash = await pbkdf2Hex(password, auth.salt, PBKDF2_ITERATIONS)
+        // Rotate the salt together with the work-factor upgrade.
+        const salt = randomHex(16)
+        auth.hash = await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS)
+        auth.salt = salt
         auth.iterations = PBKDF2_ITERATIONS
+        auth.hashUpgradedAt = Date.now()
       }
       auth.lastLoginAt = Date.now()
       await storePut(db, 'auth', JSON.stringify(auth))
@@ -4493,7 +4944,7 @@ async function handleAdmin(request, env, pathname, ctx) {
     if (request.method !== 'GET') throw err(405, 'طريقة الطلب مش صحيحة.')
     const session = await requireSession(request, db)
     if (!session) throw err(401, 'لازم تسجل دخول الأول.')
-    const fails = Number((await storeGet(db, 'loginfail:' + ip)) || 0)
+    const fails = await readLoginFails(db, ip)
     return adminJson(request, 200, {
       sessions: await listSessions(db, session.sid),
       failedLogins: await readFailedLogins(db),
@@ -4501,6 +4952,13 @@ async function handleAdmin(request, env, pathname, ctx) {
         fails,
         threshold: LOGIN_LOCK_THRESHOLD,
         locked: fails >= LOGIN_LOCK_THRESHOLD,
+        lockSeconds: LOGIN_LOCK_SECONDS,
+      },
+      passwordHash: {
+        algorithm: 'PBKDF2-SHA256',
+        iterations: session.auth.iterations || 0,
+        targetIterations: PBKDF2_ITERATIONS,
+        upgradePending: (session.auth.iterations || 0) < PBKDF2_ITERATIONS,
       },
       passwordChangedAt: session.auth.passwordChangedAt || null,
       lastLoginAt: session.auth.lastLoginAt || null,
@@ -4524,6 +4982,7 @@ async function handleAdmin(request, env, pathname, ctx) {
     const auth = session.auth
     const hash = await pbkdf2Hex(current, auth.salt, auth.iterations)
     if (!timingSafeEqual(hash, auth.hash)) {
+      await writeLoginFails(db, ip, (await readLoginFails(db, ip)) + 1)
       await recordFailedLogin(db)
       throw err(401, 'كلمة السر الحالية غلط. ما اتغيرش حاجة.')
     }
@@ -4566,6 +5025,61 @@ async function handleAdmin(request, env, pathname, ctx) {
       }
     }
     throw err(404, 'الجلسة دي مش موجودة أو اتقفلت أصلًا.')
+  }
+
+  if (pathname === '/api/admin/security/clear-cache') {
+    if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
+    await requireAdmin(request, db)
+    const cleared = await clearTempCache(db)
+    await recordAdminChange(db, 'أمان الحساب', 'clear-cache',
+      'اتمسح الكاش المؤقت (' + cleared.length + ' عنصر).')
+    return adminJson(request, 200, { ok: true, cleared: cleared.length })
+  }
+
+  if (pathname === '/ads.txt') {
+    const txt = db ? await storeGet(db, 'adsTxt') : null
+    if (!txt) throw err(404, 'ads.txt مش منشور.')
+    return new Response(txt, { headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600' } })
+  }
+
+  if (pathname === '/api/ads') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      throw err(405, 'طريقة الطلب مش صحيحة.')
+    }
+    const ads = await readAds(db)
+    const pub = Object.fromEntries(Object.entries(ads)
+      .filter(([, slot]) => adSlotReady(slot)))
+    return adminJson(request, 200, { slots: pub },
+      { 'Cache-Control': 'public, max-age=60, s-maxage=60' })
+  }
+
+  if (pathname === '/api/admin/ads' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      ads: await readAds(db),
+      adsTxt: (await storeGet(db, 'adsTxt')) || '',
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/ads' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 64 * 1024)
+    const ads = validateAds(body?.ads)
+    const adsTxt = typeof body?.adsTxt === 'string'
+      ? body.adsTxt.slice(0, 4000) : ''
+    if (adsTxt && !/^[\w.,\-\s#]+$/.test(adsTxt)) {
+      throw err(400, 'محتوى ads.txt فيه رموز غير مسموحة.')
+    }
+    await storePut(db, ADS_KEY, JSON.stringify(ads))
+    if (adsTxt.trim()) await storePut(db, 'adsTxt', adsTxt.trim() + '\n')
+    else await storeDelete(db, 'adsTxt')
+    await recordAdminChange(db, 'المساحات الإعلانية', 'ads',
+      'اتحدثت إعدادات المساحات الإعلانية.')
+    return adminJson(request, 200, { ok: true, ads })
   }
 
   if (pathname === '/api/admin/seo' && request.method === 'GET') {
@@ -4612,9 +5126,25 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
     const session = await requireSession(request, db)
     if (!session) throw err(401, 'لازم تسجل دخول الأول.')
     return adminJson(request, 200, {
-      ...(await readAlerts(db)),
+      ...(await readAlertCenter(db)),
       csrf: await csrfToken(session.auth, session.sid),
     })
+  }
+
+  // Alerts-center actions (mark read / clear). Same session + CSRF as
+  // every dashboard write; clearing is a soft dismiss server-side and
+  // the UI confirms before clear-read / clear-all / clear-one.
+  if (pathname === '/api/admin/alerts/action' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    const center = await applyAlertAction(db, body)
+    const action = body?.action
+    await recordAdminChange(db, 'التنبيهات', String(action || 'action'),
+      action === 'clear-all' ? 'اتمسحت كل التنبيهات من مركز التنبيهات بعد تأكيد.'
+        : action === 'clear-read' ? 'اتمسحت التنبيهات المقروءة من مركز التنبيهات بعد تأكيد.'
+        : action === 'clear-one' ? 'اتمسح تنبيه من مركز التنبيهات بعد تأكيد.'
+        : 'اتحدثت حالة قراءة التنبيهات في مركز التنبيهات.')
+    return adminJson(request, 200, { ok: true, ...center })
   }
 
   if (pathname === '/api/admin/crash-reports' && request.method === 'GET') {
@@ -4633,7 +5163,7 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
     await storePut(db, ALERTS_CONFIG_KEY, JSON.stringify({ threshold }))
     await recordAdminChange(db, 'التنبيهات', 'config',
       'اتغير حد تنبيه الفشل المتتالي لـ ' + threshold + '.')
-    return adminJson(request, 200, { ok: true, ...(await readAlerts(db)) })
+    return adminJson(request, 200, { ok: true, ...(await readAlertCenter(db)) })
   }
 
   if (pathname === '/api/admin/export' && request.method === 'POST') {
@@ -4781,7 +5311,7 @@ export async function handleApi(request, env, ctx) {
     const ip = clientIp(request)
     if (pathname === '/api/content' || pathname === '/api/app-announcement' ||
         pathname === '/api/app-stats' || pathname === '/api/crash-report' ||
-        pathname === '/api/platform-status' ||
+        pathname === '/api/platform-status' || pathname === '/api/ads' || pathname === '/ads.txt' ||
         pathname.startsWith('/api/admin/')) {
       return await handleAdmin(request, env, pathname, ctx)
     }
@@ -4900,6 +5430,24 @@ export const __securityTest = {
 // Local Phase 5A reliability-test hooks (pure functions + recorders
 // against a local fake D1; no secrets). Used by
 // tests/reliability-phase5a.test.mjs; harmless in production.
+// Local alerts-center test hooks (pure helpers + center against a
+// local fake D1; no secrets). Used by tests/alerts-center.test.mjs.
+export const __alertsTest = {
+  ALERT_SEVERITIES, platformAlertSeverity, crashAlertSeverity,
+  validateAlertAction, readAlertCenter, applyAlertAction, ensureSchema,
+  resetSchemaCache() { schemaReady = null },
+}
+
+// Local admin-security test hooks (fake D1 only; no secrets).
+export const __adminSecurityTest = {
+  PBKDF2_ITERATIONS, LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_SECONDS,
+  pbkdf2Hex, loginFailKey, readLoginFails, writeLoginFails,
+  clearLoginFails, recordFailedLogin, readFailedLogins,
+  listSessions, revokeOtherSessions, storeGet, storePut, ensureSchema,
+  clearTempCache, TEMP_CACHE_KEYS, validateAds, readAds, adSlotReady,
+  resetSchemaCache() { schemaReady = null },
+}
+
 export const __reliabilityTest = {
   DIAGNOSTICS, HEALTH_STATES, diagnoseError, deriveHealthState,
   normaliseDiagCode, recordStat, readStats, readPublicPlatformStatus,

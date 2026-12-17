@@ -117,6 +117,15 @@ test('deriveHealthState: thresholds — one bad link never downs a platform', ()
     avgLatencyMs: 9000, lastEventAt: 1 }), 'degraded')
   assert.equal(R.deriveHealthState({ ...base, successCount: 20, failureCount: 1,
     avgLatencyMs: 800, lastEventAt: 1 }), 'operational')
+  // Recent success recovers despite poor lifetime rate/latency
+  // (TikTok region-restricted history must not stick as degraded).
+  assert.equal(R.deriveHealthState({ ...base, successCount: 3, failureCount: 9,
+    avgLatencyMs: 20000, lastSuccessAt: 200, lastFailureAt: 100,
+    lastEventAt: 200 }), 'operational')
+  // A content-specific last failure never degrades either.
+  assert.equal(R.deriveHealthState({ ...base, successCount: 3, failureCount: 9,
+    lastErrorCode: 'region_restricted', lastSuccessAt: 100,
+    lastFailureAt: 200, lastEventAt: 200 }), 'operational')
 })
 
 // ------------------------------------------------------------ recording
@@ -376,4 +385,34 @@ test('HTTP app-stats: optional latency/errorCode accepted, junk ignored', async 
   assert.equal(st.successCount, 1)
   assert.equal(st.failureCount, 1)
   assert.equal(st.avgLatencyMs, 900)
+})
+
+test('HTTP analyse: TikTok region-restricted page is diagnosed, not a 500', async () => {
+  // Proven live 2026-12-17: TikTok serves HTTP 200 with no
+  // itemStruct and statusCode 10231 (cross_border_violation) for
+  // videos not available in the server region. The extractor used
+  // to dereference the null item and crash into a generic 500.
+  const { db, env } = freshEnv()
+  const waits = []
+  const ctx = { waitUntil: (p) => waits.push(p) }
+  const page = '<html><head><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" ' +
+    'type="application/json">{"__DEFAULT_SCOPE__":{' +
+    '"webapp.reflow.video.detail":{"statusCode":10231,"statusMessage":""}}}' +
+    '</script></head></html>'
+  const res = await withFetch(
+    async () => new Response(page, { status: 200 }),
+    () => handleApi(new Request('https://vidoza-web.pages.dev/api/analyse', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: 'https://www.tiktok.com/@.music.live10/video/7717451089615916294',
+      }),
+    }), env, ctx))
+  assert.equal(res.status, 422)
+  const body = await res.json()
+  assert.equal(body.diagnostic.code, 'region_restricted')
+  assert.match(body.errorAr, /جغرافيًا/)
+  assert.match(body.diagnostic.suggestionAr, /تطبيق Vidoza/)
+  await Promise.all(waits)
+  // Content-specific cause: must not degrade TikTok health.
+  assert.equal((await statusOf(db, 'tiktok')).faultStreak, 0)
 })

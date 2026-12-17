@@ -1,3 +1,21 @@
+/* Font faces inlined into the main bundle CSS (2026-12-17): the
+   separate render-blocking /fonts.css request is gone from the
+   homepage critical path. Static pages still use /fonts.css, now
+   cached immutably. Fallback metrics keep the swap shift small. */
+@font-face{font-family:'Tajawal Fallback';src:local('Arial'),local('Segoe UI'),local('Roboto');size-adjust:104%;ascent-override:92%;descent-override:28%;line-gap-override:0%}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/tajawal-400-arabic.woff2) format('woff2');unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/tajawal-400-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:500;font-display:swap;src:url(/fonts/tajawal-500-arabic.woff2) format('woff2');unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:500;font-display:swap;src:url(/fonts/tajawal-500-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/tajawal-700-arabic.woff2) format('woff2');unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/tajawal-700-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:800;font-display:swap;src:url(/fonts/tajawal-800-arabic.woff2) format('woff2');unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:800;font-display:swap;src:url(/fonts/tajawal-800-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:900;font-display:swap;src:url(/fonts/tajawal-900-arabic.woff2) format('woff2');unicode-range:U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC, U+102E0-102FB, U+10E60-10E7E, U+10EC2-10EC7, U+10EC9-10EEE, U+10EF0-10EFF, U+1EE00-1EE03, U+1EE05-1EE1F, U+1EE21-1EE22, U+1EE24, U+1EE27, U+1EE29-1EE32, U+1EE34-1EE37, U+1EE39, U+1EE3B, U+1EE42, U+1EE47, U+1EE49, U+1EE4B, U+1EE4D-1EE4F, U+1EE51-1EE52, U+1EE54, U+1EE57, U+1EE59, U+1EE5B, U+1EE5D, U+1EE5F, U+1EE61-1EE62, U+1EE64, U+1EE67-1EE6A, U+1EE6C-1EE72, U+1EE74-1EE77, U+1EE79-1EE7C, U+1EE7E, U+1EE80-1EE89, U+1EE8B-1EE9B, U+1EEA1-1EEA3, U+1EEA5-1EEA9, U+1EEAB-1EEBB, U+1EEF0-1EEF1;}
+@font-face{font-family:'Tajawal';font-style:normal;font-weight:900;font-display:swap;src:url(/fonts/tajawal-900-latin.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;}
+
+@font-face{font-family:'Fort Avenue';font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/fort-avenue-v.woff2) format('woff2');unicode-range:U+0056;}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -18,7 +36,7 @@ body {
   overflow-x: clip;
   background: var(--ink);
   color: #fff;
-  font-family: Tajawal, system-ui, sans-serif;
+  font-family: Tajawal, 'Tajawal Fallback', system-ui, sans-serif;
 }
 
 ::selection {
@@ -156,3 +174,45 @@ body {
 .v-glitch::before,.v-glitch::after{content:attr(data-text);position:absolute;inset:0;color:#fff;pointer-events:none}
 .v-glitch::before{clip-path:inset(16% 0 64% 0);transform:translateX(.08em)}
 .v-glitch::after{clip-path:inset(56% 0 20% 0);transform:translateX(-.08em)}
+
+/* Hero sentence («الصق الرابط، وخلّي Vidoza يتعرف عليه»): 2.75rem exactly
+   (VANTOM, 2026-12-16). On narrow phones it scales down responsively so
+   the layout never breaks; 2.75rem stays the maximum. */
+.hero-title{font-size:2.75rem;line-height:1.35}
+@media (max-width:520px){.hero-title{font-size:clamp(1.9rem,10vw,2.75rem)}}
+
+/* Site notifications: one professional Vidoza card, four kinds —
+   success / error / warning / info — each with its own icon, kind
+   label and accent colour on the dark identity surface (#191B1F,
+   reds #C51D24/#E52A30, Tajawal). Success/info auto-dismiss (thin
+   countdown bar, pauses on hover/focus); error/warning stay until
+   cleared. «مسح الكل» pill appears when 2+ notices are visible. */
+@keyframes notice-in{from{opacity:0;transform:translateY(-6px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes notice-out{from{opacity:1;transform:translateY(0) scale(1)}to{opacity:0;transform:translateY(-6px) scale(.99)}}
+@keyframes notice-countdown{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+.notice-card{--notice-accent:var(--brand-light);--notice-tint:rgba(229,42,48,.14);position:relative;overflow:hidden;display:flex;align-items:flex-start;gap:.65rem;border:1px solid color-mix(in srgb,var(--notice-accent) 45%,transparent);border-inline-start:4px solid var(--notice-accent);background:linear-gradient(135deg,var(--notice-tint),var(--field) 55%);border-radius:1rem;padding:.8rem 1rem;text-align:start;color:#e8e8ea;font-family:Tajawal,system-ui,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.35);animation:notice-in .3s ease both}
+.notice-card[data-kind="success"]{--notice-accent:#2fbf71;--notice-tint:rgba(47,191,113,.13)}
+.notice-card[data-kind="error"]{--notice-accent:var(--brand-light);--notice-tint:rgba(197,29,36,.16)}
+.notice-card[data-kind="warning"]{--notice-accent:#f5a623;--notice-tint:rgba(245,166,35,.13)}
+.notice-card[data-kind="info"]{--notice-accent:#4ea8de;--notice-tint:rgba(78,168,222,.13)}
+.notice-leaving{animation:notice-out .24s ease both;pointer-events:none}
+.notice-icon{flex:none;width:1.35rem;height:1.35rem;margin-top:.1rem;color:var(--notice-accent,#fff)}
+.notice-kind{display:inline-block;margin-inline-end:.5rem;padding:.05rem .55rem;border:1px solid color-mix(in srgb,var(--notice-accent) 55%,transparent);border-radius:9999px;color:var(--notice-accent);font-size:.72rem;font-weight:900;vertical-align:.12em}
+.notice-countdown{position:absolute;inset-inline:0;bottom:0;height:3px;background:var(--notice-accent);transform-origin:right;animation:notice-countdown linear both}
+[dir="ltr"] .notice-countdown{transform-origin:left}
+.notice-countdown.is-paused{animation-play-state:paused}
+.notice-clear{flex:none;border:1px solid rgba(229,42,48,.55);background:rgba(21,22,25,.75);color:#fff;border-radius:9999px;padding:.3rem .8rem;font-size:.8rem;font-weight:800;transition:background .15s ease,transform .15s ease}
+.notice-clear:hover,.notice-clear:focus-visible{background:linear-gradient(135deg,var(--brand-light),var(--brand) 55%,var(--brand-dark));transform:translateY(-1px)}
+/* Dashboard announcement bar keeps its red full-width identity; the
+   kind icon sits inline and exit uses the same soft motion. */
+.notice-bar .notice-icon{display:inline-block;width:1.1rem;height:1.1rem;margin-inline-end:.45rem;vertical-align:-.22em;color:#fff}
+.notice-clear-all{position:fixed;bottom:1.25rem;inset-inline-end:1.25rem;z-index:50;display:flex;align-items:center;gap:.5rem;border:1px solid rgba(229,42,48,.65);background:rgba(25,27,31,.92);color:#fff;border-radius:9999px;padding:.55rem 1.05rem;font-family:Tajawal,system-ui,sans-serif;font-size:.85rem;font-weight:900;box-shadow:0 12px 32px rgba(0,0,0,.5);backdrop-filter:blur(6px);animation:notice-in .3s ease both;transition:background .15s ease,transform .15s ease}
+.notice-clear-all:hover,.notice-clear-all:focus-visible{background:linear-gradient(135deg,var(--brand-light),var(--brand) 55%,var(--brand-dark));transform:translateY(-1px)}
+.notice-clear-all-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.35rem;height:1.35rem;padding:0 .3rem;border-radius:9999px;background:var(--brand);color:#fff;font-size:.75rem}
+@media (prefers-reduced-motion: reduce){
+  .notice-card,.notice-clear-all{animation:none}
+  .notice-leaving{animation:none;opacity:0}
+  .notice-clear,.notice-clear-all{transition:none}
+  .notice-clear:hover,.notice-clear-all:hover{transform:none}
+  .notice-countdown{display:none}
+}

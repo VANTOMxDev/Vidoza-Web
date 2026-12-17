@@ -1,4 +1,4 @@
-'use strict'
+'use strict';
 /* Vidoza admin dashboard. Plain-text editing only: every value is rendered
  * with textContent, never innerHTML, so edited content cannot inject HTML. */
 
@@ -15,6 +15,18 @@ function el(tag, className, text) {
   if (className) node.className = className
   if (text != null) node.textContent = text
   return node
+}
+
+/* A render target can be absent when a stale cached admin.html meets a
+ * newer admin.js (or vice versa) across a deploy. Clearing must never
+ * throw «Cannot read properties of null (reading 'replaceChildren')»:
+ * callers check the boolean / guard and skip only that section, so a
+ * missing container degrades one panel instead of killing the whole
+ * dashboard script. Real data errors still surface via api(). */
+function clearEl(node) {
+  if (!node) return false
+  node.replaceChildren()
+  return true
 }
 
 async function api(path, options = {}) {
@@ -134,7 +146,7 @@ function field(labelText, value, onInput, opts = {}) {
 
 function renderCards(containerId, list, label, bodyMax = 1200) {
   const box = document.getElementById(containerId)
-  box.replaceChildren()
+  if (!clearEl(box)) return
   list.forEach((card, i) => {
     const wrap = el('div', 'item-card')
     const head = el('div', 'item-head')
@@ -156,7 +168,7 @@ function renderCards(containerId, list, label, bodyMax = 1200) {
 
 function renderFaq() {
   const box = $('#faq-editor')
-  box.replaceChildren()
+  if (!clearEl(box)) return
   draft.home.faq.forEach((item, i) => {
     const wrap = el('div', 'item-card')
     const head = el('div', 'item-head')
@@ -205,7 +217,7 @@ function renderPageEditor() {
   }
   select.value = currentPage
   const page = draft.pages[currentPage]
-  box.replaceChildren()
+  clearEl(box)
   if (!page) { box.append(el('p', 'muted', 'الصفحة دي مش متاحة للتعديل.')); return }
   box.append(
     field('العنوان الرئيسي', page.heroTitle, (v) => { page.heroTitle = v }, { maxlength: 300 }),
@@ -221,7 +233,7 @@ function renderPageEditor() {
     faqBox.id = 'page-faq-editor'
     box.append(faqBox)
     const renderPageFaq = () => {
-      faqBox.replaceChildren()
+      clearEl(faqBox)
       page.faq.forEach((item, i) => {
         const wrap = el('div', 'item-card')
         const head = el('div', 'item-head')
@@ -245,50 +257,9 @@ function renderPageEditor() {
   )
 }
 
-/* «ما الجديد» editor: entries list + live plain-text preview. Content
- * saved before this feature has no whatsNew — seed from defaults. */
-function ensureWhatsNew() {
-  if (!draft.whatsNew || typeof draft.whatsNew !== 'object' ||
-      !Array.isArray(draft.whatsNew.entries)) {
-    draft.whatsNew = clone(defaults.whatsNew || { title: 'ما الجديد في Vidoza', intro: '', entries: [] })
-  }
-}
-function renderWhatsNewPreview() {
-  const box = $('#whatsnew-preview')
-  if (!box || !draft) return
-  ensureWhatsNew()
-  box.replaceChildren()
-  box.append(el('strong', null, draft.whatsNew.title || 'ما الجديد في Vidoza'))
-  if (draft.whatsNew.intro) box.append(el('p', null, draft.whatsNew.intro))
-  for (const e of draft.whatsNew.entries) {
-    box.append(el('strong', null, [e.version, e.date].filter(Boolean).join(' — ')))
-    box.append(el('p', null, e.body || ''))
-  }
-  if (!draft.whatsNew.entries.length) box.append(el('p', 'muted', 'مفيش تحديثات لسه.'))
-}
-function renderWhatsNew() {
-  const box = $('#whatsnew-editor')
-  if (!box || !draft) return
-  ensureWhatsNew()
-  box.replaceChildren()
-  draft.whatsNew.entries.forEach((entry, i) => {
-    const wrap = el('div', 'item-card')
-    const head = el('div', 'item-head')
-    head.append(el('strong', null, `تحديث ${i + 1}`),
-      itemTools(draft.whatsNew.entries, i, renderWhatsNew, 'التحديث'))
-    const upd = (fn) => (v) => { fn(v); renderWhatsNewPreview() }
-    wrap.append(head,
-      field('الإصدار', entry.version, upd((v) => { entry.version = v }), { maxlength: 80 }),
-      field('التاريخ', entry.date, upd((v) => { entry.date = v }), { maxlength: 40 }),
-      field('نص التحديث', entry.body, upd((v) => { entry.body = v }), { rows: 3, maxlength: 2000 }))
-    box.append(wrap)
-  })
-  renderWhatsNewPreview()
-}
-
 function renderBackups() {
   const box = $('#backups-list')
-  box.replaceChildren()
+  if (!clearEl(box)) return
   if (!backups.length) {
     box.append(el('p', 'muted', 'مفيش نسخ احتياطية لسه. أول حفظ هيعمل نسخة من المحتوى اللي قبله.'))
     return
@@ -321,7 +292,7 @@ function renderBackups() {
 
 function renderPreview() {
   const box = $('#preview-box')
-  box.replaceChildren()
+  if (!clearEl(box) || !draft) return
   if (announcementEffectiveNow(draft.announcement) && draft.announcement.text.trim()) {
     box.append(el('div', 'pv-announce', draft.announcement.text))
   } else if (draft.announcement.enabled && draft.announcement.text.trim()) {
@@ -362,13 +333,6 @@ function renderPreview() {
   box.append(socialRow)
   box.append(el('h3', null, draft.home.appTitle))
   box.append(el('p', 'pv-desc', draft.home.appDesc))
-  ensureWhatsNew()
-  box.append(el('h3', null, draft.whatsNew.title || 'ما الجديد'))
-  for (const e of draft.whatsNew.entries) {
-    const c = el('div', 'pv-card')
-    c.append(el('h4', null, [e.version, e.date].filter(Boolean).join(' — ')), el('p', null, e.body))
-    box.append(c)
-  }
   box.append(el('h3', null, draft.home.faqTitle))
   for (const item of draft.home.faq) {
     const d = document.createElement('details')
@@ -416,14 +380,12 @@ function initLinkEyes() {
 }
 
 function refreshEditors() {
-  ensureWhatsNew()
   bindInputs()
   renderAnnouncementSchedule()
   renderLinkEyes()
   renderCards('features-editor', draft.home.features, 'ميزة')
   renderCards('steps-editor', draft.home.steps, 'خطوة')
   renderFaq()
-  renderWhatsNew()
   renderBackups()
   if (typeof renderPageEditor === 'function') renderPageEditor()
 }
@@ -574,7 +536,7 @@ const HEALTH_LABELS = {
 let statsDays = 7
 let statsLoaded = false
 let statsSource = 'all' // 'all' | 'web' (الموقع) | 'app' (التطبيق)
-let statusSource = 'all'
+let statusSource = 'web'
 let lastStatsData = null
 const SOURCE_LABELS = { all: 'الكل', web: 'الموقع', app: 'التطبيق' }
 
@@ -600,7 +562,7 @@ function statsView(data, source) {
 function renderStats(data) {
   data = statsView(data, statsSource)
   const totals = $('#stats-totals')
-  totals.replaceChildren()
+  clearEl(totals)
   const cards = [
     [data.totals.analyses, 'تحليل'],
     [data.totals.downloads, 'بدء تنزيل'],
@@ -611,15 +573,15 @@ function renderStats(data) {
     const card = el('div', 'stat-card')
     card.append(el('span', 'num', typeof num === 'number' ? fmtNum(num) : num),
       el('span', 'lbl', lbl))
-    totals.append(card)
+    if (totals) totals.append(card)
   }
 
   const box = $('#stats-platforms')
-  box.replaceChildren()
+  clearEl(box)
   const maxA = Math.max(0, ...data.platforms.map((p) => p.analyses))
   const maxD = Math.max(0, ...data.platforms.map((p) => p.downloads))
   if (!maxA && !maxD) {
-    box.append(el('p', 'muted', 'لسه مفيش أرقام في الفترة دي. الأرقام هتبدأ تتجمع من أول تحليل أو تنزيل بعد التحديث ده.'))
+    if (box) box.append(el('p', 'muted', 'لسه مفيش أرقام في الفترة دي. الأرقام هتبدأ تتجمع من أول تحليل أو تنزيل بعد التحديث ده.'))
   }
   for (const p of data.platforms) {
     const row = el('div', 'stat-row')
@@ -637,11 +599,11 @@ function renderStats(data) {
     const legend = el('div', 'bar-legend')
     legend.append(el('span', null, 'الأحمر: تحليلات'), el('span', null, 'الدهبي: تنزيلات'))
     row.append(legend)
-    box.append(row)
+    if (box) box.append(row)
   }
 
   const daily = $('#stats-daily')
-  daily.replaceChildren()
+  clearEl(daily)
   const maxDay = Math.max(0, ...data.daily.map((d) => Math.max(d.analyses, d.downloads)))
   for (const d of data.daily) {
     const row = el('div', 'daily-row')
@@ -652,7 +614,7 @@ function renderStats(data) {
     track.append(fill)
     row.append(track, el('span', 'nums',
       fmtNum(d.analyses) + ' تحليل · ' + fmtNum(d.downloads) + ' تنزيل'))
-    daily.append(row)
+    if (daily) daily.append(row)
   }
 }
 
@@ -665,7 +627,7 @@ function fmtMs(ms) {
 function renderPlatformStatus(data) {
   const view = statsView(data, statusSource)
   const box = $('#platform-status-list')
-  box.replaceChildren()
+  clearEl(box)
   for (const st of view.status) {
     const health = st.healthState || st.state
     const card = el('div', 'status-card')
@@ -702,7 +664,7 @@ function renderPlatformStatus(data) {
     } else if (st.consecutiveFailures > 0) {
       card.append(line('فشل متتالي', fmtNum(st.consecutiveFailures) + ' مرة'))
     }
-    box.append(card)
+    if (box) box.append(card)
   }
   renderHealthHistory(data)
   renderDiagnosticLogs(data)
@@ -710,8 +672,7 @@ function renderPlatformStatus(data) {
 
 function renderHealthHistory(data) {
   const box = $('#health-history')
-  if (!box) return
-  box.replaceChildren()
+  if (!clearEl(box)) return
   const rows = (data.healthHistory || []).filter(
     (r) => statusSource === 'all' || r.source === statusSource)
   if (!rows.length) {
@@ -732,8 +693,7 @@ function renderHealthHistory(data) {
 
 function renderDiagnosticLogs(data) {
   const box = $('#diagnostic-logs')
-  if (!box) return
-  box.replaceChildren()
+  if (!clearEl(box)) return
   const rows = (data.diagnosticLogs || []).filter(
     (r) => statusSource === 'all' || r.source === statusSource)
   if (!rows.length) {
@@ -791,7 +751,7 @@ function initStats() {
   })
   document.querySelectorAll('.status-source').forEach((btn) => {
     btn.onclick = () => {
-      statusSource = btn.getAttribute('data-source') || 'all'
+      statusSource = 'web'
       document.querySelectorAll('.status-source').forEach((b) =>
         b.classList.toggle('is-active', b === btn))
       if (lastStatsData) renderPlatformStatus(lastStatsData)
@@ -825,12 +785,23 @@ function renderSecurity(data) {
   if (data.passwordChangedAt) {
     meta.push('آخر تغيير لكلمة السر: ' + fmtWhen(data.passwordChangedAt))
   }
-  $('#security-password-meta').textContent = meta.join(' · ')
+  const pwMeta = $('#security-password-meta')
+  if (pwMeta) pwMeta.textContent = meta.join(' · ')
+  const hashMeta = $('#security-hash-meta')
+  if (hashMeta && data.passwordHash) {
+    const h = data.passwordHash
+    hashMeta.textContent = h.upgradePending
+      ? 'تشفير كلمة السر: ' + h.algorithm + ' ×' + fmtNum(h.iterations) +
+        ' — محمية، والترقية لـ×' + fmtNum(h.targetIterations) +
+        ' مجدولة تلقائيًا عند تسجيل الخروج والدخول من جديد، من غير ما تغيّر كلمة السر. جلستك المفتوحة الحالية ما بتفعّلش الترقية، وده طبيعي ومش خطر.'
+      : 'تشفير كلمة السر: ' + h.algorithm + ' ×' + fmtNum(h.iterations) +
+        ' — ده المعيار القوي الحالي.'
+  }
 
   const list = $('#sessions-list')
-  list.replaceChildren()
+  clearEl(list)
   if (!data.sessions.length) {
-    list.append(el('p', 'muted', 'مفيش جلسات مفتوحة.'))
+    if (list) list.append(el('p', 'muted', 'مفيش جلسات مفتوحة.'))
   }
   for (const sess of data.sessions) {
     const row = el('div', 'backup-row')
@@ -859,13 +830,15 @@ function renderSecurity(data) {
       }
       row.append(btn)
     }
-    list.append(row)
+    if (list) list.append(row)
   }
-  $('#sessions-close-others').disabled =
+  const closeOthers = $('#sessions-close-others')
+  if (closeOthers) closeOthers.disabled =
     !data.sessions.some((sess) => !sess.current)
 
   const lock = data.lockout || {}
-  $('#lockout-state').textContent = lock.locked
+  const lockEl = $('#lockout-state')
+  if (lockEl) lockEl.textContent = lock.locked
     ? 'الدخول مقفول مؤقتًا بعد ' + fmtNum(lock.fails) +
       ' محاولات فاشلة. القفل بيترفع لوحده بعد ربع ساعة من آخر محاولة.'
     : 'حالة القفل: مفيش قفل شغال. المحاولات الفاشلة الحالية: ' +
@@ -873,15 +846,15 @@ function renderSecurity(data) {
       ' (القفل ربع ساعة بعدها).'
 
   const failed = $('#failed-logins-list')
-  failed.replaceChildren()
+  clearEl(failed)
   if (!data.failedLogins.length) {
-    failed.append(el('p', 'muted', 'مفيش محاولات دخول فاشلة متسجلة.'))
+    if (failed) failed.append(el('p', 'muted', 'مفيش محاولات دخول فاشلة متسجلة.'))
   } else {
     for (const ts of data.failedLogins.slice(0, 20)) {
-      failed.append(el('p', 'status-line', 'محاولة فاشلة: ' + fmtWhen(ts)))
+      if (failed) failed.append(el('p', 'status-line', 'محاولة فاشلة: ' + fmtWhen(ts)))
     }
     if (data.failedLogins.length > 20) {
-      failed.append(el('p', 'muted',
+      if (failed) failed.append(el('p', 'muted',
         'و' + fmtNum(data.failedLogins.length - 20) + ' محاولة أقدم من كده.'))
     }
   }
@@ -903,6 +876,18 @@ async function loadSecurity() {
 
 function initSecurity() {
   $('#security-refresh').onclick = loadSecurity
+  $('#clear-cache-btn').onclick = async () => {
+    if (!confirm('حذف الكاش المؤقت؟ هيتمسح تقرير الفحص الأخير ورابط أحدث إصدار المخزن مؤقتًا بس، وهيتبنوا تاني تلقائيًا. المحتوى والجلسات والإعدادات مش هتتلمس.')) return
+    const btn = $('#clear-cache-btn')
+    btn.disabled = true
+    try {
+      const data = await api('/api/admin/security/clear-cache', { method: 'POST', body: {} })
+      secStatus('اتمسح الكاش المؤقت: ' + fmtNum(data.cleared || 0) + ' عنصر.', 'ok')
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      secStatus(e.message, 'err')
+    } finally { btn.disabled = false }
+  }
   $('#sessions-close-others').onclick = async () => {
     if (!confirm('قفل كل الجلسات التانية؟ جلستك الحالية هتفضل شغالة.')) return
     try {
@@ -1188,114 +1173,300 @@ function initSeo() {
   }
 }
 
-/* ---------------------------------------------------------- alerts */
+/* ---------------------------------------------------------- alerts center */
+/* «مركز التنبيهات»: unified classified list (platform failures web/app,
+ * crash reports, sent app announcement, system notices) with type +
+ * severity + read-state filters, text search, mark-read, and
+ * clear-read / clear-all / clear-one — every clear asks for
+ * confirmation first and is a soft dismiss server-side (no hard
+ * delete). Rendering is textContent-only, like the rest of the dash. */
 
 let alertsLoaded = false
+let alertsData = null
+let alertsCat = 'all'
 
-function updateAlertsBadge(count) {
-  const badge = $('#alerts-badge')
-  badge.hidden = !count
-  badge.textContent = count ? fmtNum(count) : ''
-  badge.setAttribute('aria-label', count ? `${count} تنبيه شغال` : '')
+const ALERT_CAT_LABELS = {
+  web: 'الموقع', app: 'التطبيق', system: 'النظام',
+  error: 'خطأ', announcement: 'إعلان',
+}
+const ALERT_SEVERITY_LABELS = {
+  critical: 'حرجة', high: 'عالية', medium: 'متوسطة', low: 'منخفضة',
+}
+const ALERT_KIND_LABELS = {
+  platform: 'تنبيه منصة', crash: 'تقرير عطل',
+  announcement: 'إشعار مرسل', system: 'تنبيه نظام',
 }
 
-function alertRow(a) {
-  const row = el('div', 'alert-row' + (a.active ? ' is-active' : ''))
-  const head = el('div', 'stat-row-head')
-  head.append(el('strong', '', PLATFORM_LABELS[a.platform] || a.platform))
-  head.append(el('span', 'state-pill', a.source === 'app' ? 'التطبيق' : 'الموقع'))
-  head.append(el('span', 'state-pill ' + (a.active ? 'state-down' : 'state-ok'),
-    a.active ? 'شغال دلوقتي' : 'اتقفل'))
-  row.append(head)
-  row.append(el('p', 'status-line',
-    `بدأ: ${fmtWhen(a.startedAt)} • فشل متتالي وصل لـ ${fmtNum(a.peakFailures)} ` +
-    `(الحد ${fmtNum(a.threshold)})`))
-  row.append(el('p', 'status-line', `السبب: ${a.reasonAr}`))
-  if (!a.active) {
-    row.append(el('p', 'status-line', `اتقفل تلقائيًا مع أول نجاح: ${fmtWhen(a.resolvedAt)}`))
+function updateAlertsBadge(data) {
+  const unread = (data && data.unreadCount) || 0
+  const active = (data && data.activeCount) || 0
+  const badge = $('#alerts-badge')
+  if (badge) {
+    badge.hidden = !unread
+    badge.textContent = unread ? fmtNum(unread) : ''
+    badge.setAttribute('aria-label',
+      unread ? `${fmtNum(unread)} تنبيه غير مقروء` : '')
   }
+  const chip = $('#alerts-unread-chip')
+  if (chip) {
+    chip.hidden = !unread
+    chip.textContent = unread ? `${fmtNum(unread)} غير مقروء` : ''
+  }
+  const summary = $('#alerts-summary')
+  if (summary && data) {
+    summary.replaceChildren(
+      el('span', 'alerts-chip is-unread', `غير مقروء: ${fmtNum(unread)}`),
+      el('span', 'alerts-chip', `شغالة دلوقتي: ${fmtNum(active)}`),
+      el('span', 'alerts-chip', `مقروء: ${fmtNum(data.readCount || 0)}`),
+      el('span', 'alerts-chip', `الكل: ${fmtNum(data.totalCount || 0)}`),
+    )
+  }
+}
+
+function fmtRelative(ts) {
+  if (!ts) return ''
+  const diff = Date.now() - ts
+  if (diff < 60000) return 'دلوقتي'
+  const mins = Math.floor(diff / 60000)
+  if (mins < 60) return `منذ ${fmtNum(mins)} دقيقة`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `منذ ${fmtNum(hours)} ساعة`
+  const days = Math.floor(hours / 24)
+  return `منذ ${fmtNum(days)} يوم`
+}
+
+function alertsStatus(text, kind) {
+  const status = $('#alerts-status')
+  if (!status) return
+  status.textContent = text
+  status.className = kind || ''
+}
+
+async function alertAction(body, okText) {
+  try {
+    const data = await api('/api/admin/alerts/action', { method: 'POST', body })
+    renderAlerts(data)
+    alertsLoaded = true
+    if (okText) alertsStatus(okText, 'ok')
+    return true
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return false }
+    alertsStatus(e.message, 'err')
+    return false
+  }
+}
+
+/* Confirmation before ANY clear: custom dialog, focus starts on
+ * «إلغاء» (the safe choice), Esc cancels, focus returns afterwards. */
+let alertsConfirmResolve = null
+let alertsConfirmReturnFocus = null
+function confirmAlertClear(bodyText) {
+  return new Promise((resolve) => {
+    alertsConfirmResolve = resolve
+    alertsConfirmReturnFocus = document.activeElement
+    $('#alerts-confirm-body').textContent = bodyText
+    $('#alerts-confirm').hidden = false
+    $('#alerts-confirm-no').focus()
+  })
+}
+function closeAlertConfirm(answer) {
+  $('#alerts-confirm').hidden = true
+  const resolve = alertsConfirmResolve
+  alertsConfirmResolve = null
+  if (alertsConfirmReturnFocus && alertsConfirmReturnFocus.focus) {
+    alertsConfirmReturnFocus.focus()
+  }
+  alertsConfirmReturnFocus = null
+  if (resolve) resolve(answer)
+}
+
+function alertItemRow(item) {
+  const row = el('article',
+    'alert-row alert-item sev-' + item.severity +
+    (item.active ? ' is-active' : '') + (item.read ? ' is-read' : ' is-unread'))
+  const head = el('div', 'stat-row-head')
+  const title = el('strong', '', item.title)
+  head.append(title)
+  if (!item.read) head.append(el('span', 'alerts-dot', 'غير مقروء'))
+  head.append(el('span', 'state-pill sev-pill-' + item.severity,
+    'خطورة ' + (ALERT_SEVERITY_LABELS[item.severity] || item.severity)))
+  for (const cat of item.categories || []) {
+    head.append(el('span', 'state-pill', ALERT_CAT_LABELS[cat] || cat))
+  }
+  head.append(el('span', 'state-pill state-unknown',
+    ALERT_KIND_LABELS[item.kind] || item.kind))
+  if (item.active) head.append(el('span', 'state-pill state-down', 'شغال دلوقتي'))
+  row.append(head)
+  if (item.body) row.append(el('p', 'status-line', item.body))
+  row.append(el('p', 'status-line alerts-time',
+    item.at
+      ? `الوقت: ${fmtWhen(item.at)} (${fmtRelative(item.at)})` +
+        (item.resolvedAt ? ` • اتقفل: ${fmtWhen(item.resolvedAt)}` : '')
+      : 'الوقت: تنبيه قائم من غير وقت بداية'))
+  const details = el('details', 'alerts-details')
+  details.append(el('summary', '', 'تفاصيل التنبيه'))
+  for (const line of item.details || []) {
+    details.append(el('p', 'status-line', line))
+  }
+  details.append(el('p', 'status-line',
+    `الحالة: ${item.read ? 'مقروء' : 'غير مقروء'} • التصنيف: ` +
+    (item.categories || []).map((c) => ALERT_CAT_LABELS[c] || c).join(' + ')))
+  row.append(details)
+  const actions = el('div', 'alerts-item-actions')
+  const readBtn = el('button', 'btn-ghost alerts-small',
+    item.read ? 'إعادة كغير مقروء' : 'تحديد كمقروء')
+  readBtn.type = 'button'
+  readBtn.onclick = () => alertAction(
+    { action: item.read ? 'unread' : 'read', ids: [item.id] },
+    item.read ? 'رجع التنبيه كغير مقروء.' : 'اتحدد التنبيه كمقروء.')
+  const clearBtn = el('button', 'btn-ghost alerts-small alerts-danger', 'مسح التنبيه')
+  clearBtn.type = 'button'
+  clearBtn.onclick = async () => {
+    const ok = await confirmAlertClear(
+      `هتمسح التنبيه ده من المركز؟ «${item.title}»\n` +
+      'المسح من المركز بس — البيانات الأصلية مش بتتحذف فعليًا، ' +
+      'ولو ده إشعار تطبيق أو وضع صيانة فهو هيفضل شغال زي ما هو.')
+    if (!ok) return
+    await alertAction({ action: 'clear-one', ids: [item.id] },
+      'اتمسح التنبيه من المركز.')
+  }
+  actions.append(readBtn, clearBtn)
+  row.append(actions)
   return row
+}
+
+function filteredAlertItems() {
+  const items = (alertsData && alertsData.items) || []
+  const q = (($('#alerts-search') || {}).value || '').trim().toLowerCase()
+  const sev = ($('#alerts-severity') || {}).value || 'all'
+  const readFilter = ($('#alerts-read-filter') || {}).value || 'all'
+  return items.filter((item) => {
+    if (alertsCat !== 'all' && !(item.categories || []).includes(alertsCat)) return false
+    if (sev !== 'all' && item.severity !== sev) return false
+    if (readFilter === 'unread' && item.read) return false
+    if (readFilter === 'read' && !item.read) return false
+    if (q) {
+      const haystack = [
+        item.title, item.body, ...(item.details || []),
+        ...(item.categories || []).map((c) => ALERT_CAT_LABELS[c] || c),
+        ALERT_SEVERITY_LABELS[item.severity] || '',
+        ALERT_KIND_LABELS[item.kind] || '',
+      ].join(' ').toLowerCase()
+      if (!haystack.includes(q)) return false
+    }
+    return true
+  })
 }
 
 function renderAlerts(data) {
-  updateAlertsBadge(data.activeCount || 0)
-  $('#alerts-threshold').value = data.threshold || 5
-  const active = (data.alerts || []).filter((a) => a.active)
-  const history = data.alerts || []
-  const activeBox = $('#alerts-active')
-  activeBox.replaceChildren()
-  if (!active.length) {
-    activeBox.append(el('p', 'muted', 'مفيش تنبيهات شغالة. كل المنصات تحت حد الفشل المتتالي.'))
-  } else {
-    for (const a of active) activeBox.append(alertRow(a))
+  alertsData = data
+  updateAlertsBadge(data)
+  const thresholdEl = $('#alerts-threshold')
+  if (thresholdEl) thresholdEl.value = data.threshold || 5
+  const box = $('#alerts-list')
+  if (!clearEl(box)) return
+  const all = data.items || []
+  const shown = filteredAlertItems()
+  if (!all.length) {
+    const empty = el('div', 'alerts-empty')
+    empty.append(el('strong', '', 'مفيش تنبيهات خالص 🎉'))
+    empty.append(el('p', 'muted',
+      'مركز التنبيهات فاضي: مفيش تنبيهات فشل منصات ولا تقارير أعطال ' +
+      'ولا إشعارات مرسلة ولا تنبيهات نظام ظاهرة دلوقتي.'))
+    box.append(empty)
+    return
   }
-  const historyBox = $('#alerts-history')
-  historyBox.replaceChildren()
-  if (!history.length) {
-    historyBox.append(el('p', 'muted', 'لسه مفيش تنبيهات اتسجلت.'))
-  } else {
-    for (const a of history) historyBox.append(alertRow(a))
-  }
-}
-
-function crashRow(r) {
-  const row = el('div', 'alert-row')
-  const head = el('div', 'stat-row-head')
-  head.append(el('strong', '', r.exceptionClass.split('.').pop()))
-  head.append(el('span', 'state-pill', `إصدار ${fmtNum(r.versionCode)}`))
-  row.append(head)
-  row.append(el('p', 'status-line',
-    `${fmtWhen(r.receivedAt)} • أندرويد SDK ${fmtNum(r.androidSdk)} • ${r.deviceModel || 'جهاز غير معروف'}`))
-  if (r.message) row.append(el('p', 'status-line', r.message))
-  if (r.frames && r.frames.length) {
-    row.append(el('p', 'status-line', r.frames[0]))
-  }
-  return row
-}
-
-async function loadCrashReports() {
-  const box = $('#crash-reports')
-  if (!box) return
-  try {
-    const data = await api('/api/admin/crash-reports')
-    if (data.csrf) csrf = data.csrf
-    box.replaceChildren()
-    if (!data.reports || !data.reports.length) {
-      box.append(el('p', 'muted', 'لسه مفيش تقارير أعطال وصلت.'))
-    } else {
-      for (const r of data.reports) box.append(crashRow(r))
+  if (!shown.length) {
+    const empty = el('div', 'alerts-empty')
+    empty.append(el('strong', '', 'مفيش تنبيهات مطابقة للفلترة أو البحث'))
+    empty.append(el('p', 'muted',
+      `في ${fmtNum(all.length)} تنبيه في المركز، بس ولا واحد مطابق ` +
+      'للنوع/الخطورة/حالة القراءة/نص البحث الحالي.'))
+    const reset = el('button', 'btn-ghost', 'إعادة تعيين الفلاتر والبحث')
+    reset.type = 'button'
+    reset.onclick = () => {
+      $('#alerts-search').value = ''
+      $('#alerts-severity').value = 'all'
+      $('#alerts-read-filter').value = 'all'
+      alertsCat = 'all'
+      document.querySelectorAll('[data-alert-cat]').forEach((b) =>
+        b.classList.toggle('is-active', b.getAttribute('data-alert-cat') === 'all'))
+      renderAlerts(alertsData)
     }
-  } catch (e) {
-    box.replaceChildren(el('p', 'muted', 'تعذر تحميل تقارير الأعطال.'))
+    empty.append(reset)
+    box.append(empty)
+    return
   }
+  box.append(el('p', 'muted alerts-shown',
+    `ظاهر ${fmtNum(shown.length)} من ${fmtNum(all.length)} تنبيه.`))
+  for (const item of shown) box.append(alertItemRow(item))
 }
 
 async function loadAlerts() {
-  loadCrashReports()
-  const status = $('#alerts-status')
-  status.textContent = 'جاري التحميل…'
-  status.className = ''
+  alertsStatus('جاري التحميل…', '')
   try {
     const data = await api('/api/admin/alerts')
     if (data.csrf) csrf = data.csrf
     renderAlerts(data)
     alertsLoaded = true
-    status.textContent = ''
+    alertsStatus('', '')
   } catch (e) {
     if (e.status === 401) { show('login-view'); return }
-    status.textContent = e.message
-    status.className = 'err'
+    alertsStatus(e.message, 'err')
   }
 }
 
 function initAlerts() {
   $('#alerts-refresh').onclick = loadAlerts
+  document.querySelectorAll('[data-alert-cat]').forEach((btn) => {
+    btn.onclick = () => {
+      alertsCat = btn.getAttribute('data-alert-cat')
+      document.querySelectorAll('[data-alert-cat]').forEach((b) =>
+        b.classList.toggle('is-active', b === btn))
+      if (alertsData) renderAlerts(alertsData)
+    }
+  })
+  for (const id of ['#alerts-search', '#alerts-severity', '#alerts-read-filter']) {
+    $(id).addEventListener('input', () => { if (alertsData) renderAlerts(alertsData) })
+    $(id).addEventListener('change', () => { if (alertsData) renderAlerts(alertsData) })
+  }
+  $('#alerts-read-all').onclick = async () => {
+    if (!alertsData || !alertsData.unreadCount) {
+      alertsStatus('مفيش تنبيهات غير مقروءة أصلًا.', '')
+      return
+    }
+    await alertAction({ action: 'read-all' }, 'اتحددت كل التنبيهات كمقروءة.')
+  }
+  $('#alerts-clear-read').onclick = async () => {
+    const count = (alertsData && alertsData.readCount) || 0
+    if (!count) { alertsStatus('مفيش تنبيهات مقروءة عشان تتمسح.', ''); return }
+    const ok = await confirmAlertClear(
+      `هتمسح ${fmtNum(count)} تنبيه مقروء من المركز؟\n` +
+      'المسح من المركز بس — البيانات الأصلية مش بتتحذف فعليًا، ' +
+      'والتنبيهات غير المقروءة هتفضل زي ما هي.')
+    if (!ok) return
+    await alertAction({ action: 'clear-read' }, 'اتمسحت التنبيهات المقروءة من المركز.')
+  }
+  $('#alerts-clear-all').onclick = async () => {
+    const count = (alertsData && alertsData.totalCount) || 0
+    if (!count) { alertsStatus('مركز التنبيهات فاضي أصلًا.', ''); return }
+    const ok = await confirmAlertClear(
+      `هتمسح كل التنبيهات (${fmtNum(count)}) من المركز، مقروء وغير مقروء؟\n` +
+      'المسح من المركز بس — البيانات الأصلية مش بتتحذف فعليًا، ' +
+      'وإشعار التطبيق ووضع الصيانة هيفضلوا زي ما هما. ' +
+      'أي تنبيه فشل جديد هيظهر بعد كده عادي.')
+    if (!ok) return
+    await alertAction({ action: 'clear-all' }, 'اتمسحت كل التنبيهات من المركز.')
+  }
+  $('#alerts-confirm-yes').onclick = () => closeAlertConfirm(true)
+  $('#alerts-confirm-no').onclick = () => closeAlertConfirm(false)
+  $('#alerts-confirm').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeAlertConfirm(false) }
+  })
   $('#alerts-threshold-save').onclick = async () => {
-    const status = $('#alerts-status')
     const threshold = Number($('#alerts-threshold').value)
     if (!Number.isInteger(threshold) || threshold < 2 || threshold > 50) {
-      status.textContent = 'حد التنبيه لازم يكون رقم صحيح من 2 لـ 50.'
-      status.className = 'err'
+      alertsStatus('حد التنبيه لازم يكون رقم صحيح من 2 لـ 50.', 'err')
       return
     }
     try {
@@ -1303,12 +1474,10 @@ function initAlerts() {
         method: 'POST', body: { threshold },
       })
       renderAlerts(data)
-      status.textContent = 'اتحفظ حد التنبيه.'
-      status.className = 'ok'
+      alertsStatus('اتحفظ حد التنبيه.', 'ok')
     } catch (e) {
       if (e.status === 401) { show('login-view'); return }
-      status.textContent = e.message
-      status.className = 'err'
+      alertsStatus(e.message, 'err')
     }
   }
 }
@@ -1399,7 +1568,7 @@ function importPreviewText(p) {
     `روابط تواصل ممتلئة: ${fmtNum(p.linksSet)} • أيقونات مخفية: ${fmtNum(p.linksHidden)}`,
     `شريط الإعلان: ${p.announcementEnabled ? 'مفعّل' : 'موقوف'}` +
       (p.announcementScheduled ? ' (بجدولة)' : ''),
-    `تعديلات SEO: ${fmtNum(p.seoOverrides)} صفحة • تحديثات «ما الجديد»: ${fmtNum(p.whatsNewEntries || 0)}`,
+    `تعديلات SEO: ${fmtNum(p.seoOverrides)} صفحة`,
     p.appAnnouncement
       ? 'إشعار التطبيق: موجود في الملف وهيتحفظ موقوف لحد ما تفعّله بنفسك.'
       : 'إشعار التطبيق: مش موجود في الملف، والحالي هيفضل زي ما هو.',
@@ -1502,7 +1671,7 @@ let changelogLoaded = false
 
 function renderChangeLog(entries) {
   const box = $('#changelog-list')
-  box.replaceChildren()
+  if (!clearEl(box)) return
   if (!entries.length) {
     box.append(el('p', 'muted',
       'لسه مفيش تغييرات متسجلة. أول حفظ أو إرسال أو تعديل من الداشبورد هيظهر هنا.'))
@@ -1551,19 +1720,21 @@ const DIAG_LABELS = {
 function renderDiagnostics(report) {
   const summary = $('#diagnostics-summary')
   const box = $('#diagnostics-list')
-  box.replaceChildren()
+  if (!clearEl(box)) return
   if (!report) {
-    summary.hidden = true
+    if (summary) summary.hidden = true
     box.append(el('p', 'muted',
       'لسه ما اتشغّلش فحص. دوس «تشغيل الفحص دلوقتي» عشان تشوف تقرير سلامة النظام.'))
     return
   }
   const s = report.summary || {}
-  summary.hidden = false
-  summary.textContent =
-    `آخر فحص: ${fmtWhen(report.ranAt)} — سليم ${fmtNum(s.ok)}، ` +
-    `تحذير ${fmtNum(s.warn)}، فشل ${fmtNum(s.fail)}، معلومة ${fmtNum(s.info)}.`
-  summary.className = 'ann-state' + (s.fail ? ' maint-on' : s.warn ? '' : ' on')
+  if (summary) {
+    summary.hidden = false
+    summary.textContent =
+      `آخر فحص: ${fmtWhen(report.ranAt)} — سليم ${fmtNum(s.ok)}، ` +
+      `تحذير ${fmtNum(s.warn)}، فشل ${fmtNum(s.fail)}، معلومة ${fmtNum(s.info)}.`
+    summary.className = 'ann-state' + (s.fail ? ' maint-on' : s.warn ? '' : ' on')
+  }
   for (const c of report.checks || []) {
     const [label, cls] = DIAG_LABELS[c.status] || DIAG_LABELS.info
     const card = el('div', 'status-card')
@@ -1633,6 +1804,130 @@ function initEyeToggles() {
   })
 }
 
+
+/* ---------------------------------------------------------- ad slots */
+let adsLoaded = false
+let adsDraft = null
+const AD_SLOT_LABELS = { 'below-tool': 'تحت أداة التنزيل', 'between-sections': 'بين الأقسام (قبل الأسئلة الشائعة)' }
+function renderAds() {
+  const box = $('#ads-editor')
+  if (!clearEl(box) || !adsDraft) return
+  for (const [id, label] of Object.entries(AD_SLOT_LABELS)) {
+    const slot = adsDraft[id]
+    const wrap = el('div', 'item-card')
+    wrap.append(el('h3', null, label))
+    const enabled = document.createElement('input'); enabled.type = 'checkbox'; enabled.checked = !!slot.enabled
+    enabled.onchange = () => { slot.enabled = enabled.checked }
+    const enLabel = el('label', null); enLabel.append(enabled, document.createTextNode(' تفعيل هذا المكان'))
+    const source = document.createElement('select')
+    for (const [v, t] of [['adsense', 'Google AdSense'], ['image', 'صورة ورابط'], ['custom', 'كود إعلان مخصص']]) {
+      const o = document.createElement('option'); o.value = v; o.textContent = t; source.append(o)
+    }
+    source.value = slot.source || 'adsense'
+    source.onchange = () => { slot.source = source.value }
+    const srcLabel = el('label', null, 'المصدر'); srcLabel.append(source)
+    wrap.append(enLabel, srcLabel,
+      field('معرف ناشر AdSense (ca-pub-…)', slot.publisherId, (v) => { slot.publisherId = v }, { maxlength: 40 }),
+      field('معرف وحدة AdSense (أرقام)', slot.slotId, (v) => { slot.slotId = v }, { maxlength: 40 }),
+      field('رابط صورة الإعلان (https)', slot.imageUrl, (v) => { slot.imageUrl = v }, { maxlength: 500 }),
+      field('رابط الإعلان عند الضغط (https)', slot.linkUrl, (v) => { slot.linkUrl = v }, { maxlength: 500 }),
+      field('نص بديل للصورة', slot.alt, (v) => { slot.alt = v }, { maxlength: 200 }),
+      field('كود إعلان مخصص (بيشتغل في إطار معزول)', slot.code, (v) => { slot.code = v }, { rows: 4, maxlength: 8000 }))
+    const preview = el('div', 'ann-preview')
+    preview.append(el('strong', null, 'معاينة: ' + (slot.enabled ? 'مفعّل' : 'مقفول') + ' — ' + source.options[source.selectedIndex].textContent))
+    if (slot.source === 'image' && slot.imageUrl) {
+      const img = document.createElement('img'); img.src = slot.imageUrl; img.alt = slot.alt || ''
+      img.style.maxWidth = '100%'; img.style.maxHeight = '160px'; preview.append(img)
+    }
+    wrap.append(preview)
+    box.append(wrap)
+  }
+}
+async function loadAds() {
+  try {
+    const data = await api('/api/admin/ads')
+    if (data.csrf) csrf = data.csrf
+    adsDraft = data.ads; adsLoaded = true; renderAds()
+    const at = $('#ads-txt'); if (at) at.value = data.adsTxt || ''
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    const st = $('#ads-status'); if (st) st.textContent = e.message
+  }
+}
+function initAds() {
+  $('#ads-save').onclick = async () => {
+    const st = $('#ads-status'); const btn = $('#ads-save')
+    btn.disabled = true
+    try {
+      const data = await api('/api/admin/ads', { method: 'POST', body: { ads: adsDraft, adsTxt: ($('#ads-txt')?.value || '') } })
+      adsDraft = data.ads; renderAds()
+      st.textContent = 'اتحفظت الإعلانات. المفعّل منها هيظهر في الموقع.'
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      st.textContent = e.message
+    } finally { btn.disabled = false }
+  }
+}
+
+/* ------------------------------------------------- tab refresh (manual+auto) */
+let refreshTimer = null
+let editorDirty = false
+if (document.addEventListener) document.addEventListener('input', (e) => {
+  if (e.target.closest && e.target.closest('.tab-panel')) editorDirty = true
+})
+function currentTab() {
+  return document.querySelector('.tab.is-active')?.getAttribute('data-tab') || 'announcement'
+}
+function tabLoader(tab) {
+  return {
+    stats: loadStats, 'platform-status': loadStats, security: loadSecurity,
+    seo: loadSeo, alerts: loadAlerts, maintenance: loadMaintenance,
+    changelog: loadChangeLog, diagnostics: loadDiagnostics, ads: loadAds,
+    preview: async () => renderPreview(),
+  }[tab] || (async () => { await loadDashboard(); editorDirty = false })
+}
+async function refreshCurrentTab(manual) {
+  const st = $('#refresh-status'); const btn = $('#refresh-now')
+  const editing = document.activeElement &&
+    /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)
+  if (!manual && (editorDirty || editing)) {
+    if (st) st.textContent = 'التحديث التلقائي متوقف أثناء التحرير عشان تعديلاتك ما تضيعش.'
+    return
+  }
+  if (manual && editorDirty &&
+      !confirm('في تعديلات لسه ما اتحفظتش. التحديث ممكن يبدلها ببيانات الخادم. أكمل؟')) return
+  if (btn) btn.disabled = true
+  if (st) st.textContent = 'جاري التحديث…'
+  try {
+    await tabLoader(currentTab())()
+    if (st) st.textContent = 'اتحدث ' + new Date().toLocaleTimeString('ar-EG')
+  } catch (e) {
+    if (st) st.textContent = 'فشل التحديث: ' + e.message
+  } finally { if (btn) btn.disabled = false }
+}
+function initRefresh() {
+  const auto = $('#refresh-auto'); const period = $('#refresh-period')
+  try {
+    auto.checked = localStorage.getItem('vidoza-refresh-auto') === '1'
+    period.value = localStorage.getItem('vidoza-refresh-period') || '30'
+  } catch { /* storage unavailable */ }
+  const arm = () => {
+    clearInterval(refreshTimer); refreshTimer = null
+    try {
+      localStorage.setItem('vidoza-refresh-auto', auto.checked ? '1' : '0')
+      localStorage.setItem('vidoza-refresh-period', period.value)
+    } catch { /* ignore */ }
+    if (!auto.checked) return
+    refreshTimer = setInterval(() => {
+      if (document.hidden) return
+      refreshCurrentTab(false)
+    }, Number(period.value) * 1000)
+  }
+  $('#refresh-now').onclick = () => refreshCurrentTab(true)
+  auto.onchange = arm; period.onchange = arm
+  arm()
+}
+
 function initTabs() {
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.onclick = () => {
@@ -1649,6 +1944,7 @@ function initTabs() {
       if (tab.getAttribute('data-tab') === 'maintenance' && !maintenanceLoaded) loadMaintenance()
       if (tab.getAttribute('data-tab') === 'changelog' && !changelogLoaded) loadChangeLog()
       if (tab.getAttribute('data-tab') === 'diagnostics' && !diagnosticsLoaded) loadDiagnostics()
+      if (tab.getAttribute('data-tab') === 'ads' && !adsLoaded) loadAds()
     }
   })
 }
@@ -1658,15 +1954,6 @@ function initActions() {
     draft.home.faq.push({ q: '', a: '' })
     renderFaq()
   }
-  $('#whatsnew-add').onclick = () => {
-    ensureWhatsNew()
-    draft.whatsNew.entries.unshift({ version: '', date: '', body: '' })
-    renderWhatsNew()
-    setStatus('في تعديلات لسه ما اتحفظتش.', '')
-  }
-  document.querySelectorAll('[data-path^="whatsNew."]').forEach((input) => {
-    input.addEventListener('input', renderWhatsNewPreview)
-  })
   $('#save-btn').onclick = async () => {
     const btn = $('#save-btn')
     btn.disabled = true
@@ -1675,6 +1962,7 @@ function initActions() {
       const data = await api('/api/admin/content', { method: 'POST', body: { content: draft } })
       backups = data.backups || backups
       renderBackups()
+      editorDirty = false
       setStatus('اتحفظ واتنشر على الموقع.', 'ok')
     } catch (e) {
       if (e.status === 401) { show('login-view'); return }
@@ -1731,21 +2019,21 @@ function initAuth() {
 }
 
 async function init() {
-  initTabs()
-  initActions()
-  initAuth()
-  initEyeToggles()
-  initAppAnnouncement()
-  initStats()
-  initSecurity()
-  initAnnouncementSchedule()
-  initSeo()
-  initLinkEyes()
-  initAlerts()
-  initMaintenance()
-  initExportImport()
-  initChangeLog()
-  initDiagnostics()
+  // Each section initialises in isolation: a stale cached admin.html
+  // missing one section's elements must not kill the whole dashboard
+  // (same failure class as the replaceChildren null crash).
+  for (const [name, fn] of [
+    ['tabs', initTabs], ['actions', initActions], ['auth', initAuth],
+    ['eye-toggles', initEyeToggles], ['app-announcement', initAppAnnouncement],
+    ['stats', initStats], ['security', initSecurity],
+    ['announcement-schedule', initAnnouncementSchedule], ['seo', initSeo],
+    ['link-eyes', initLinkEyes], ['alerts', initAlerts],
+    ['maintenance', initMaintenance], ['export-import', initExportImport],
+    ['changelog', initChangeLog], ['diagnostics', initDiagnostics],
+    ['ads', initAds], ['refresh', initRefresh],
+  ]) {
+    try { fn() } catch (e) { console.warn('admin section failed to init:', name, e) }
+  }
   try {
     const state = await api('/api/admin/state')
     if (state.setupRequired) show('setup-view')

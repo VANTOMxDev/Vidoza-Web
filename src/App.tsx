@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { PLATFORMS, detectPlatform, extractUrls, normaliseUrl, type Platform } from './lib/platforms'
 import { analyse, downloadProxyUrl, formatDiagnostic, previewProxyUrl, readDownloadDiagnostic, type AnalysisResult, type MediaItem } from './lib/extraction'
-import { convertAudioToMp3, saveBlob } from './lib/mp3'
 import PlatformIcon from './components/PlatformIcon'
 import SocialIcon, { SOCIAL_META, type SocialId } from './components/SocialIcon'
-import { buildZip } from './lib/zip'
 import { DEFAULT_CONTENT, fetchContent, type SiteContent } from './lib/content'
 import { EN_HOME, LANG_KEY, PLATFORM_HINT_EN, STRINGS, initialLang, type Lang, type Strings } from './lib/i18n'
 import { registerServiceWorker, useInstallPrompt } from './lib/pwa'
-import BatchPanel from './components/BatchPanel'
-import QrShare from './components/QrShare'
+// Batch panel + QR share only appear on demand — keep them (and the
+// MP3/ZIP helpers below) out of the initial bundle.
+const BatchPanel = lazy(() => import('./components/BatchPanel'))
+const QrShare = lazy(() => import('./components/QrShare'))
+import Notice, { NoticeClearAll } from './components/Notice'
+import { notice as makeNotice, noticeDedupeKey, type NoticeState } from './lib/notices'
 
 const HISTORY_KEY = 'vidoza-session-history'
 const QUALITY_KEY = 'vidoza-last-quality'
@@ -186,6 +188,54 @@ function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; plat
   )
 }
 
+
+type AdSlot = { source: string; publisherId?: string; slotId?: string;
+  code?: string; imageUrl?: string; linkUrl?: string; alt?: string }
+function AdSpace({ id, label }: { id: string; label: string }) {
+  const [slot, setSlot] = useState<AdSlot | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = () => fetch('/api/ads').then((r) => r.json())
+      .then((d) => { if (live) setSlot(d?.slots?.[id] || null) }).catch(() => {})
+    const t = setTimeout(load, 800)
+    return () => { live = false; clearTimeout(t) }
+  }, [id])
+  useEffect(() => {
+    if (slot?.source !== 'adsense') return
+    const src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + slot.publisherId
+    if (!document.querySelector(`script[src="${src}"]`)) {
+      const sc = document.createElement('script')
+      sc.async = true; sc.src = src; sc.crossOrigin = 'anonymous'
+      document.head.appendChild(sc)
+    }
+    try { ((window as any).adsbygoogle = (window as any).adsbygoogle || []).push({}) } catch { /* ad blocked */ }
+  }, [slot])
+  if (!slot) return null
+  return (
+    <section aria-label={label} className="pb-10">
+      <div className="mx-auto min-h-[280px] max-w-3xl overflow-hidden rounded-[26px] border border-line/60 bg-card/85 p-3 text-center shadow-raise">
+        <p className="mb-2 text-xs text-muted">{label}</p>
+        {slot.source === 'adsense' && (
+          <ins className="adsbygoogle" style={{ display: 'block' }}
+            data-ad-client={slot.publisherId} data-ad-slot={slot.slotId}
+            data-ad-format="auto" data-full-width-responsive="true" />
+        )}
+        {slot.source === 'image' && (
+          <a href={slot.linkUrl} target="_blank" rel="noopener noreferrer sponsored">
+            <img src={slot.imageUrl} alt={slot.alt || label} loading="lazy"
+              className="mx-auto max-h-64 w-auto rounded-2xl object-contain" />
+          </a>
+        )}
+        {slot.source === 'custom' && (
+          <iframe title={label} sandbox="allow-scripts allow-popups"
+            srcDoc={slot.code} loading="lazy"
+            className="h-64 w-full border-0" />
+        )}
+      </div>
+    </section>
+  )
+}
+
 export default function App() {
   // A link shared into the page address (?url=…) is analysed automatically,
   // exactly like pasting it: same validation, dedupe and stale guards apply.
@@ -198,7 +248,7 @@ export default function App() {
     }
   })
   const [stage, setStage] = useState(-1)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<NoticeState | null>(null)
   const [result, setResult] = useState<AnalysisResult | null>(null)
   const [mode, setMode] = useState<Mode>('video')
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -212,7 +262,8 @@ export default function App() {
       return PLATFORMS.find((p) => p.id === id) ?? null
     } catch { return null }
   })
-  const [shareNotice, setShareNotice] = useState<string | null>(null)
+  const [shareNotice, setShareNotice] = useState<NoticeState | null>(null)
+  const [announcementCleared, setAnnouncementCleared] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
   // Last chosen quality, remembered on this device only (localStorage).
   const [rememberedQuality, setRememberedQuality] = useState<string | null>(() => {
@@ -227,9 +278,28 @@ export default function App() {
   // swap in when /api/content answers. Any failure keeps the defaults.
   const [content, setContent] = useState<SiteContent>(DEFAULT_CONTENT)
   useEffect(() => {
+    // Defaults render immediately; dashboard overrides are fetched off
+    // the critical path (idle, after load) so /api/content can never
+    // delay the hero/LCP (Lighthouse critical path, 2026-12-17).
     let live = true
-    void fetchContent().then((c) => { if (live) setContent(c) })
-    return () => { live = false }
+    let idleId = 0
+    let timer = 0
+    const run = () => { void fetchContent().then((c) => { if (live) setContent(c) }) }
+    const schedule = () => {
+      const ric = (window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      }).requestIdleCallback
+      if (ric) idleId = ric(run, { timeout: 2500 })
+      else timer = window.setTimeout(run, 800)
+    }
+    if (document.readyState === 'complete') schedule()
+    else window.addEventListener('load', schedule, { once: true })
+    return () => {
+      live = false
+      window.removeEventListener('load', schedule)
+      if (idleId && 'cancelIdleCallback' in window) window.cancelIdleCallback(idleId)
+      if (timer) window.clearTimeout(timer)
+    }
   }, [])
   const [lang, setLang] = useState<Lang>(() => initialLang())
   const t = STRINGS[lang]
@@ -275,9 +345,9 @@ export default function App() {
     try {
       const text = await navigator.clipboard.readText()
       if (text) setInput(text)
-      else setNotice(t.clipboardEmpty)
+      else setNotice(makeNotice('warning', t.clipboardEmpty))
     } catch {
-      setNotice(t.clipboardBlocked)
+      setNotice(makeNotice('error', t.clipboardBlocked))
     }
   }
 
@@ -302,9 +372,9 @@ export default function App() {
       if (e instanceof DOMException && e.name === 'AbortError') return
       try {
         await navigator.clipboard.writeText(`${text} ${shareUrl}`)
-        setShareNotice(t.shareCopied)
+        setShareNotice(makeNotice('success', t.shareCopied))
       } catch {
-        setShareNotice(t.shareFailed)
+        setShareNotice(makeNotice('error', t.shareFailed))
       }
     }
   }
@@ -327,6 +397,10 @@ export default function App() {
 
   const lastAutoUrl = useRef<string | null>(null)
   const analyseSeq = useRef(0)
+  // URL currently being analysed: auto-analyse (paste/type) plus a
+  // manual button press for the same link must not run two analyses
+  // (and surface the same error notice twice) for one attempt.
+  const analysingUrl = useRef<string | null>(null)
 
   /** Automatic analysis: pasting or typing a supported link starts analysis
    *  on its own (debounced), no button press needed. Same link never runs
@@ -339,12 +413,12 @@ export default function App() {
     }
     const timer = setTimeout(() => {
       if (!urls.length) {
-        if (text.length >= 8) setNotice(t.noticePasteFirst)
+        if (text.length >= 8) setNotice(makeNotice('info', t.noticePasteFirst))
         return
       }
       if (urls.length > 1) return // batch panel handles multi-link paste
       if (!detected) {
-        setNotice(t.noticeUnsupported)
+        setNotice(makeNotice('error', t.noticeUnsupported))
         return
       }
       const url = normaliseUrl(urls[0])
@@ -360,19 +434,22 @@ export default function App() {
     setNotice(null)
     setResult(null)
     if (!urls.length) {
-      setNotice(t.noticePasteFirst)
+      setNotice(makeNotice('info', t.noticePasteFirst))
       return
     }
     if (!detected) {
-      setNotice(t.noticeUnsupported)
+      setNotice(makeNotice('error', t.noticeUnsupported))
       return
     }
     const url = normaliseUrl(urls[0])
+    if (analysingUrl.current === url) return // same attempt already running
+    analysingUrl.current = url
     const seq = ++analyseSeq.current
     setStage(0)
     setBusy(true)
     setHistory(pushSessionHistory({ url, platform: detected.nameAr }))
     const outcome = await analyse(url)
+    if (analysingUrl.current === url) analysingUrl.current = null
     if (seq !== analyseSeq.current) return // stale response, a newer analysis owns the UI
     setBusy(false)
     if (outcome.status === 'ok') {
@@ -381,15 +458,15 @@ export default function App() {
       setSelected(new Set(outcome.result.items.map((i) => i.id)))
     } else if (outcome.status === 'backend-required') {
       setStage(1)
-      setNotice(t.backendRequired(lang === 'en' ? detected.nameEn : detected.nameAr))
+      setNotice(makeNotice('warning', t.backendRequired(lang === 'en' ? detected.nameEn : detected.nameAr)))
     } else {
       setStage(-1)
-      setNotice(t.serverError(formatDiagnostic(outcome.messageAr, outcome.diagnostic)))
+      setNotice(makeNotice('error', t.serverError(formatDiagnostic(outcome.messageAr, outcome.diagnostic))))
     }
   }
 
-  const [zipState, setZipState] = useState<string | null>(null)
-  const [mp3State, setMp3State] = useState<string | null>(null)
+  const [zipState, setZipState] = useState<NoticeState | null>(null)
+  const [mp3State, setMp3State] = useState<NoticeState | null>(null)
   const [mp3Busy, setMp3Busy] = useState(false)
 
   /** Audio downloads are MP3 by default: convert in the browser with
@@ -398,21 +475,22 @@ export default function App() {
     if (!result || mp3Busy) return
     setMp3Busy(true)
     try {
+      const { convertAudioToMp3, saveBlob } = await import('./lib/mp3')
       const blob = await convertAudioToMp3(
         downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0], audioSig),
         (stage, ratio) => {
           const label = stage === 'fetch' ? t.mp3Fetch : stage === 'decode' ? t.mp3Decode : t.mp3Convert
-          setMp3State(`${label}… ${Math.round(ratio * 100)}${lang === 'en' ? '%' : '٪'}`)
+          setMp3State(makeNotice('info', `${label}… ${Math.round(ratio * 100)}${lang === 'en' ? '%' : '٪'}`))
         },
       )
       saveBlob(blob, `${base}.mp3`)
-      setMp3State(t.mp3Done)
+      setMp3State(makeNotice('success', t.mp3Done))
     } catch {
       const a = document.createElement('a')
       a.href = downloadProxyUrl(audioUrl, result.platform, `${base}.m4a`, urls[0], audioSig)
       a.download = `${base}.m4a`
       a.click()
-      setMp3State(t.mp3Fallback)
+      setMp3State(makeNotice('warning', t.mp3Fallback))
     } finally {
       setMp3Busy(false)
     }
@@ -431,7 +509,7 @@ export default function App() {
       for (let idx = 0; idx < items.length; idx++) {
         const item = items[idx]
         const v = item.variants[0]
-        setZipState(t.zipPreparing(idx + 1, items.length))
+        setZipState(makeNotice('info', t.zipPreparing(idx + 1, items.length)))
         const ext = item.isVideo ? 'mp4' : 'jpg'
         try {
           const res = await fetch(downloadProxyUrl(v.url, result.platform, `item.${ext}`, urls[0], v.sig), { signal: ctrl.signal })
@@ -444,9 +522,10 @@ export default function App() {
           entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.${ext}`, data: new Uint8Array(await res.arrayBuffer()) })
           if (mode !== 'video' && v.audioUrl) {
             try {
+              const { convertAudioToMp3 } = await import('./lib/mp3')
               const mp3 = await convertAudioToMp3(
                 downloadProxyUrl(v.audioUrl, result.platform, 'audio.m4a', urls[0], v.audioSig),
-                (_stage, ratio) => setZipState(t.zipAudio(idx + 1, Math.round(ratio * 100))),
+                (_stage, ratio) => setZipState(makeNotice('info', t.zipAudio(idx + 1, Math.round(ratio * 100)))),
                 ctrl.signal,
               )
               entries.push({ name: `${String(item.position + 1).padStart(2, '0')}-vidoza-${result.platform}.mp3`, data: new Uint8Array(await mp3.arrayBuffer()) })
@@ -463,16 +542,17 @@ export default function App() {
           failures.push(t.zipItem(item.position + 1) + detail)
         }
       }
-      if (!entries.length) { setZipState(t.zipNone); return }
+      if (!entries.length) { setZipState(makeNotice('error', t.zipNone)); return }
+      const { buildZip } = await import('./lib/zip')
       const blob = buildZip(entries)
       const aEl = document.createElement('a')
       aEl.href = URL.createObjectURL(blob)
       aEl.download = `vidoza-${result.platform}.zip`
       aEl.click()
       setTimeout(() => URL.revokeObjectURL(aEl.href), 4000)
-      setZipState(failures.length ? t.zipPartial(failures.join(lang === 'en' ? ', ' : '، ')) : t.zipDone)
+      setZipState(failures.length ? makeNotice('warning', t.zipPartial(failures.join(lang === 'en' ? ', ' : '، '))) : makeNotice('success', t.zipDone))
     } catch {
-      setZipState(t.zipCancelled)
+      setZipState(makeNotice('info', t.zipCancelled))
     } finally {
       zipAbort.current = null
     }
@@ -485,18 +565,25 @@ export default function App() {
       <div className="disc" style={{ width: '42vw', height: '42vw', bottom: '-24vw', insetInlineStart: '-16vw' }} />
       <div className="disc" style={{ width: '62vw', height: '62vw', bottom: '-38vw', insetInlineEnd: '-24vw' }} />
 
-      {content.announcement.enabled && content.announcement.text.trim() && (
-        <div className="announce-bar relative overflow-hidden bg-brand px-5 py-2.5 text-center text-sm font-bold text-white">
-          <span className="announce-text">
-            {content.announcement.url ? (
-              <a href={content.announcement.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
-                {content.announcement.text}
-              </a>
-            ) : (
-              content.announcement.text
-            )}
-          </span>
-        </div>
+      {content.announcement.enabled && content.announcement.text.trim() && !announcementCleared && (
+        <Notice
+          variant="bar"
+          kind="info"
+          autoDismissMs={null}
+          dedupeKey={noticeDedupeKey('info', content.announcement.text)}
+          onClear={() => setAnnouncementCleared(true)}
+          clearLabel={t.clearNotice}
+          kindLabels={t.noticeKinds}
+          className="announce-bar relative overflow-hidden bg-brand px-5 py-2.5 text-center text-sm font-bold text-white"
+        >
+          {content.announcement.url ? (
+            <a href={content.announcement.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+              {content.announcement.text}
+            </a>
+          ) : (
+            content.announcement.text
+          )}
+        </Notice>
       )}
 
       <div className="relative mx-auto w-full max-w-6xl px-5">
@@ -509,7 +596,6 @@ export default function App() {
             <a className="hover:text-white" href="#features">{t.features}</a>
             <a className="hover:text-white" href="#faq">{t.faq}</a>
             <a className="hover:text-white" href="/status">{t.statusPage}</a>
-            <a className="hover:text-white" href="/whats-new">{t.whatsNew}</a>
           </nav>
           <div className="flex items-center gap-2">
             <button
@@ -547,7 +633,7 @@ export default function App() {
 
         <main>
           <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
-            <h1 className="mx-auto max-w-3xl text-4xl font-black leading-snug md:text-6xl md:leading-tight">
+            <h1 className="hero-title mx-auto max-w-3xl font-black">
               {lang === 'en' || home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
                 <>{t.heroPre}<span dir="ltr"><span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span></span>{t.heroPost}</>
               ) : (
@@ -624,11 +710,13 @@ export default function App() {
                 {rememberedQuality && (
                   <span className="text-sm text-faint">{t.rememberedQuality(rememberedQuality)}</span>
                 )}
-                {shareNotice && <span role="status" className="text-sm font-bold text-muted">{shareNotice}</span>}
+                {shareNotice && <Notice kind={shareNotice.kind} onClear={() => setShareNotice(null)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="w-full text-sm font-bold">{shareNotice.text}</Notice>}
               </div>
 
               {urls.length > 1 && (
-                <BatchPanel rawUrls={urls} lang={lang} t={t} rememberedQuality={rememberedQuality} />
+                <Suspense fallback={null}>
+                  <BatchPanel rawUrls={urls} lang={lang} t={t} rememberedQuality={rememberedQuality} />
+                </Suspense>
               )}
 
               {history.length > 0 && (
@@ -681,14 +769,14 @@ export default function App() {
               )}
 
               {notice && (
-                <div role="status" className="mt-5 rounded-2xl border border-brand/50 bg-field px-4 py-3 text-start leading-relaxed text-muted">
-                  <p>{notice}</p>
+                <Notice kind={notice.kind} dedupeKey={noticeDedupeKey(notice.kind, notice.text)} onClear={() => setNotice(null)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="mt-5">
+                  <p>{notice.text}</p>
                   {detected && !busy && (
                     <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} className="mt-2 font-black text-brandtext hover:underline">
                       {t.retry}
                     </button>
                   )}
-                </div>
+                </Notice>
               )}
 
               {result && (
@@ -839,19 +927,19 @@ export default function App() {
                     <p className="mt-3 text-sm text-faint">
                       {t.silentNote}
                     </p>
-                    {mp3State && <p role="status" className="mt-2 text-sm font-bold text-muted">{mp3State}</p>}
+                    {mp3State && <Notice kind={mp3State.kind} autoDismissMs={mp3Busy ? null : undefined} onClear={() => setMp3State(null)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="mt-3 text-sm font-bold">{mp3State.text}</Notice>}
                     {result.items.length > 1 && (
                       <div className="mt-4 flex flex-wrap items-center gap-3">
                         <button type="button" onClick={() => void downloadZip()} className="rounded-2xl border border-line bg-field px-5 py-3 font-black text-white shadow-sink">
                           {t.zipBtn}
                         </button>
                         {zipState && (
-                          <>
-                            <span role="status" className="text-sm text-muted">{zipState}</span>
+                          <Notice kind={zipState.kind} dedupeKey={noticeDedupeKey(zipState.kind, zipState.text)} autoDismissMs={zipAbort.current ? null : undefined} onClear={() => setZipState(null)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="w-full text-sm">
+                            <span>{zipState.text}</span>
                             {zipAbort.current && (
-                              <button type="button" onClick={() => zipAbort.current?.abort()} className="text-sm font-bold text-brandtext">{t.cancel}</button>
+                              <button type="button" onClick={() => zipAbort.current?.abort()} className="ms-3 font-bold text-brandtext hover:underline">{t.cancel}</button>
                             )}
-                          </>
+                          </Notice>
                         )}
                       </div>
                     )}
@@ -860,6 +948,8 @@ export default function App() {
               )}
             </div>
           </section>
+
+          <AdSpace id="below-tool" label="إعلان" />
 
           <section id="platforms" className="pb-16">
             <h2 className="text-center text-3xl font-black">{home.platformsTitle}</h2>
@@ -921,6 +1011,8 @@ export default function App() {
             </div>
           </section>
 
+          <AdSpace id="between-sections" label="إعلان" />
+
           <section id="faq" className="pb-20">
             <h2 className="text-center text-3xl font-black">{home.faqTitle}</h2>
             <div className="mx-auto mt-8 max-w-3xl space-y-3">
@@ -970,7 +1062,6 @@ export default function App() {
             <a href="/privacy" className="text-muted hover:text-white hover:underline">{t.privacy}</a>
             <a href="/terms" className="text-muted hover:text-white hover:underline">{t.terms}</a>
             <a href="/status" className="text-muted hover:text-white hover:underline">{t.statusPage}</a>
-            <a href="/whats-new" className="text-muted hover:text-white hover:underline">{t.whatsNew}</a>
           </p>
           {t.guidesNote && <p className="mt-3 text-xs text-faint">{t.guidesNote}</p>}
           <p className="mt-6 text-xs text-faint">{t.developedBy}</p>
@@ -986,7 +1077,8 @@ export default function App() {
         </footer>
         <ScrollArrows t={t} />
       </div>
-      {qrOpen && <QrShare url={qrUrl} t={t} onClose={() => setQrOpen(false)} />}
+      <NoticeClearAll label={t.clearAllNotices} />
+      {qrOpen && (<Suspense fallback={null}><QrShare url={qrUrl} t={t} onClose={() => setQrOpen(false)} /></Suspense>)}
     </div>
   )
 }

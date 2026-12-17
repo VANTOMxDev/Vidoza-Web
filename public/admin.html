@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#191B1F" />
     <title>داشبورد أدمن Vidoza</title>
     <link href="/fonts.css" rel="stylesheet" />
-    <link rel="stylesheet" href="/admin.css" />
+    <link rel="stylesheet" href="/admin.css?v=20261217b" />
   </head>
   <body>
     <div class="page">
@@ -76,7 +76,6 @@
               <button type="button" data-tab="announcement" class="tab is-active">شريط الإعلان</button>
               <button type="button" data-tab="home" class="tab">الصفحة الرئيسية</button>
               <button type="button" data-tab="faq" class="tab">الأسئلة الشائعة</button>
-              <button type="button" data-tab="whats-new" class="tab">ما الجديد</button>
               <button type="button" data-tab="pages" class="tab">صفحات المنصات والقانونية</button>
               <button type="button" data-tab="seo" class="tab">SEO</button>
               <button type="button" data-tab="links" class="tab">الروابط</button>
@@ -90,8 +89,21 @@
               <button type="button" data-tab="export-import" class="tab">تصدير واستيراد</button>
               <button type="button" data-tab="changelog" class="tab">سجل التغييرات</button>
               <button type="button" data-tab="diagnostics" class="tab">فحص سلامة النظام</button>
+              <button type="button" data-tab="ads" class="tab">المساحات الإعلانية</button>
               <button type="button" data-tab="security" class="tab">أمان الحساب</button>
             </nav>
+
+            <div class="stats-controls" id="refresh-bar">
+              <button type="button" class="btn-ghost" id="refresh-now">↻ تحديث التبويب الحالي</button>
+              <label><input type="checkbox" id="refresh-auto" /> تحديث تلقائي</label>
+              <select id="refresh-period" aria-label="فترة التحديث التلقائي">
+                <option value="15">كل 15 ثانية</option>
+                <option value="30" selected>كل 30 ثانية</option>
+                <option value="60">كل دقيقة</option>
+                <option value="300">كل 5 دقائق</option>
+              </select>
+              <span id="refresh-status" role="status"></span>
+            </div>
 
             <div id="tab-announcement" class="tab-panel panel">
               <h2>شريط الإعلان أعلى الموقع</h2>
@@ -163,21 +175,6 @@
               <p class="muted">ضيف سؤال، احذف، أو بدّل الترتيب بالأسهم. الأسئلة بتظهر في الصفحة الرئيسية بنفس الترتيب ده.</p>
               <div id="faq-editor"></div>
               <button type="button" class="btn-ghost" id="faq-add">+ إضافة سؤال</button>
-            </div>
-
-                        <div id="tab-whats-new" class="tab-panel panel" hidden>
-              <h2>صفحة «ما الجديد»</h2>
-              <p class="muted">التحديثات اللي بتظهر للزوار في صفحة «ما الجديد»، من الأحدث للأقدم. ضيف تحديث مع كل إصدار جديد، وبدّل الترتيب بالأسهم. النصوص عادية بس، وبتتحفظ مع «حفظ ونشر» وبتدخل في النسخ الاحتياطية والتصدير والاستيراد.</p>
-              <label>عنوان الصفحة
-                <input type="text" data-path="whatsNew.title" maxlength="200" />
-              </label>
-              <label>مقدمة الصفحة
-                <textarea data-path="whatsNew.intro" rows="2" maxlength="500"></textarea>
-              </label>
-              <div id="whatsnew-editor"></div>
-              <button type="button" class="btn-ghost" id="whatsnew-add">+ إضافة تحديث</button>
-              <h3 class="ann-preview-title">معاينة «ما الجديد»</h3>
-              <div id="whatsnew-preview" class="ann-preview" aria-label="معاينة ما الجديد"></div>
             </div>
 
 <div id="tab-pages" class="tab-panel panel" hidden>
@@ -298,18 +295,8 @@
             <div id="tab-platform-status" class="tab-panel panel" hidden>
               <h2>حالة المنصات</h2>
               <p class="muted">
-                مراقبة صحة المنصات الثمانية من الاستخدام الفعلي: كل منصة مصنفة
-                بالمصدر — حالة <strong>الموقع</strong> وحالة <strong>التطبيق</strong>
-                لوحدهم أو مجمعين — الحالة الصحية، معدل النجاح، متوسط زمن
-                الاستجابة، آخر نجاح وآخر فشل وسببه المصنف. لو منصة حجبت خادم
-                الموقع هتعرف من هنا قبل ما حد يشتكي، ولو وقعت في التطبيق بس
-                هتشوفها في حالة التطبيق، وفشل منصة مش بيأثر على الباقي.
+                مراقبة صحة منصات الموقع الثمانية من الاستخدام الفعلي: الحالة الصحية، معدل النجاح، متوسط زمن الاستجابة، آخر نجاح وآخر فشل وسببه المصنف. لو منصة حجبت خادم الموقع هتعرف من هنا قبل ما حد يشتكي، وفشل منصة مش بيأثر على الباقي.
               </p>
-              <div class="stats-controls" role="group" aria-label="مصدر حالة المنصات">
-                <button type="button" class="btn-ghost status-source is-active" data-source="all">الكل</button>
-                <button type="button" class="btn-ghost status-source" data-source="web">حالة الموقع</button>
-                <button type="button" class="btn-ghost status-source" data-source="app">حالة التطبيق</button>
-              </div>
               <div class="stats-controls">
                 <button type="button" class="btn-ghost" id="status-refresh">تحديث</button>
                 <span id="status-status" role="status"></span>
@@ -335,36 +322,72 @@
             </div>
 
 <div id="tab-alerts" class="tab-panel panel" hidden>
-              <h2>التنبيهات</h2>
+              <h2>مركز التنبيهات <span id="alerts-unread-chip" class="alerts-unread-chip" hidden></span></h2>
               <p class="muted">
-                لو منصة فشلت كذا مرة ورا بعض في الموقع أو في التطبيق، بيفتح تنبيه
-                هنا تلقائيًا مكتوب عليه مصدره (الموقع أو التطبيق) وبيتقفل
-                لوحده أول ما المنصة تنجح تاني على نفس المصدر. التنبيهات دي جوه الداشبورد بس
-                دلوقتي — التنبيه الخارجي (إيميل أو تيليجرام) لسه محتاج تختار
-                القناة ونظبطها، فمش هيوصلك إشعار بره الداشبورد لحد ما نعمل كده.
-                مفيش أي بيانات زوار في التنبيهات.
+                كل تنبيهات الداشبورد في مكان واحد مصنفة: تنبيهات فشل المنصات
+                (الموقع أو التطبيق)، تقارير أعطال التطبيق، إشعار التطبيق
+                المرسل، وتنبيهات النظام. فلتر حسب النوع والخطورة، دوّر
+                بالنص، حدّد كمقروء، وامسح المقروء أو الكل — المسح دايمًا
+                بيطلب تأكيد الأول، وهو مسح من المركز بس من غير حذف فعلي
+                للبيانات. التنبيه الخارجي (إيميل أو تيليجرام) لسه محتاج
+                تختار القناة ونظبطها. مفيش أي بيانات زوار في التنبيهات.
               </p>
+              <div id="alerts-summary" class="alerts-summary" role="status" aria-label="ملخص التنبيهات"></div>
+              <div class="alerts-toolbar">
+                <label class="alerts-search">بحث في التنبيهات
+                  <input type="text" id="alerts-search" placeholder="دوّر بعنوان أو منصة أو سبب…" autocomplete="off" />
+                </label>
+                <label>الخطورة
+                  <select id="alerts-severity">
+                    <option value="all">كل الخطورة</option>
+                    <option value="critical">حرجة</option>
+                    <option value="high">عالية</option>
+                    <option value="medium">متوسطة</option>
+                    <option value="low">منخفضة</option>
+                  </select>
+                </label>
+                <label>حالة القراءة
+                  <select id="alerts-read-filter">
+                    <option value="all">الكل</option>
+                    <option value="unread">غير مقروء بس</option>
+                    <option value="read">مقروء بس</option>
+                  </select>
+                </label>
+              </div>
+              <div class="alerts-cats" role="group" aria-label="فلترة التنبيهات حسب النوع">
+                <button type="button" class="alerts-cat is-active" data-alert-cat="all">الكل</button>
+                <button type="button" class="alerts-cat" data-alert-cat="web">الموقع</button>
+                <button type="button" class="alerts-cat" data-alert-cat="app">التطبيق</button>
+                <button type="button" class="alerts-cat" data-alert-cat="system">النظام</button>
+                <button type="button" class="alerts-cat" data-alert-cat="error">خطأ</button>
+                <button type="button" class="alerts-cat" data-alert-cat="announcement">إعلان</button>
+              </div>
               <div class="stats-controls">
                 <button type="button" class="btn-ghost" id="alerts-refresh">تحديث</button>
+                <button type="button" class="btn-ghost" id="alerts-read-all">تحديد الكل كمقروء</button>
+                <button type="button" class="btn-ghost" id="alerts-clear-read">مسح المقروء</button>
+                <button type="button" class="btn-ghost alerts-danger" id="alerts-clear-all">مسح الكل</button>
                 <span id="alerts-status" role="status"></span>
               </div>
+              <div id="alerts-list"></div>
+              <h3 class="stats-subtitle">حد تنبيه فشل المنصات</h3>
               <label>يفتح التنبيه بعد كام فشل متتالي؟ (من 2 لـ 50)
                 <input type="number" id="alerts-threshold" min="2" max="50" step="1" />
               </label>
               <div class="ann-actions">
                 <button type="button" class="btn-brand btn-solid" id="alerts-threshold-save">حفظ حد التنبيه</button>
               </div>
-              <h3 class="stats-subtitle">تنبيهات شغالة دلوقتي</h3>
-              <div id="alerts-active"></div>
-              <h3 class="stats-subtitle">سجل التنبيهات</h3>
-              <div id="alerts-history"></div>
-              <h3 class="stats-subtitle">تقارير أعطال التطبيق</h3>
-              <p class="muted">
-                تقارير اختيارية من التطبيق (مقفولة افتراضيًا عند المستخدم ولا
-                تُرسل إلا لو فعّلها بنفسه): إصدار التطبيق ونظام الأندرويد
-                وموديل الجهاز ونوع الخطأ بس — من غير روابط أو أي بيانات شخصية.
-              </p>
-              <div id="crash-reports"><p class="muted">جاري التحميل…</p></div>
+              <div id="alerts-confirm" class="alerts-confirm" hidden>
+                <div class="alerts-confirm-card" role="alertdialog" aria-modal="true"
+                     aria-labelledby="alerts-confirm-title" aria-describedby="alerts-confirm-body">
+                  <h3 id="alerts-confirm-title">تأكيد المسح</h3>
+                  <p id="alerts-confirm-body"></p>
+                  <div class="ann-actions">
+                    <button type="button" class="btn-brand btn-solid" id="alerts-confirm-yes">أيوه، امسح</button>
+                    <button type="button" class="btn-ghost" id="alerts-confirm-no">إلغاء</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div id="tab-maintenance" class="tab-panel panel" hidden>
@@ -471,6 +494,18 @@
               <div id="diagnostics-list" class="status-grid"></div>
             </div>
 
+            <div id="tab-ads" class="tab-panel panel" hidden>
+              <h2>المساحات الإعلانية</h2>
+              <p class="muted">مكانان إعلانيان في الموقع، مقفولين افتراضيًا ومش هيظهروا غير لما تفعّلهم وتحفظ. إعلان جوجل: اختر Google AdSense وحط معرف الناشر (ca-pub-…) ومعرف الوحدة من حسابك. إعلان من أي موقع تاني: صورة ورابط، أو كود مخصص بيشتغل داخل إطار معزول. ⚠️ الكود المخصص من مصدر مش موثوق ممكن يضر زوارك، فاستخدمه من شبكات إعلانية معروفة بس.</p>
+              <div id="ads-editor"></div>
+              <label>محتوى ads.txt (سطر الشبكة، يُنشر في /ads.txt)
+                <textarea id="ads-txt" rows="2" maxlength="4000" placeholder="google.com, pub-…, DIRECT, …"></textarea>
+              </label>
+              <p class="muted">تنبيه: قبول AdSense على نطاق pages.dev الفرعي قد يتعثر في إثبات الملكية وads.txt؛ النطاق الخاص أنضف للقبول. فعّل مكانًا واحدًا أولًا وقيس السرعة قبل الباقي.</p>
+              <button type="button" class="btn-brand btn-solid" id="ads-save">حفظ الإعلانات</button>
+              <span id="ads-status" role="status"></span>
+            </div>
+
             <div id="tab-security" class="tab-panel panel" hidden>
               <h2>أمان الحساب</h2>
               <p class="muted">
@@ -484,6 +519,7 @@
 
               <h3 class="stats-subtitle">تغيير كلمة السر</h3>
               <p class="muted" id="security-password-meta"></p>
+              <p class="muted" id="security-hash-meta"></p>
               <form id="change-pass-form">
                 <label>كلمة السر الحالية
                   <span class="pw-wrap"><input type="password" id="sec-pass-current" autocomplete="current-password" required /><button type="button" class="eye-btn" data-eye="sec-pass-current" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
@@ -504,6 +540,10 @@
               <div id="sessions-list"></div>
               <button type="button" class="btn-ghost" id="sessions-close-others">قفل كل الجلسات التانية</button>
 
+              <h3 class="stats-subtitle">الكاش المؤقت</h3>
+              <p class="muted">يمسح تقرير الفحص الأخير ورابط أحدث إصدار المخزن مؤقتًا بس، وهيتبنوا تاني تلقائيًا. المحتوى والجلسات والإعدادات مش بتتلمس.</p>
+              <button type="button" class="btn-ghost" id="clear-cache-btn">حذف الكاش المؤقت</button>
+
               <h3 class="stats-subtitle">محاولات الدخول الفاشلة</h3>
               <p class="muted" id="lockout-state"></p>
               <div id="failed-logins-list"></div>
@@ -523,6 +563,6 @@
         </footer>
       </div>
     </div>
-    <script src="/admin.js"></script>
+    <script src="/admin.js?v=20261217g"></script>
   </body>
 </html>

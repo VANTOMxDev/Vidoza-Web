@@ -1,4 +1,4 @@
-'use strict'
+'use strict';
 /* Public platform status: aggregate state only from /api/platform-status.
  * Everything rendered with textContent (plain text, no HTML injection). */
 (function () {
@@ -26,7 +26,7 @@
     times: function (n) { return ' Failed ' + n + ' times in a row.' },
     retry: ' Try again in a bit, or use the app.',
     lastOk: 'Last success: ',
-    web: 'Website status', app: 'App status',
+    web: 'Website status',
     loading: 'Loading platform status…',
     note: 'This status comes from aggregate numbers only: last success and failure per platform, with no data about visitors or their links. Some platforms occasionally block the site server; then the app is the stronger route.',
     error: 'Could not load platform status right now. Refresh the page, or try your link directly from the homepage.',
@@ -39,7 +39,7 @@
     times: function (n) { return ' فشلت ' + n + ' مرات ورا بعض.' },
     retry: ' جرّب تاني بعد شوية، أو استخدم التطبيق.',
     lastOk: 'آخر نجاح: ',
-    web: 'حالة الموقع', app: 'حالة التطبيق',
+    web: 'حالة الموقع',
     loading: 'جاري تحميل حالة المنصات…',
     note: 'الحالة دي من أرقام مجمعة بس: آخر نجاح وفشل لكل منصة، من غير أي بيانات عن الزوار أو روابطهم. بعض المنصات ممكن تحجب خادم الموقع أحيانًا، وساعتها التطبيق هو البديل الأقوى.',
     error: 'تعذر تحميل حالة المنصات دلوقتي. جرّب تحدّث الصفحة، أو جرّب رابطك مباشرة من الصفحة الرئيسية.',
@@ -108,7 +108,6 @@
     .then(function (data) {
       root.replaceChildren()
       if (Array.isArray(data.web) && data.web.length) root.appendChild(section(T.web, data.web))
-      if (Array.isArray(data.app) && data.app.length) root.appendChild(section(T.app, data.app))
 root.appendChild(el('p', 'status-note', T.note))
     })
     .catch(function () {

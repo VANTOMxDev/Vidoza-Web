@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import qrcode from 'qrcode-generator'
 import type { Strings } from '../lib/i18n'
+import Notice from './Notice'
+import { notice as makeNotice, type NoticeState } from '../lib/notices'
 
 /**
  * QR share dialog («مشاركة QR»). The QR is generated entirely in the
@@ -16,7 +18,7 @@ export default function QrShare({ url, t, onClose }: {
   onClose: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<NoticeState | null>(null)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
@@ -87,16 +89,16 @@ export default function QrShare({ url, t, onClose }: {
       a.download = 'vidoza-qr.png'
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 4000)
-      setNotice(t.qrDownloaded)
+      setNotice(makeNotice('success', t.qrDownloaded))
     }, 'image/png')
   }
 
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(url)
-      setNotice(t.qrCopied)
+      setNotice(makeNotice('success', t.qrCopied))
     } catch {
-      setNotice(t.shareFailed)
+      setNotice(makeNotice('error', t.shareFailed))
     }
   }
 
@@ -125,9 +127,9 @@ export default function QrShare({ url, t, onClose }: {
         </div>
         <p className="mt-2 text-sm leading-relaxed text-muted">{t.qrHint}</p>
         {failed ? (
-          <p role="alert" className="mt-5 rounded-2xl bg-field px-4 py-6 text-sm font-bold text-muted">
+          <Notice kind="error" clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="mt-5 text-start text-sm font-bold">
             {t.qrFailed}
-          </p>
+          </Notice>
         ) : (
           <canvas
             ref={canvasRef}
@@ -156,7 +158,7 @@ export default function QrShare({ url, t, onClose }: {
             {t.qrCopy}
           </button>
         </div>
-        {notice && <p role="status" className="mt-3 text-sm font-bold text-muted">{notice}</p>}
+        {notice && <Notice kind={notice.kind} onClear={() => setNotice(null)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="mt-3 text-start text-sm font-bold">{notice.text}</Notice>}
       </div>
     </div>
   )

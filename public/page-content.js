@@ -1,4 +1,4 @@
-'use strict'
+'use strict';
 /* Applies admin-dashboard overrides to the static guide/legal pages.
  * Plain text only (textContent), and only where the saved text actually
  * differs from what is already rendered — so with no edits (or if the
@@ -82,4 +82,13 @@
       }
     })
     .catch(function () { /* static fallback stays */ })
+})()
+
+/* Ads privacy card: shown only when an ad slot is actually enabled. */
+;(function () {
+  var card = document.getElementById('ads-privacy')
+  if (!card) return
+  fetch('/api/ads').then(function (r) { return r.json() }).then(function (d) {
+    if (d && d.slots && Object.keys(d.slots).length) card.hidden = false
+  }).catch(function () {})
 })()

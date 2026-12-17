@@ -1,4 +1,4 @@
-'use strict'
+'use strict';
 /* Install prompt helper: shows the pending link (if any) and, on Android,
  * a retry button that opens it in the Vidoza app via an intent URL whose
  * browser fallback is this same page. */

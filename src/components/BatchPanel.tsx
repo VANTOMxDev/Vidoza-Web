@@ -4,6 +4,7 @@ import { analyse, downloadProxyUrl, formatDiagnostic, type AnalysisResult } from
 import { convertAudioToMp3, saveBlob } from '../lib/mp3'
 import type { Lang, Strings } from '../lib/i18n'
 import PlatformIcon from './PlatformIcon'
+import Notice from './Notice'
 
 export type BatchMode = 'video' | 'audio' | 'both'
 type ItemState = 'waiting' | 'analysing' | 'downloading' | 'done' | 'failed' | 'cancelled'
@@ -55,6 +56,8 @@ export default function BatchPanel({
   const [mode, setMode] = useState<BatchMode>('video')
   const [running, setRunning] = useState(false)
   const [paused, setPaused] = useState(false)
+  const [clearedSummary, setClearedSummary] = useState<string | null>(null)
+  const [pausedNoteCleared, setPausedNoteCleared] = useState(false)
   const pausedRef = useRef(false)
   const cancelRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
@@ -279,7 +282,7 @@ export default function BatchPanel({
         {running && !paused && (
           <button
             type="button"
-            onClick={() => { pausedRef.current = true; setPaused(true) }}
+            onClick={() => { pausedRef.current = true; setPaused(true); setPausedNoteCleared(false) }}
             className="rounded-2xl border border-line bg-field px-5 py-3 font-bold text-white shadow-sink"
           >
             {t.batchPause}
@@ -313,11 +316,21 @@ export default function BatchPanel({
           </button>
         )}
       </div>
-      {paused && <p role="status" className="mt-2 text-sm text-muted">{t.batchPausedNote}</p>}
-      {(done > 0 || failed > 0) && (
-        <p role="status" className="mt-2 text-sm font-bold text-muted">
+      {paused && !pausedNoteCleared && (
+        <Notice kind="info" onClear={() => setPausedNoteCleared(true)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="mt-3 text-sm">
+          {t.batchPausedNote}
+        </Notice>
+      )}
+      {(done > 0 || failed > 0) && clearedSummary !== t.batchSummary(done, failed, items.length) && (
+        <Notice
+          kind={failed === 0 ? 'success' : done > 0 ? 'warning' : 'error'}
+          onClear={() => setClearedSummary(t.batchSummary(done, failed, items.length))}
+          clearLabel={t.clearNotice}
+          kindLabels={t.noticeKinds}
+          className="mt-3 text-sm font-bold"
+        >
           {t.batchSummary(done, failed, items.length)}
-        </p>
+        </Notice>
       )}
 
       <ol className="mt-4 space-y-2">

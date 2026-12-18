@@ -172,12 +172,13 @@ body {
 
 /* Real selectable text: only the word VIDOZA in the hero tagline. */
 
-/* Fort Avenue glitch on the letter V only: real selectable text,
-   the supplied Fort Avenue font (subset to V) with CSS glitch slices. */
-.v-glitch{position:relative;display:inline-block;color:#fff;font-family:'Fort Avenue',Tajawal,sans-serif;font-weight:900;-webkit-text-stroke:.045em #fff;text-shadow:.018em 0 0 #fff,-.018em 0 0 #fff,0 .018em 0 #fff,0 -.018em 0 #fff}
-.v-glitch::before,.v-glitch::after{content:attr(data-text);position:absolute;inset:0;color:#fff;pointer-events:none}
-.v-glitch::before{clip-path:inset(16% 0 64% 0);transform:translateX(.08em)}
-.v-glitch::after{clip-path:inset(56% 0 20% 0);transform:translateX(-.08em)}
+/* Fort Avenue V matching the Android app (Wordmark.kt): white Bold
+   fill + .055em same-colour stroke, with full-letter red/cyan offset
+   copies behind it (no slice clipping). */
+.v-glitch{position:relative;isolation:isolate;display:inline-block;color:#fff;font-family:'Fort Avenue',Tajawal,sans-serif;font-weight:700;-webkit-text-stroke:.055em #fff}
+.v-glitch::before,.v-glitch::after{content:attr(data-text);position:absolute;inset:0;z-index:-1;font-weight:400;-webkit-text-stroke:0;pointer-events:none}
+.v-glitch::before{color:rgba(197,29,36,.55);transform:translateX(-.04em)}
+.v-glitch::after{color:rgba(53,196,220,.45);transform:translateX(.04em)}
 
 /* Hero sentence («الصق الرابط، وخلّي Vidoza يتعرف عليه»): 2.75rem exactly
    (VANTOM, 2026-12-16). On narrow phones it scales down responsively so

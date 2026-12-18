@@ -1,5 +1,14 @@
 // Deploy dist/ to Cloudflare Pages project vidoza-web via the connector CLI.
-// Usage: npm run build && node deploy.mjs
+//
+// Phase 04 hardening: running this file NO LONGER deploys by default.
+//   node deploy.mjs                                   -> dry-run, exits 0,
+//     no network/connector call, prints the plan only.
+//   node deploy.mjs --preview --branch=<non-main> --confirm-preview=vidoza-web
+//   node deploy.mjs --production --branch=main \
+//     --confirm-production=vidoza-web --owner-authorized
+// Unknown flags, conflicting modes and invalid branches are rejected
+// before dist/ contents are read (beyond a filename listing in dry-run)
+// and before any connector call. Build first: npm run build
 //
 // Hard-won lessons (2026-12-13):
 // 1. A single CLI argument cannot exceed ~128 KB (E2BIG), and the execute
@@ -19,6 +28,103 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import zlib from 'node:zlib'
 import { execFileSync } from 'node:child_process'
+
+// ---- Phase 04 gate: parse + authorise BEFORE reading dist/ contents
+// (beyond listing filenames) and before any execFileSync connector call.
+const PROJECT = 'vidoza-web'
+const BUILD_DIR = 'dist'
+function gateFail(msg) {
+  console.error(`refusing: ${msg}`)
+  console.error('usage: node deploy.mjs [--dry-run] | --preview --branch=<non-main> --confirm-preview=vidoza-web | --production --branch=main --confirm-production=vidoza-web --owner-authorized')
+  process.exit(2)
+}
+const modes = []
+let branch = null, confirmPreview = null, confirmProduction = null, ownerAuthorized = false
+const argv = process.argv.slice(2)
+for (let i = 0; i < argv.length; i++) {
+  const arg = argv[i]
+  const eq = arg.indexOf('=')
+  const flag = eq === -1 ? arg : arg.slice(0, eq)
+  const inlineVal = eq === -1 ? null : arg.slice(eq + 1)
+  const takeVal = () => {
+    if (inlineVal !== null) return inlineVal
+    if (i + 1 >= argv.length) gateFail(`${flag} requires a value`)
+    return argv[++i]
+  }
+  switch (flag) {
+    case '--dry-run': case '--preview': case '--production':
+      if (inlineVal !== null) gateFail(`${flag} takes no value`)
+      modes.push(flag.slice(2)); break
+    case '--branch': branch = takeVal(); break
+    case '--confirm-preview': confirmPreview = takeVal(); break
+    case '--confirm-production': confirmProduction = takeVal(); break
+    case '--owner-authorized':
+      if (inlineVal !== null) gateFail('--owner-authorized takes no value')
+      ownerAuthorized = true; break
+    default: gateFail(`unknown flag: ${arg}`)
+  }
+}
+if (modes.length > 1) gateFail(`conflicting modes: ${modes.map(m => '--' + m).join(' ')}`)
+const mode = modes[0] || 'dry-run'
+if (branch !== null) {
+  const validBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch)
+    && !branch.includes('..') && !branch.includes('//')
+    && !branch.endsWith('/') && !branch.endsWith('.') && branch.length <= 200
+  if (!validBranch) gateFail(`invalid branch: ${JSON.stringify(branch)}`)
+}
+if (mode === 'dry-run') {
+  if (confirmPreview !== null || confirmProduction !== null || ownerAuthorized)
+    gateFail('confirmation flags are not accepted in dry-run mode; choose --preview or --production explicitly')
+} else if (mode === 'preview') {
+  if (!branch) gateFail('--preview requires --branch=<non-main>')
+  if (branch === 'main') gateFail('--preview refuses branch main (that is production)')
+  if (confirmPreview !== PROJECT) gateFail(`--preview requires --confirm-preview=${PROJECT}`)
+  if (confirmProduction !== null || ownerAuthorized)
+    gateFail('--confirm-production/--owner-authorized are not accepted in preview mode')
+} else if (mode === 'production') {
+  if (branch !== 'main') gateFail('--production requires --branch=main')
+  if (confirmProduction !== PROJECT) gateFail(`--production requires --confirm-production=${PROJECT}`)
+  if (!ownerAuthorized) gateFail('--production requires --owner-authorized')
+  if (confirmPreview !== null) gateFail('--confirm-preview is not accepted in production mode')
+}
+
+if (mode === 'dry-run') {
+  const shownBranch = branch || 'main'
+  console.log(`mode: dry-run (default; no deployment will happen)`)
+  console.log(`project: ${PROJECT} (Cloudflare Pages)`)
+  console.log(`target: preview/production deployment of ${BUILD_DIR}/ — NOT executed`)
+  console.log(`branch: ${shownBranch}${branch ? '' : ' (default production branch; shown for planning only)'}`)
+  console.log(`build dir: ${BUILD_DIR}/`)
+  if (fs.existsSync(BUILD_DIR) && fs.statSync(BUILD_DIR).isDirectory()) {
+    // Filename listing only — contents are not read in dry-run.
+    const list = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap(e =>
+      e.isDirectory() ? list(path.join(d, e.name)) : [path.relative(BUILD_DIR, path.join(d, e.name))])
+    const files = list(BUILD_DIR).sort()
+    console.log(`build output: present, ${files.length} file(s):`)
+    for (const f of files) console.log(`  ${f}`)
+  } else {
+    console.log(`build output: MISSING (${BUILD_DIR}/ not found — run npm run build first)`)
+  }
+  console.log('planned commands (not run):')
+  console.log('  phaseA: upload small assets via Cloudflare connector execute (check-missing + assets/upload)')
+  console.log('  phaseB1: upload JS bundle if missing; phaseLarge: upload large assets')
+  console.log(`  phaseB2: upsert hashes + create deployment (branch=${shownBranch}, _worker.js + _headers form parts)`)
+  // D1 identity: presence only, values are never printed.
+  const d1EnvNames = ['VIDOZA_ENVIRONMENT', 'VIDOZA_D1_DATABASE_ID', 'D1_DATABASE_ID',
+    'VIDOZA_PRODUCTION_DATABASE_ID', 'VIDOZA_PREVIEW_DATABASE_ID', 'CONTENT_DB_ID']
+  const present = d1EnvNames.filter(n => process.env[n])
+  console.log(`D1 identity env: ${present.length ? present.map(n => `${n}=set`).join(', ') : 'none of ' + d1EnvNames.join('/')} (values not shown)`)
+  console.log('production action would occur: NO')
+  process.exit(0)
+}
+
+console.log(`mode: ${mode} deployment of project ${PROJECT}, branch ${branch}`)
+if (!fs.existsSync(BUILD_DIR) || !fs.statSync(BUILD_DIR).isDirectory()) {
+  console.error(`refusing: ${BUILD_DIR}/ not found — run npm run build first`)
+  process.exit(2)
+}
+// ---- end Phase 04 gate; existing upload logic below, unchanged except
+// the deployment branch now comes from the authorised --branch value.
 
 function walk(d) {
   return fs.readdirSync(d, { withFileTypes: true }).flatMap(e =>
@@ -136,7 +242,7 @@ const phaseB2 = `async () => {
   await fetch("https://api.cloudflare.com/client/v4/pages/assets/upsert-hashes",{method:"POST",headers:H,body:JSON.stringify({hashes:Object.values(manifest)})});
   const form=new FormData();
   form.append("manifest",JSON.stringify(manifest));
-  form.append("branch","main");
+  form.append("branch",${JSON.stringify(branch)});
   const wgz=Uint8Array.from(atob(${JSON.stringify(workerGzB64)}),c=>c.charCodeAt(0));
   const workerText=await new Response(new Blob([wgz]).stream().pipeThrough(new DecompressionStream("brotli"))).text();
   form.append("_worker.js",new Blob([workerText],{type:"application/javascript+module"}),"_worker.js");

@@ -15,6 +15,13 @@ import {
   __alertsTest as A,
 } from '../worker-api.js'
 
+// Phase 01: admin mutations need a valid isolated preview identity.
+const VALID_PREVIEW_ENV = {
+  VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+  VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
+  VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
+}
+
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
 function fakeD1() {
@@ -137,8 +144,25 @@ test('replaceChildren: only the guarded helper and one guarded summary call rema
 
 /* ------------------------------------------------ admin security */
 
-test('pbkdf2: target is the OWASP 600k work factor', () => {
+test('pbkdf2: 600k chained total, versioned v2 format constants', () => {
+  // 600,000 is the chained-round total (6 x 100,000 under the Workers
+  // cap), NOT standard single-call PBKDF2 at 600,000 — the algorithm
+  // name says so.
   assert.equal(S.PBKDF2_ITERATIONS, 600_000)
+  assert.equal(S.PBKDF2_KDF_ALGORITHM, 'PBKDF2-HMAC-SHA256-CHAINED')
+  assert.equal(S.PBKDF2_STANDARD_ALGORITHM, 'PBKDF2-HMAC-SHA256')
+  assert.equal(S.PBKDF2_KDF_VERSION, 2)
+  assert.equal(S.PBKDF2_MAX_ITERATIONS, 2_000_000)
+})
+
+test('pbkdf2: <=100k path matches the standard PBKDF2-HMAC-SHA256 vector', async () => {
+  // Well-known vector: PBKDF2-HMAC-SHA256("password", "salt", 1, 32).
+  assert.equal(
+    await S.pbkdf2Hex('password', '73616c74', 1),
+    '120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b')
+  assert.equal(
+    await S.pbkdf2Hex('password', '73616c74', 4096),
+    'c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a')
 })
 
 test('pbkdf2: no single deriveBits call exceeds the Workers 100k cap', async () => {
@@ -207,10 +231,10 @@ function loginReq(password, ip) {
   })
 }
 
-test('login: 100k hash upgrades to 600k with a rotated salt, password unchanged', async () => {
+test('login: legacy 100k upgrades to v2 600k chained, relogin works', async () => {
   const db = await freshDb()
   const before = await seedAuth(db, 'owner-password-1', 100_000)
-  const env = { CONTENT_DB: db }
+  const env = { CONTENT_DB: db, ...VALID_PREVIEW_ENV }
   // Run the login under the Workers deriveBits cap: this is the exact
   // production condition that silently blocked the upgrade.
   const subtle = globalThis.crypto.subtle
@@ -228,6 +252,13 @@ test('login: 100k hash upgrades to 600k with a rotated salt, password unchanged'
   const after = JSON.parse(await S.storeGet(db, 'auth'))
   assert.equal(after.iterations, 600_000)
   assert.notEqual(after.salt, before.salt)
+  // Upgraded record is explicit v2 with the legacy mirror synced.
+  assert.deepEqual(after.kdf, {
+    algorithm: 'PBKDF2-HMAC-SHA256-CHAINED', version: 2,
+    iterations: 600_000, salt: after.salt, hash: after.hash,
+  })
+  assert.equal(after.sessionSecret, before.sessionSecret,
+    'upgrade must not rotate the session secret')
   // Same password still verifies against the upgraded hash.
   assert.equal(await S.pbkdf2Hex('owner-password-1', after.salt, after.iterations), after.hash)
   // Second login keeps working and does not re-upgrade.
@@ -237,10 +268,186 @@ test('login: 100k hash upgrades to 600k with a rotated salt, password unchanged'
   assert.equal(after2.salt, after.salt)
 })
 
+test('kdf v2: hash/verify, wrong password rejected, salts unique', async () => {
+  const a = {}
+  const b = {}
+  await S.applyPasswordKdf(a, 'owner-password-1')
+  await S.applyPasswordKdf(b, 'owner-password-1')
+  for (const auth of [a, b]) {
+    assert.equal(auth.kdf.algorithm, 'PBKDF2-HMAC-SHA256-CHAINED')
+    assert.equal(auth.kdf.version, 2)
+    assert.equal(auth.kdf.iterations, 600_000)
+    assert.match(auth.kdf.salt, /^[0-9a-f]{32}$/)
+    assert.match(auth.kdf.hash, /^[0-9a-f]{64}$/)
+    // Legacy top-level mirror stays synced for rollback compat.
+    assert.equal(auth.salt, auth.kdf.salt)
+    assert.equal(auth.hash, auth.kdf.hash)
+    assert.equal(auth.iterations, auth.kdf.iterations)
+    assert.equal((await S.verifyPassword('owner-password-1', auth)).ok, true)
+    const wrong = await S.verifyPassword('owner-password-2', auth)
+    assert.equal(wrong.ok, false)
+    assert.equal(wrong.malformed, false)
+  }
+  assert.notEqual(a.kdf.salt, b.kdf.salt, 'unique salt per hash')
+  assert.notEqual(a.kdf.hash, b.kdf.hash)
+  // Honest info: chained + version, no salt/hash leakage.
+  const info = S.passwordKdfInfo(a)
+  assert.deepEqual(info, {
+    algorithm: 'PBKDF2-HMAC-SHA256-CHAINED', version: 2,
+    iterations: 600_000, targetIterations: 600_000,
+    upgradePending: false, malformed: false,
+  })
+  assert.ok(!JSON.stringify(info).includes(a.kdf.salt))
+  assert.ok(!JSON.stringify(info).includes(a.kdf.hash))
+})
+
+test('login: legacy chained 600k (no kdf) verifies, upgrades to v2, sessions unchanged', async () => {
+  const db = await freshDb()
+  const before = await seedAuth(db, 'owner-password-1', 600_000)
+  assert.equal(before.kdf, undefined)
+  // Pre-existing session must survive the format upgrade untouched.
+  const existing = await S.createSession(db, before)
+  const env = { CONTENT_DB: db, ...VALID_PREVIEW_ENV }
+  const res = await handleApi(loginReq('owner-password-1', '198.51.100.9'), env, {})
+  assert.equal(res.status, 200)
+  const after = JSON.parse(await S.storeGet(db, 'auth'))
+  assert.equal(after.kdf.algorithm, 'PBKDF2-HMAC-SHA256-CHAINED')
+  assert.equal(after.kdf.version, 2)
+  assert.equal(after.kdf.iterations, 600_000)
+  assert.equal(after.salt, after.kdf.salt)
+  assert.equal(after.hash, after.kdf.hash)
+  assert.equal(after.iterations, after.kdf.iterations)
+  assert.equal(after.sessionSecret, before.sessionSecret)
+  const state = await handleApi(new Request(
+    'https://vidoza-web.pages.dev/api/admin/state',
+    { headers: { cookie: existing.cookie.split(';')[0] } }), env, {})
+  assert.equal((await state.json()).authed, true, 'old session still valid')
+  // Relogin against the v2 record works and does not re-upgrade.
+  const res2 = await handleApi(loginReq('owner-password-1', '198.51.100.9'), env, {})
+  assert.equal(res2.status, 200)
+  assert.equal(JSON.parse(await S.storeGet(db, 'auth')).salt, after.salt)
+  const wrong = await handleApi(loginReq('owner-password-2', '198.51.100.10'), env, {})
+  assert.equal(wrong.status, 401)
+})
+
+test('login: malformed/excessive KDF records rejected without deriving or logging in', async () => {
+  const goodSalt = 'aabbccddeeff00112233445566778899'
+  const goodHash = 'ab'.repeat(32)
+  const base = { salt: goodSalt, hash: goodHash, iterations: 1000,
+    sessionSecret: 'f'.repeat(64) }
+  const cases = [
+    { ...base, iterations: 2_000_001 }, // excessive: CPU-DoS guard
+    { ...base, iterations: 0 },
+    { ...base, iterations: 1.5 },
+    { ...base, iterations: '600000' },
+    { ...base, salt: 'aabbccddeeff0011' }, // 8 bytes < 16
+    { ...base, salt: 'zz'.repeat(16) }, // non-hex
+    { ...base, hash: 'ab'.repeat(16) }, // 16-byte hash
+    { ...base, hash: 'zz'.repeat(32) },
+    { ...base, kdf: { algorithm: 'PBKDF2-HMAC-SHA256', version: 2,
+      iterations: 600_000, salt: goodSalt, hash: goodHash } },
+    { ...base, kdf: { algorithm: 'PBKDF2-HMAC-SHA256-CHAINED', version: 3,
+      iterations: 600_000, salt: goodSalt, hash: goodHash } },
+    { ...base, iterations: 600_000,
+      kdf: { algorithm: 'PBKDF2-HMAC-SHA256-CHAINED', version: 2,
+        iterations: 600_000, salt: '00112233445566778899aabbccddeeff',
+        hash: goodHash } }, // mirror disagrees with kdf
+    { ...base, kdf: 'v2' },
+  ]
+  const subtle = globalThis.crypto.subtle
+  const realDerive = subtle.deriveBits.bind(subtle)
+  let derives = 0
+  subtle.deriveBits = (...args) => { derives++; return realDerive(...args) }
+  try {
+    for (const [i, auth] of cases.entries()) {
+      const db = await freshDb()
+      await S.storePut(db, 'auth', JSON.stringify(auth))
+      const env = { CONTENT_DB: db, ...VALID_PREVIEW_ENV }
+      const res = await handleApi(
+        loginReq('owner-password-1', `198.51.101.${i + 1}`), env, {})
+      assert.equal(res.status, 503, `case ${i}`)
+      assert.equal((await res.json()).errorCode, 'configuration_error')
+      assert.ok(!res.headers.get('set-cookie'), `case ${i} no session issued`)
+      // Record untouched, no session rows, no failed-login inflation.
+      assert.equal(await S.storeGet(db, 'auth'), JSON.stringify(auth))
+      assert.equal((await S.listSessions(db, '')).length, 0)
+      assert.equal((await S.readFailedLogins(db)).length, 0)
+      assert.equal(S.parsePasswordKdf(auth), null, `case ${i} parse`)
+    }
+  } finally {
+    subtle.deriveBits = realDerive
+  }
+  assert.equal(derives, 0, 'malformed records rejected before deriving')
+})
+
+test('setup writes v2; security endpoint reports chained v2 without secrets', async () => {
+  const db = await freshDb()
+  const env = { CONTENT_DB: db, ...VALID_PREVIEW_ENV }
+  const setup = await handleApi(new Request(
+    'https://vidoza-web.pages.dev/api/admin/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+        'cf-connecting-ip': '198.51.100.20' },
+      body: JSON.stringify({ password: 'correct-horse-9' }),
+    }), env, {})
+  assert.equal(setup.status, 200)
+  const cookie = setup.headers.get('set-cookie').split(';')[0]
+  const auth = JSON.parse(await S.storeGet(db, 'auth'))
+  assert.equal(auth.kdf.algorithm, 'PBKDF2-HMAC-SHA256-CHAINED')
+  assert.equal(auth.kdf.version, 2)
+  assert.equal(auth.kdf.iterations, 600_000)
+  assert.equal(auth.salt, auth.kdf.salt)
+  assert.equal(auth.hash, auth.kdf.hash)
+  assert.equal(auth.iterations, auth.kdf.iterations)
+  const sec = await handleApi(new Request(
+    'https://vidoza-web.pages.dev/api/admin/security',
+    { headers: { cookie } }), env, {})
+  assert.equal(sec.status, 200)
+  const secText = await sec.text()
+  const secBody = JSON.parse(secText)
+  assert.equal(secBody.passwordHash.algorithm, 'PBKDF2-HMAC-SHA256-CHAINED')
+  assert.equal(secBody.passwordHash.version, 2)
+  assert.equal(secBody.passwordHash.iterations, 600_000)
+  assert.equal(secBody.passwordHash.upgradePending, false)
+  assert.ok(!secText.includes(auth.kdf.salt) && !secText.includes(auth.kdf.hash))
+})
+
+test('change-password writes v2 and the new password logs in', async () => {
+  const db = await freshDb()
+  await seedAuth(db, 'owner-password-1', 1000)
+  const env = { CONTENT_DB: db, ...VALID_PREVIEW_ENV }
+  const login = await handleApi(loginReq('owner-password-1', '198.51.100.21'), env, {})
+  assert.equal(login.status, 200)
+  const cookie = login.headers.get('set-cookie').split(';')[0]
+  const { csrf } = await login.json()
+  const change = await handleApi(new Request(
+    'https://vidoza-web.pages.dev/api/admin/security/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie,
+        'x-csrf-token': csrf, 'cf-connecting-ip': '198.51.100.21' },
+      body: JSON.stringify({ currentPassword: 'owner-password-1',
+        newPassword: 'new-owner-pass-2' }),
+    }), env, {})
+  assert.equal(change.status, 200)
+  const auth = JSON.parse(await S.storeGet(db, 'auth'))
+  assert.equal(auth.kdf.algorithm, 'PBKDF2-HMAC-SHA256-CHAINED')
+  assert.equal(auth.kdf.version, 2)
+  assert.equal(auth.kdf.iterations, 600_000)
+  assert.equal(auth.salt, auth.kdf.salt)
+  assert.equal(auth.hash, auth.kdf.hash)
+  assert.equal(auth.iterations, auth.kdf.iterations)
+  const oldLogin = await handleApi(
+    loginReq('owner-password-1', '198.51.100.22'), env, {})
+  assert.equal(oldLogin.status, 401)
+  const newLogin = await handleApi(
+    loginReq('new-owner-pass-2', '198.51.100.23'), env, {})
+  assert.equal(newLogin.status, 200)
+})
+
 test('login: lockout after 5 wrong tries, Retry-After, locked tries do not inflate the log', async () => {
   const db = await freshDb()
   await seedAuth(db, 'owner-password-2', 1000)
-  const env = { CONTENT_DB: db }
+  const env = { CONTENT_DB: db, ...VALID_PREVIEW_ENV }
   const ip = '198.51.100.2'
   for (let i = 0; i < 5; i++) {
     const res = await handleApi(loginReq('wrong-password', ip), env, {})

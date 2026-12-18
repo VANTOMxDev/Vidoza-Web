@@ -2001,7 +2001,8 @@ async function handleLatestApp(env) {
 // enabled flag, so no client clock or cron is involved. SEO overrides
 // (per-page title/description) live under their own D1 key and are applied
 // server-side to the served HTML; unedited pages are served byte-identical.
-// Password is stored only as a salted PBKDF2-SHA256 hash in D1. Sessions
+// Password is stored only as a salted, versioned PBKDF2 hash record
+// in D1 (v2 chained format; see parsePasswordKdf). Sessions
 // are random ids in D1 with an HMAC-signed cookie (HttpOnly, Secure,
 // SameSite=Strict, 12h). Editable texts are plain text only; the site
 // renders them escaped (React / worker escaping), links are https-only.
@@ -2544,16 +2545,26 @@ const PASSWORD_MAX_LENGTH = 200
 // as NEWER than this code understands fails closed (rollback guard)
 // instead of being written by older code.
 const SCHEMA_VERSION = 1
-// OWASP-recommended PBKDF2-HMAC-SHA256 work factor. Existing hashes made
-// with fewer iterations are transparently upgraded on next good login.
+// Password KDF (Phase 02, versioned format — see parsePasswordKdf):
 // Cloudflare Workers rejects a single deriveBits call above 100,000
-// iterations (NotSupportedError) — that silently broke this upgrade in
-// production while Node tests passed (owner logout/login 2026-12-18 did
-// not upgrade). pbkdf2Hex therefore chains rounds of at most
-// PBKDF2_MAX_PER_CALL iterations, feeding each round's output into the
-// next, for the same total work factor.
+// iterations (NotSupportedError) — that silently broke the earlier
+// upgrade in production while Node tests passed (owner logout/login
+// 2026-12-18 did not upgrade). pbkdf2Hex therefore chains rounds of at
+// most PBKDF2_MAX_PER_CALL iterations, feeding each round's output
+// into the next. A 600,000 total is 6 chained 100,000 rounds: it is
+// NOT standard single-call PBKDF2-HMAC-SHA256 at 600,000 iterations
+// and must never be reported as such. At <=100,000 total the first
+// (only) round IS plain standard PBKDF2-HMAC-SHA256, so legacy hashes
+// in that range verify unchanged.
 const PBKDF2_ITERATIONS = 600_000
 const PBKDF2_MAX_PER_CALL = 100_000
+// Hard ceiling for a stored iteration count: anything above this is a
+// malformed/corrupt auth record and is rejected BEFORE deriving, so a
+// tampered record cannot turn login into a CPU denial of service.
+const PBKDF2_MAX_ITERATIONS = 2_000_000
+const PBKDF2_KDF_ALGORITHM = 'PBKDF2-HMAC-SHA256-CHAINED'
+const PBKDF2_STANDARD_ALGORITHM = 'PBKDF2-HMAC-SHA256'
+const PBKDF2_KDF_VERSION = 2
 const MAX_BACKUPS = 10
 
 function dbOf(env) {
@@ -2561,45 +2572,92 @@ function dbOf(env) {
 }
 
 // ------------------------------------------ Preview/Production isolation
-// Preview and Production must never share a D1 database or signing
-// secret (audit WS3: they once did; the bindings were separated by
-// the owner). Code cannot see which physical database a binding
-// points at, so this guard checks the declared environment against
-// the Pages deployment signal and fails closed on a CONFLICT:
-//   VIDOZA_ENVIRONMENT=production on a non-main (preview) deployment
-//   VIDOZA_ENVIRONMENT=preview    on the main (production) deployment
-// Unset/empty (current production) keeps legacy behaviour so nothing
-// breaks before the owner sets the variable per environment. But once
-// a value IS declared the guard fails closed: an unrecognised value
-// (typo such as 'prod') or a declared value with no branch signal to
-// check it against both refuse admin writes instead of silently
-// passing unprotected. Values are trimmed before comparison, so
-// ' production ' cannot slip past as "unset". Guarded surface: admin
-// writes + login/setup (the paths that mutate content/sessions),
-// never public reads; logout stays exempt at the call site.
+// Preview and Production must never share a D1 database (audit WS3).
+// Code cannot see which physical database a binding points at, so
+// this guard FAILS CLOSED for admin mutations unless every identity
+// signal is present, well-formed and mutually consistent:
+//   VIDOZA_ENVIRONMENT          'production' | 'preview' (required)
+//   CF_PAGES_BRANCH             'main' = production deployment, any
+//                               other valid branch = preview (required)
+//   VIDOZA_D1_DATABASE_ID       UUID of the D1 database bound to THIS
+//                               deployment (required)
+//   VIDOZA_PRODUCTION_D1_DATABASE_ID
+//                               UUID of the production D1 database
+//                               (required, set identically in both
+//                               environments so preview can prove it
+//                               is NOT bound to production)
+// Blocked: missing/unknown environment, missing/invalid branch,
+// environment/branch conflict, missing/malformed D1 identity,
+// preview bound to the production D1, production bound to anything
+// other than the production D1. There is no legacy "unset passes"
+// path any more (Phase 01): a deployment that has not declared its
+// identity cannot mutate admin state. Public reads are never
+// guarded; logout stays exempt at the call site so a session can
+// always be closed. The result carries state/reason NAMES only —
+// D1 ID values are never returned, logged or put in error text.
+const D1_UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 function environmentGuard(env) {
   const declared = String((env && env.VIDOZA_ENVIRONMENT) || '')
     .trim().toLowerCase()
   const branch = String((env && env.CF_PAGES_BRANCH) || '').trim()
-  if (!declared) {
-    return { state: 'unset', declared: null, branch: branch || null }
-  }
+  const boundId = String((env && env.VIDOZA_D1_DATABASE_ID) || '').trim()
+  const productionId =
+    String((env && env.VIDOZA_PRODUCTION_D1_DATABASE_ID) || '').trim()
+  const base = { declared: declared || null, branch: branch || null }
+  if (!declared) return { ...base, state: 'unset', ok: false }
   if (declared !== 'production' && declared !== 'preview') {
-    return { state: 'invalid', declared, branch: branch || null }
+    return { ...base, state: 'invalid', ok: false }
   }
-  if (!branch) return { state: 'declared-no-branch-signal', declared, branch: null }
+  if (!branch) {
+    return { ...base, state: 'declared-no-branch-signal', ok: false }
+  }
+  if (!BRANCH_RE.test(branch) || branch.includes('..') ||
+      branch.includes('//') || branch.endsWith('/') ||
+      branch.endsWith('.')) {
+    return { ...base, state: 'invalid-branch', ok: false }
+  }
   const isProductionDeployment = branch === 'main'
-  const conflict = (declared === 'production') !== isProductionDeployment
-  return {
-    state: conflict ? 'conflict' : 'ok', declared, branch,
-    isProductionDeployment,
+  if ((declared === 'production') !== isProductionDeployment) {
+    return { ...base, state: 'conflict', ok: false, isProductionDeployment }
   }
+  const missing = []
+  if (!boundId) missing.push('VIDOZA_D1_DATABASE_ID')
+  if (!productionId) missing.push('VIDOZA_PRODUCTION_D1_DATABASE_ID')
+  if (missing.length) {
+    return { ...base, state: 'd1-identity-missing', ok: false,
+      isProductionDeployment, missing }
+  }
+  const invalid = []
+  if (!D1_UUID_RE.test(boundId)) invalid.push('VIDOZA_D1_DATABASE_ID')
+  if (!D1_UUID_RE.test(productionId)) {
+    invalid.push('VIDOZA_PRODUCTION_D1_DATABASE_ID')
+  }
+  if (invalid.length) {
+    return { ...base, state: 'd1-identity-invalid', ok: false,
+      isProductionDeployment, invalid }
+  }
+  const boundIsProduction =
+    boundId.toLowerCase() === productionId.toLowerCase()
+  if (declared === 'preview' && boundIsProduction) {
+    return { ...base, state: 'preview-bound-to-production-d1', ok: false,
+      isProductionDeployment }
+  }
+  if (declared === 'production' && !boundIsProduction) {
+    return { ...base, state: 'production-d1-mismatch', ok: false,
+      isProductionDeployment }
+  }
+  return { ...base, state: 'ok', ok: true, isProductionDeployment }
 }
 function assertEnvironmentGuard(env) {
-  const { state } = environmentGuard(env)
-  if (state !== 'ok' && state !== 'unset') {
+  const guard = environmentGuard(env)
+  if (!guard.ok) {
+    // State name + variable names only; never an ID value.
+    const names = [...(guard.missing || []), ...(guard.invalid || [])]
     throw err(503,
-      'إعدادات البيئة متعارضة أو غير مكتملة (Preview/Production). اترفضت الكتابة حمايةً لبيانات الإنتاج. راجع قيمة VIDOZA_ENVIRONMENT وإشارة الفرع وربط قاعدة البيانات.',
+      'إعدادات البيئة متعارضة أو غير مكتملة (Preview/Production). اترفضت الكتابة حمايةً لبيانات الإنتاج. راجع VIDOZA_ENVIRONMENT وCF_PAGES_BRANCH وVIDOZA_D1_DATABASE_ID وVIDOZA_PRODUCTION_D1_DATABASE_ID وربط قاعدة البيانات.' +
+        ` (${guard.state}${names.length ? ': ' + names.join(', ') : ''})`,
       null, 'configuration_error', false)
   }
 }
@@ -2898,6 +2956,110 @@ async function pbkdf2Hex(password, saltHex, iterations) {
     remaining -= chunk
   }
   return bytesToHex(material)
+}
+
+// ------------------------------------------ password KDF record format
+// Current (v2, written by setup / change-password / login upgrade):
+//   auth.kdf = { algorithm: 'PBKDF2-HMAC-SHA256-CHAINED', version: 2,
+//                iterations: 600000, salt: <hex >=16 bytes>,
+//                hash: <64 hex chars = 32 bytes> }
+//   auth.salt / auth.hash / auth.iterations mirror kdf exactly, so a
+//   rollback to pre-v2 code (which reads only the top-level fields
+//   and derives the same chained rounds) still verifies the password.
+// Legacy implicit (v1, no auth.kdf): top-level salt/hash/iterations
+// only. iterations <= 100,000 is plain standard PBKDF2-HMAC-SHA256;
+// iterations > 100,000 is the same chained construction as v2, just
+// unlabelled. Verification accepts both, rejects anything malformed
+// (unknown algorithm/version, non-integer or >2,000,000 iterations,
+// salt under 16 bytes or non-hex, hash not 32-byte hex, top-level
+// fields disagreeing with kdf) BEFORE deriving, and compares in
+// constant time. A successful login against legacy or <600,000
+// records rewrites the record as v2 (fresh salt) in the same auth
+// storePut that records lastLoginAt; sessions are untouched.
+function validKdfFields(salt, hash, iterations) {
+  return typeof salt === 'string' && salt.length >= 32 &&
+    salt.length <= 256 && salt.length % 2 === 0 &&
+    /^[0-9a-fA-F]+$/.test(salt) &&
+    typeof hash === 'string' && /^[0-9a-fA-F]{64}$/.test(hash) &&
+    Number.isInteger(iterations) && iterations >= 1 &&
+    iterations <= PBKDF2_MAX_ITERATIONS
+}
+function parsePasswordKdf(auth) {
+  if (!auth || typeof auth !== 'object' || Array.isArray(auth)) return null
+  if (auth.kdf !== undefined) {
+    const kdf = auth.kdf
+    if (!kdf || typeof kdf !== 'object' || Array.isArray(kdf)) return null
+    if (kdf.algorithm !== PBKDF2_KDF_ALGORITHM ||
+        kdf.version !== PBKDF2_KDF_VERSION ||
+        !validKdfFields(kdf.salt, kdf.hash, kdf.iterations)) return null
+    // Rollback-compat mirror, when present, must agree with kdf; a
+    // disagreement means a corrupt/tampered record, not a choice of
+    // two hashes to try.
+    if (auth.salt !== undefined &&
+        String(auth.salt).toLowerCase() !== kdf.salt.toLowerCase()) return null
+    if (auth.hash !== undefined &&
+        String(auth.hash).toLowerCase() !== kdf.hash.toLowerCase()) return null
+    if (auth.iterations !== undefined &&
+        auth.iterations !== kdf.iterations) return null
+    return { algorithm: PBKDF2_KDF_ALGORITHM, version: PBKDF2_KDF_VERSION,
+      iterations: kdf.iterations, salt: kdf.salt.toLowerCase(),
+      hash: kdf.hash.toLowerCase(), explicit: true }
+  }
+  if (!validKdfFields(auth.salt, auth.hash, auth.iterations)) return null
+  return {
+    algorithm: auth.iterations <= PBKDF2_MAX_PER_CALL
+      ? PBKDF2_STANDARD_ALGORITHM : PBKDF2_KDF_ALGORITHM,
+    version: 1, iterations: auth.iterations,
+    salt: auth.salt.toLowerCase(), hash: auth.hash.toLowerCase(),
+    explicit: false,
+  }
+}
+function passwordKdfNeedsUpgrade(kdf) {
+  return !!kdf && (kdf.version !== PBKDF2_KDF_VERSION ||
+    kdf.iterations < PBKDF2_ITERATIONS)
+}
+/** Honest, secret-free description for the security endpoint /
+ *  diagnostics: algorithm + version + iterations, never salt/hash. */
+function passwordKdfInfo(auth) {
+  const kdf = parsePasswordKdf(auth)
+  if (!kdf) {
+    return { algorithm: 'unknown', version: null, iterations: 0,
+      targetIterations: PBKDF2_ITERATIONS, upgradePending: true,
+      malformed: true }
+  }
+  return { algorithm: kdf.algorithm, version: kdf.version,
+    iterations: kdf.iterations, targetIterations: PBKDF2_ITERATIONS,
+    upgradePending: passwordKdfNeedsUpgrade(kdf), malformed: false }
+}
+async function verifyPassword(password, auth) {
+  const kdf = parsePasswordKdf(auth)
+  if (!kdf) return { ok: false, malformed: true, kdf: null, needsUpgrade: false }
+  if (typeof password !== 'string') {
+    return { ok: false, malformed: false, kdf, needsUpgrade: false }
+  }
+  const computed = await pbkdf2Hex(password, kdf.salt, kdf.iterations)
+  const ok = timingSafeEqual(computed, kdf.hash)
+  return { ok, malformed: false, kdf,
+    needsUpgrade: ok && passwordKdfNeedsUpgrade(kdf) }
+}
+/** Hash `password` as a fresh v2 record (unique random salt) and
+ *  write it into `auth`, keeping the legacy top-level mirror synced.
+ *  Fields are assigned only after derivation succeeds, so a failure
+ *  leaves the previous record intact. */
+async function applyPasswordKdf(auth, password) {
+  const salt = randomHex(16)
+  const hash = await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS)
+  auth.kdf = { algorithm: PBKDF2_KDF_ALGORITHM,
+    version: PBKDF2_KDF_VERSION, iterations: PBKDF2_ITERATIONS, salt, hash }
+  auth.salt = salt
+  auth.hash = hash
+  auth.iterations = PBKDF2_ITERATIONS
+  return auth.kdf
+}
+function malformedAuthError() {
+  return err(503,
+    'إعدادات كلمة سر الأدمن المخزنة مش سليمة، فاترفض تسجيل الدخول حمايةً للحساب. راجع سجل الأمان قبل أي محاولة تانية.',
+    null, 'configuration_error', false)
 }
 
 async function hmacHex(secretHex, message) {
@@ -5224,11 +5386,14 @@ async function runDiagnostics(request, env, db) {
     const sessions = await listSessions(db, '')
     const fails = await readFailedLogins(db)
     const recentFails = fails.filter((t) => Date.now() - t < 86400000).length
-    const strong = (auth.iterations || 0) >= PBKDF2_ITERATIONS
-    return { status: 'ok',
-      detail: `كلمة السر محفوظة مشفرة (PBKDF2 ×${auth.iterations || 0})` +
+    const kdfInfo = passwordKdfInfo(auth)
+    const strong = !kdfInfo.upgradePending
+    return { status: kdfInfo.malformed ? 'fail' : 'ok',
+      detail: kdfInfo.malformed
+        ? 'سجل كلمة سر الأدمن المخزن مش سليم (صيغة التشفير غير صالحة) وتسجيل الدخول هيترفض لحد ما يتصلح.'
+        : `كلمة السر محفوظة مشفرة (${kdfInfo.algorithm} v${kdfInfo.version} ×${kdfInfo.iterations})` +
         (strong ? ' — ده المعيار القوي الحالي.' :
-          ` — محمية، والترقية لـ×${PBKDF2_ITERATIONS} مجدولة تلقائيًا عند تسجيل الخروج والدخول من جديد، من غير ما تغيّر كلمة السر. الجلسة المفتوحة الحالية ما بتفعّلش الترقية، وده طبيعي ومش خطر.`) +
+          ` — محمية، والترقية للصيغة الحالية (${PBKDF2_KDF_ALGORITHM} v${PBKDF2_KDF_VERSION} ×${PBKDF2_ITERATIONS}) مجدولة تلقائيًا عند تسجيل الخروج والدخول من جديد، من غير ما تغيّر كلمة السر. الجلسة المفتوحة الحالية ما بتفعّلش الترقية، وده طبيعي ومش خطر.`) +
         ` جلسات مفتوحة: ${sessions.length} (راجعها واقفل أي جلسة مش بتاعتك من تبويب «أمان الحساب»)، ` +
         `محاولات دخول فاشلة آخر 24 ساعة: ${recentFails} (القفل المؤقت بيشتغل بعد ${LOGIN_LOCK_THRESHOLD} محاولات غلط من نفس الشبكة).` }
   })
@@ -5369,11 +5534,13 @@ function adminJson(request, status, obj, extraHeaders = {}) {
 async function handleAdmin(request, env, pathname, ctx) {
   const db = dbOf(env)
   const ip = clientIp(request)
-  // Preview/Production isolation guard (see environmentGuard): admin
-  // mutations refuse to run when the declared environment conflicts
-  // with the deployment. Logout is exempt — closing a session must
-  // always work. Public reads never reach this branch as POSTs.
-  if (request.method === 'POST' && pathname.startsWith('/api/admin/') &&
+  // Preview/Production isolation guard (see environmentGuard): every
+  // admin mutation (any non-GET/HEAD/OPTIONS /api/admin/* request)
+  // refuses to run unless the deployment identity is fully declared
+  // and consistent. Logout is exempt — closing a session must always
+  // work. Public reads/writes are outside /api/admin/ and unaffected.
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
+      pathname.startsWith('/api/admin/') &&
       pathname !== '/api/admin/logout') {
     assertEnvironmentGuard(env)
   }
@@ -5548,14 +5715,11 @@ async function handleAdmin(request, env, pathname, ctx) {
     const password = typeof body?.password === 'string' ? body.password : ''
     const policyError = passwordPolicyError(password)
     if (policyError) throw err(400, policyError)
-    const salt = randomHex(16)
     const auth = {
-      salt,
-      hash: await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS),
-      iterations: PBKDF2_ITERATIONS,
       sessionSecret: randomHex(32),
       createdAt: new Date().toISOString(),
     }
+    await applyPasswordKdf(auth, password)
     await storePut(db, 'auth', JSON.stringify(auth))
     await recordAdminChange(db, 'أمان الحساب', 'setup',
       'اتعينت كلمة سر الأدمن لأول مرة.')
@@ -5580,35 +5744,33 @@ async function handleAdmin(request, env, pathname, ctx) {
     if (!auth) throw err(409, 'لسه ما اتعينتش كلمة سر. اعمل الإعداد الأول.')
     const body = await readJsonBody(request, 16 * 1024)
     const password = typeof body?.password === 'string' ? body.password : ''
-    const hash = await pbkdf2Hex(password, auth.salt, auth.iterations)
-    if (!timingSafeEqual(hash, auth.hash)) {
+    const verdict = await verifyPassword(password, auth)
+    if (verdict.malformed) throw malformedAuthError()
+    if (!verdict.ok) {
       await writeLoginFails(db, ip, fails + 1)
       await recordFailedLogin(db)
       throw err(401, 'كلمة السر غلط.')
     }
     await clearLoginFails(db, ip)
-    // Transparent work-factor upgrade: rehash at the current iteration
-    // count now that the password is proven. Best-effort — a failure here
-    // must never block a valid login.
+    // Transparent upgrade to the v2 record (legacy format or below
+    // the current total) now that the password is proven, persisted
+    // atomically with lastLoginAt in ONE auth storePut. Sessions and
+    // sessionSecret are untouched, so other open sessions stay valid.
+    // Best-effort — a failure here must never block a valid login;
+    // applyPasswordKdf leaves the old record intact if deriving fails.
     try {
-      if ((auth.iterations || 0) < PBKDF2_ITERATIONS) {
-        // Rotate the salt together with the work-factor upgrade.
-        const salt = randomHex(16)
-        auth.hash = await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS)
-        auth.salt = salt
-        auth.iterations = PBKDF2_ITERATIONS
+      if (verdict.needsUpgrade) {
+        await applyPasswordKdf(auth, password)
         auth.hashUpgradedAt = Date.now()
       }
-    } catch (e) {
-      // Keep the old hash; retry on next login. Log the error name only
-      // (never the password/hash) so a silent repeat is diagnosable —
-      // the Workers 100k cap hid here until 2026-12-18.
-      console.error('pbkdf2 upgrade failed:', e && e.name)
-    }
-    try {
       auth.lastLoginAt = Date.now()
       await storePut(db, 'auth', JSON.stringify(auth))
-    } catch { /* login itself already succeeded */ }
+    } catch (e) {
+      // Retry on next login. Log the error name only (never the
+      // password/hash) so a silent repeat is diagnosable — the
+      // Workers 100k cap hid here until 2026-12-18.
+      console.error('pbkdf2 upgrade failed:', e && e.name)
+    }
     const { sid, cookie } = await createSession(db, auth)
     await pruneSessions(db, sid)
     return adminJson(request, 200,
@@ -5761,12 +5923,9 @@ async function handleAdmin(request, env, pathname, ctx) {
         locked: fails >= LOGIN_LOCK_THRESHOLD,
         lockSeconds: LOGIN_LOCK_SECONDS,
       },
-      passwordHash: {
-        algorithm: 'PBKDF2-SHA256',
-        iterations: session.auth.iterations || 0,
-        targetIterations: PBKDF2_ITERATIONS,
-        upgradePending: (session.auth.iterations || 0) < PBKDF2_ITERATIONS,
-      },
+      // Honest algorithm/version (chained v2 is not standard 600k
+      // PBKDF2); salt/hash are never reported.
+      passwordHash: passwordKdfInfo(session.auth),
       passwordChangedAt: session.auth.passwordChangedAt || null,
       lastLoginAt: session.auth.lastLoginAt || null,
       csrf: await csrfToken(session.auth, session.sid),
@@ -5786,16 +5945,14 @@ async function handleAdmin(request, env, pathname, ctx) {
       throw err(400, 'كلمة السر الجديدة هي نفس الحالية. اختر واحدة مختلفة.')
     }
     const auth = session.auth
-    const hash = await pbkdf2Hex(current, auth.salt, auth.iterations)
-    if (!timingSafeEqual(hash, auth.hash)) {
+    const verdict = await verifyPassword(current, auth)
+    if (verdict.malformed) throw malformedAuthError()
+    if (!verdict.ok) {
       await writeLoginFails(db, ip, (await readLoginFails(db, ip)) + 1)
       await recordFailedLogin(db)
       throw err(401, 'كلمة السر الحالية غلط. ما اتغيرش حاجة.')
     }
-    const salt = randomHex(16)
-    auth.salt = salt
-    auth.hash = await pbkdf2Hex(next, salt, PBKDF2_ITERATIONS)
-    auth.iterations = PBKDF2_ITERATIONS
+    await applyPasswordKdf(auth, next)
     auth.passwordChangedAt = Date.now()
     // Rotate sessionSecret too: a leaked auth row / old cookie can no
     // longer forge sessions or CSRF tokens after a password change.
@@ -6461,11 +6618,15 @@ export const __alertsTest = {
 
 // Local admin-security test hooks (fake D1 only; no secrets).
 export const __adminSecurityTest = {
-  PBKDF2_ITERATIONS, PBKDF2_MAX_PER_CALL, LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_SECONDS,
+  PBKDF2_ITERATIONS, PBKDF2_MAX_PER_CALL, PBKDF2_MAX_ITERATIONS,
+  PBKDF2_KDF_ALGORITHM, PBKDF2_STANDARD_ALGORITHM, PBKDF2_KDF_VERSION,
+  LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_SECONDS,
   SESSION_IDLE_MS, MAX_ADMIN_SESSIONS, PASSWORD_MIN_LENGTH,
   ADMIN_COOKIE, LEGACY_ADMIN_COOKIE, passwordPolicyError, pruneSessions,
   createSession, requireSession, sessionCookie,
-  pbkdf2Hex, loginFailKey, readLoginFails, writeLoginFails,
+  pbkdf2Hex, parsePasswordKdf, verifyPassword, applyPasswordKdf,
+  passwordKdfInfo, environmentGuard, assertEnvironmentGuard,
+  loginFailKey, readLoginFails, writeLoginFails,
   clearLoginFails, recordFailedLogin, readFailedLogins,
   listSessions, revokeOtherSessions, storeGet, storePut, ensureSchema,
   clearTempCache, TEMP_CACHE_KEYS, validateAds, readAds, adSlotReady,

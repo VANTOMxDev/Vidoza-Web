@@ -13,6 +13,7 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
+import crypto from 'node:crypto'
 import {
   handleApi, handlePage,
   __adminSecurityTest as S, __reliabilityTest as R,
@@ -39,10 +40,26 @@ function fakeD1() {
     },
   }
 }
+// Phase 01: admin mutations fail closed without a fully declared
+// deployment identity, so the default test env is a valid isolated
+// preview (fake UUIDs; preview D1 != production D1). Tests for the
+// guard itself override/remove fields explicitly.
+const PREVIEW_D1_ID = '11111111-1111-4111-8111-111111111111'
+const PRODUCTION_D1_ID = '22222222-2222-4222-8222-222222222222'
+const VALID_PREVIEW = {
+  VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+  VIDOZA_D1_DATABASE_ID: PREVIEW_D1_ID,
+  VIDOZA_PRODUCTION_D1_DATABASE_ID: PRODUCTION_D1_ID,
+}
+const VALID_PRODUCTION = {
+  VIDOZA_ENVIRONMENT: 'production', CF_PAGES_BRANCH: 'main',
+  VIDOZA_D1_DATABASE_ID: PRODUCTION_D1_ID,
+  VIDOZA_PRODUCTION_D1_DATABASE_ID: PRODUCTION_D1_ID,
+}
 function freshEnv(extra = {}) {
   R.resetSchemaCache()
   const db = fakeD1()
-  return { db, env: { CONTENT_DB: db, ...extra } }
+  return { db, env: { CONTENT_DB: db, ...VALID_PREVIEW, ...extra } }
 }
 let ipSeq = 0
 const nextIp = () => `10.7.0.${++ipSeq}`
@@ -103,79 +120,134 @@ test('WS3 schema: database newer than code fails closed 503', async () => {
     (e) => e.status === 503)
 })
 
-test('WS3 env guard: conflict blocks admin writes, unset/ok pass', async () => {
+test('WS3/Phase01 env guard: fail-closed identity, unset now blocked', async () => {
+  const g = (extra) => R.environmentGuard({ ...VALID_PREVIEW, ...extra })
+  // Missing/unknown environment: no legacy unset pass any more.
   assert.equal(R.environmentGuard({}).state, 'unset')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'production', CF_PAGES_BRANCH: 'main' }).state, 'ok')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x' }).state, 'ok')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'production', CF_PAGES_BRANCH: 'feature-x' }).state,
-    'conflict')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'main' }).state, 'conflict')
-  // Fail-closed once a value is declared (2026-12-18 final audit):
-  // a typo must not read as "unset", surrounding whitespace must not
-  // hide a real value, and a declared value with no branch signal to
-  // verify against must not pass silently. Empty stays legacy-unset.
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: '', CF_PAGES_BRANCH: 'main' }).state, 'unset')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'prod', CF_PAGES_BRANCH: 'main' }).state, 'invalid')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'staging', CF_PAGES_BRANCH: 'feature-x' }).state,
-    'invalid')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: ' production ', CF_PAGES_BRANCH: 'feature-x' }).state,
-    'conflict')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: ' preview ', CF_PAGES_BRANCH: ' feature-x ' }).state,
-    'ok')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'production' }).state, 'declared-no-branch-signal')
-  assert.equal(R.environmentGuard(
-    { VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: '' }).state,
+  assert.equal(R.environmentGuard({}).ok, false)
+  assert.equal(g({ VIDOZA_ENVIRONMENT: '' }).state, 'unset')
+  assert.equal(g({ VIDOZA_ENVIRONMENT: undefined }).state, 'unset')
+  assert.equal(g({ VIDOZA_ENVIRONMENT: 'prod' }).state, 'invalid')
+  assert.equal(g({ VIDOZA_ENVIRONMENT: 'staging' }).state, 'invalid')
+  // Missing/invalid branch.
+  assert.equal(g({ CF_PAGES_BRANCH: undefined }).state,
     'declared-no-branch-signal')
+  assert.equal(g({ CF_PAGES_BRANCH: '' }).state, 'declared-no-branch-signal')
+  assert.equal(g({ CF_PAGES_BRANCH: 'bad branch!' }).state, 'invalid-branch')
+  assert.equal(g({ CF_PAGES_BRANCH: '../main' }).state, 'invalid-branch')
+  // Environment/branch conflict (whitespace cannot hide a value).
+  assert.equal(g({ VIDOZA_ENVIRONMENT: 'production' }).state, 'conflict')
+  assert.equal(g({ CF_PAGES_BRANCH: 'main' }).state, 'conflict')
+  assert.equal(g({ VIDOZA_ENVIRONMENT: ' production ' }).state, 'conflict')
+  // Missing/malformed D1 identity (names only, never values).
+  const missingBound = g({ VIDOZA_D1_DATABASE_ID: undefined })
+  assert.equal(missingBound.state, 'd1-identity-missing')
+  assert.deepEqual(missingBound.missing, ['VIDOZA_D1_DATABASE_ID'])
+  const missingProd = g({ VIDOZA_PRODUCTION_D1_DATABASE_ID: '' })
+  assert.equal(missingProd.state, 'd1-identity-missing')
+  assert.deepEqual(missingProd.missing, ['VIDOZA_PRODUCTION_D1_DATABASE_ID'])
+  assert.equal(g({ VIDOZA_D1_DATABASE_ID: 'not-a-uuid' }).state,
+    'd1-identity-invalid')
+  assert.equal(g({ VIDOZA_PRODUCTION_D1_DATABASE_ID: 'xyz' }).state,
+    'd1-identity-invalid')
+  // Preview bound to production D1; production bound elsewhere.
+  assert.equal(g({ VIDOZA_D1_DATABASE_ID: PRODUCTION_D1_ID }).state,
+    'preview-bound-to-production-d1')
+  assert.equal(R.environmentGuard(
+    { ...VALID_PRODUCTION, VIDOZA_D1_DATABASE_ID: PREVIEW_D1_ID }).state,
+    'production-d1-mismatch')
+  // Valid preview and valid production (UUID case-insensitive).
+  assert.equal(g({}).state, 'ok')
+  assert.equal(g({ VIDOZA_ENVIRONMENT: ' preview ',
+    CF_PAGES_BRANCH: ' feature-x ' }).state, 'ok')
+  assert.equal(R.environmentGuard(VALID_PRODUCTION).state, 'ok')
+  assert.equal(R.environmentGuard({ ...VALID_PRODUCTION,
+    VIDOZA_D1_DATABASE_ID: PRODUCTION_D1_ID.toUpperCase() }).state, 'ok')
+  // Guard result never carries an ID value.
+  for (const extra of [{}, { VIDOZA_D1_DATABASE_ID: PRODUCTION_D1_ID },
+    { VIDOZA_D1_DATABASE_ID: 'not-a-uuid' }]) {
+    const out = JSON.stringify(g(extra))
+    assert.ok(!out.includes(PREVIEW_D1_ID) && !out.includes(PRODUCTION_D1_ID),
+      out)
+  }
 
-  // Preview declared on the production deployment: login (a write
-  // path) refuses before any password check.
-  const conflict = freshEnv(
-    { VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'main' })
-  await seedAuth(conflict.db, 'owner-password-1')
-  const blocked = await handleApi(req('/api/admin/login', {
-    method: 'POST', body: { password: 'owner-password-1' },
-  }), conflict.env, {})
-  assert.equal(blocked.status, 503)
-  // Phase 5D Stage 1: explicit configuration_error is preserved on
-  // non-media paths (was flattened to service_unavailable).
-  const blockedBody = await blocked.json()
-  assert.equal(blockedBody.errorCode, 'configuration_error')
-  assert.equal(blockedBody.retryable, false)
-
-  // Invalid declared value and declared-without-branch-signal also
-  // refuse the login write path (503, configuration_error) — the
-  // guard fails closed once the owner opts in by setting the variable.
-  for (const extra of [
+  // Every blocked identity refuses an admin mutation (login) with
+  // 503 configuration_error, and the error text leaks no ID value.
+  const blockedExtras = [
+    { VIDOZA_ENVIRONMENT: undefined },
+    { VIDOZA_ENVIRONMENT: '' },
     { VIDOZA_ENVIRONMENT: 'prod', CF_PAGES_BRANCH: 'main' },
-    { VIDOZA_ENVIRONMENT: 'production' },
-    { VIDOZA_ENVIRONMENT: 'preview' },
-  ]) {
+    { CF_PAGES_BRANCH: undefined },
+    { CF_PAGES_BRANCH: 'bad branch!' },
+    { VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'main' },
+    { VIDOZA_ENVIRONMENT: 'production', CF_PAGES_BRANCH: 'feature-x' },
+    { VIDOZA_D1_DATABASE_ID: undefined },
+    { VIDOZA_PRODUCTION_D1_DATABASE_ID: undefined },
+    { VIDOZA_D1_DATABASE_ID: 'not-a-uuid' },
+    { VIDOZA_PRODUCTION_D1_DATABASE_ID: 'not-a-uuid' },
+    { VIDOZA_D1_DATABASE_ID: PRODUCTION_D1_ID }, // preview -> prod D1
+    { ...VALID_PRODUCTION, VIDOZA_D1_DATABASE_ID: PREVIEW_D1_ID },
+    // Non-POST mutation is guarded too.
+    null,
+  ]
+  for (const extra of blockedExtras) {
+    const f = extra === null
+      ? freshEnv({ VIDOZA_ENVIRONMENT: undefined })
+      : freshEnv(extra)
+    await seedAuth(f.db, 'owner-password-1')
+    const res = await handleApi(req('/api/admin/login', {
+      method: extra === null ? 'PUT' : 'POST',
+      body: { password: 'owner-password-1' },
+    }), f.env, {})
+    assert.equal(res.status, 503, JSON.stringify(extra))
+    const text = await res.text()
+    const body = JSON.parse(text)
+    assert.equal(body.errorCode, 'configuration_error')
+    assert.equal(body.retryable, false)
+    assert.ok(!text.includes(PREVIEW_D1_ID) &&
+      !text.includes(PRODUCTION_D1_ID), text)
+  }
+
+  // Valid preview and valid production logins pass the guard.
+  for (const extra of [{}, VALID_PRODUCTION]) {
     const f = freshEnv(extra)
     await seedAuth(f.db, 'owner-password-1')
     const res = await handleApi(req('/api/admin/login', {
       method: 'POST', body: { password: 'owner-password-1' },
     }), f.env, {})
-    assert.equal(res.status, 503, JSON.stringify(extra))
-    assert.equal((await res.json()).errorCode, 'configuration_error')
+    assert.equal(res.status, 200, JSON.stringify(extra))
   }
+})
 
-  // Unset (current production): unchanged behaviour.
-  const legacy = freshEnv()
-  await seedAuth(legacy.db, 'owner-password-1')
-  const ok = await handleApi(req('/api/admin/login', {
+test('Phase01 env guard: logout exempt and public GET work under bad env', async () => {
+  // Establish a real session under a valid identity, then break the
+  // identity: logout must still close the session, public GETs and
+  // admin GET state must still answer, mutations must refuse.
+  const { db, env } = freshEnv()
+  await seedAuth(db, 'owner-password-1')
+  const login = await handleApi(req('/api/admin/login', {
     method: 'POST', body: { password: 'owner-password-1' },
-  }), legacy.env, {})
-  assert.equal(ok.status, 200)
+  }), env, {})
+  assert.equal(login.status, 200)
+  const pair = cookiePair(login)
+  const { csrf } = await login.json()
+  const badEnv = { CONTENT_DB: db } // no identity at all
+  const pub = await handleApi(req('/api/content'), badEnv, {})
+  assert.equal(pub.status, 200)
+  const state = await handleApi(
+    req('/api/admin/state', { cookie: pair }), badEnv, {})
+  assert.equal(state.status, 200)
+  assert.equal((await state.json()).authed, true)
+  const mutation = await handleApi(req('/api/admin/login', {
+    method: 'POST', body: { password: 'owner-password-1' },
+  }), badEnv, {})
+  assert.equal(mutation.status, 503)
+  const out = await handleApi(req('/api/admin/logout',
+    { method: 'POST', cookie: pair, csrf }), badEnv, {})
+  assert.equal(out.status, 200)
+  const after = await handleApi(
+    req('/api/admin/state', { cookie: pair }), badEnv, {})
+  assert.equal((await after.json()).authed, false)
 })
 
 test('WS3 scripts: dry-run by default, production restore refused', async () => {
@@ -235,6 +307,12 @@ test('WS3 scripts: dry-run by default, production restore refused', async () => 
   const drill = await run('d1-restore-isolated.sh', [
     '--database', 'vidoza-content-restore-test',
     '--confirm-target', 'vidoza-content-restore-test', '--in', enc,
+    '--database-id', PREVIEW_D1_ID,
+    '--expected-database-id', PREVIEW_D1_ID,
+    '--production-database-id', PRODUCTION_D1_ID,
+    '--environment', 'restore',
+    '--sha256', crypto.createHash('sha256')
+      .update(fs.readFileSync(enc)).digest('hex'),
   ])
   assert.equal(drill.code, 0, drill.out)
   assert.match(drill.out, /dry-run/)

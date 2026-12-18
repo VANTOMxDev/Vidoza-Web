@@ -9,6 +9,13 @@ import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { handleApi, __alertsTest as A } from '../worker-api.js'
 
+// Phase 01: admin mutations need a valid isolated preview identity.
+const VALID_PREVIEW_ENV = {
+  VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+  VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
+  VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
+}
+
 function fakeD1() {
   const sqlite = new DatabaseSync(':memory:')
   const wrap = (sql, args) => ({
@@ -200,7 +207,7 @@ test('new app announcement (new id) arrives unread after the old was cleared', a
 
 test('alerts routes reject unauthenticated requests (auth unchanged)', async () => {
   const db = await freshDb()
-  const env = { CONTENT_DB: db, DOWNLOAD_SIGNING_SECRET: 'local-test-secret-local-test-secret-0123456789' }
+  const env = { CONTENT_DB: db, ...VALID_PREVIEW_ENV, DOWNLOAD_SIGNING_SECRET: 'local-test-secret-local-test-secret-0123456789' }
   const get = await handleApi(new Request('https://vidoza-web.pages.dev/api/admin/alerts'), env, {})
   assert.equal(get.status, 401)
   const post = await handleApi(new Request('https://vidoza-web.pages.dev/api/admin/alerts/action', {

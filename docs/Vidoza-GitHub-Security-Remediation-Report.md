@@ -1,0 +1,118 @@
+# Vidoza — GitHub Source Code Security Remediation Report
+
+Date: 2026-12-19 (Africa/Cairo)
+Repository: VANTOMxDev/Vidoza-Web
+Baseline: main `9fdeed7ca1058e8cac08e2f586eede5b8477fe39`
+(the prompt named `210e68ab…`; main had since advanced by the owner-approved
+V-style CSS commit `9fdeed7c`, so the branch is based on current main)
+Branch: `security/remediation-d1-kdf-deploy`
+Android baseline: vc58 (untouched). Production impact: **NONE** —
+no deploy, no production D1 write, no secret change, no merge.
+
+## Findings verified from source
+
+1. **Environment guard fail-open on unset** — CONFIRMED. Declared-invalid,
+   declared-without-branch and env/branch conflict already failed closed,
+   but a missing `VIDOZA_ENVIRONMENT` passed, and nothing proved which
+   physical D1 the binding pointed at.
+2. **PBKDF2 chaining** — CONFIRMED and reclassified. 600,000 is reached as
+   6 chained rounds of 100,000 because Cloudflare Workers rejects a single
+   `deriveBits` call above 100,000 iterations (proven in production
+   2026-12-18). Chained 600k is **not** standard single-call
+   PBKDF2-HMAC-SHA256 600k; the stored record also carried no algorithm
+   version, so formats were implicit.
+3. **Restore script name-based identity** — CONFIRMED. Production refusal
+   relied on database name only.
+4. **Deploy script no gate** — CONFIRMED. `node deploy.mjs` deployed
+   production (branch `main` hardcoded) immediately.
+
+## Fixes
+
+### 01 — Fail-closed environment / D1 identity (`worker-api.js`, `public/_worker.js`)
+Admin mutations (all non-GET/HEAD/OPTIONS `/api/admin/*` except logout)
+now require a fully declared identity: `VIDOZA_ENVIRONMENT`
+(production|preview), valid `CF_PAGES_BRANCH` consistent with it,
+`VIDOZA_D1_DATABASE_ID` and `VIDOZA_PRODUCTION_D1_DATABASE_ID`
+(UUID-format). Blocked (503 `configuration_error`, not retryable):
+missing/unknown environment, missing/invalid branch, env/branch conflict,
+missing/malformed D1 identity, preview bound to the production D1 ID,
+production bound to a non-production ID. ID values are never returned or
+logged — state/variable names only. Public GET and logout are unaffected.
+
+**Owner action before merge/deploy:** set `VIDOZA_D1_DATABASE_ID` (the ID
+bound in that environment — different for preview vs production) and
+`VIDOZA_PRODUCTION_D1_DATABASE_ID` (same value in both) in both Pages
+environments. Until then admin mutations will 503 after deploy; the public
+site is unaffected. `VIDOZA_ENVIRONMENT`/`CF_PAGES_BRANCH` are already set.
+
+### 02 — Versioned password KDF (`worker-api.js`)
+New records: `auth.kdf = {algorithm:'PBKDF2-HMAC-SHA256-CHAINED',
+version:2, iterations:600000, salt, hash}`, with legacy top-level
+`salt/hash/iterations` kept exactly synced for rollback compatibility.
+Verifier supports v2 and legacy implicit records (≤100k = standard
+PBKDF2-HMAC-SHA256, >100k = chained v1). Rejected before deriving:
+unknown algorithm/version, non-integer/≤0/>2,000,000 iterations, salt
+<16 bytes or non-hex, hash not 32-byte hex, kdf↔mirror mismatch.
+Constant-time comparison; fresh unique 16-byte salt per hash.
+Setup/change-password write v2; login verifies any supported format and
+upgrades legacy/<600k to v2 atomically in the same auth write, without
+touching `sessionSecret` or existing sessions. No password reset forced.
+Security endpoint/diagnostics report algorithm+version honestly, never
+salt/hash. Standard single-call 600k remains impossible on Workers
+(100k cap); this is documented, not disguised.
+
+### 03 — D1 restore identity (`scripts/d1-restore-isolated.sh`)
+Requires `--database-id`, `--expected-database-id`,
+`--production-database-id` (UUID-validated; target≠expected and
+target/expected==production refused), `--environment`
+(preview|restore|test|sandbox), `--sha256` verified before decryption
+(also in dry-run). Name checks kept as defence-in-depth. Dry-run default;
+`--execute` also requires `--confirm-execute <database-name>`. Execute
+decrypts to a 0600 tmpfs file, validates core tables (`db`, `schema_meta`),
+then local sqlite3 import + `PRAGMA integrity_check` before any wrangler
+call; refuses if sqlite3 is unavailable. IDs printed masked only.
+
+### 04 — Deploy gate (`deploy.mjs`)
+Default is dry-run: exits 0, no connector/network call, prints project,
+target, branch, build dir, planned phases, dist listing, D1 identity
+env presence (names only), and `production action would occur: NO`.
+`--preview` requires `--branch=<non-main>` + `--confirm-preview=vidoza-web`.
+`--production` requires `--branch=main` + `--confirm-production=vidoza-web`
++ `--owner-authorized`. Unknown flags, conflicting modes and invalid
+branches are rejected before any connector call. Preview deployments now
+use the given branch instead of hardcoded `main`. Upload logic unchanged.
+
+## Tests (actual, local isolated copy)
+
+- `npm test` (`node --test tests/*.test.mjs`): **213/213 pass, 0 fail,
+  0 skipped** (~10.4s, Node v24.22.1). Baseline suite was 188; +25 new
+  regression tests (env guard cases, KDF vectors/legacy upgrade/malformed,
+  restore identity/checksum/SQL, deploy gate).
+- `bash -n scripts/d1-restore-isolated.sh` OK; `node --check deploy.mjs` OK.
+- Clean build: `npm ci --ignore-scripts` (137 packages) then
+  `npm run build` — success, 49 modules, dist 60 files.
+  `node deploy.mjs` after build: dry-run exit 0, no deployment.
+- Secret scan of changed files: clean (only the pre-existing
+  `'BEGIN PRIVATE KEY'` format-check string in the FCM parser).
+
+## Files changed
+
+`worker-api.js`, `public/_worker.js` (regenerated via
+`scripts/sync-worker.mjs`), `deploy.mjs`, `scripts/d1-restore-isolated.sh`,
+`tests/remediation-ws3-ws10.test.mjs`,
+`tests/admin-security-replacechildren.test.mjs`,
+`tests/alerts-center.test.mjs`, `tests/audit-fixes-20261218.test.mjs`,
+`tests/phase5d-stage1-contract-admin.test.mjs` (test env helpers now use a
+valid isolated preview identity), new
+`tests/security-remediation-scripts.test.mjs`, this report.
+No branding, Android, release, ads, domain or `/whats-new` changes.
+
+## Remaining risks / owner approval required
+
+- Set the two D1 ID variables in both Pages environments **before**
+  merging/deploying, or admin mutations 503 (by design).
+- Chained KDF is a documented custom construction forced by the Workers
+  100k cap; work factor is 600k total. Revisit if Workers lifts the cap.
+- Restore execute path requires sqlite3 on the owner machine.
+- Merge and any production deploy remain owner decisions; this branch/PR
+  changes nothing live.

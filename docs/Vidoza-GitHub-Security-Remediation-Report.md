@@ -63,14 +63,24 @@ salt/hash. Standard single-call 600k remains impossible on Workers
 
 ### 03 — D1 restore identity (`scripts/d1-restore-isolated.sh`)
 Requires `--database-id`, `--expected-database-id`,
-`--production-database-id` (UUID-validated; target≠expected and
+`--production-database-id` (UUID-validated; target!=expected and
 target/expected==production refused), `--environment`
 (preview|restore|test|sandbox), `--sha256` verified before decryption
-(also in dry-run). Name checks kept as defence-in-depth. Dry-run default;
-`--execute` also requires `--confirm-execute <database-name>`. Execute
-decrypts to a 0600 tmpfs file, validates core tables (`db`, `schema_meta`),
-then local sqlite3 import + `PRAGMA integrity_check` before any wrangler
-call; refuses if sqlite3 is unavailable. IDs printed masked only.
+(also in dry-run). Identity is then resolved from Cloudflare, not
+trusted from the command line: `wrangler d1 list --json` plus
+`wrangler d1 info <name> --json` for the target and for the hard-coded
+production name `vidoza-content-store` (deliberately not an argument,
+so production is resolved independently). Supplied IDs must equal the
+resolved UUIDs; a production alias under an isolated name, fake/unknown
+UUIDs, missing/duplicate/malformed inventory, failed wrangler reads or
+missing wrangler all refuse fail-closed, dry-run included. Dry-run
+(default) performs only those read-only calls, never a wrangler write,
+and decrypts nothing. `--execute` also requires
+`--confirm-execute <database-name>`, decrypts to a 0600 tmpfs file,
+validates core tables (`db`, `schema_meta`), local sqlite3 import +
+`PRAGMA integrity_check` (refuses if sqlite3 unavailable), then
+re-resolves identity immediately before the `d1 execute` write. IDs
+printed masked only. JSON parsing needs python3 or node.
 
 ### 04 — Deploy gate (`deploy.mjs`)
 Default is dry-run: exits 0, no connector/network call, prints project,
@@ -80,14 +90,28 @@ env presence (names only), and `production action would occur: NO`.
 `--production` requires `--branch=main` + `--confirm-production=vidoza-web`
 + `--owner-authorized`. Unknown flags, conflicting modes and invalid
 branches are rejected before any connector call. Preview deployments now
-use the given branch instead of hardcoded `main`. Upload logic unchanged.
+use the given branch instead of hardcoded `main`. Before any actual
+preview/production deploy (and before dist/ is read or anything is
+uploaded), one read-only connector call fetches the Pages project
+config (both environments) and the account D1 inventory, validated
+locally fail-closed: project/production_branch, `CONTENT_DB` binding in
+both environments resolving into the inventory (fake UUIDs refused),
+preview binding != production binding (alias refused), production
+binding resolving to `vidoza-content-store`, and each environment's
+declared identity (`VIDOZA_ENVIRONMENT`, `CF_PAGES_BRANCH`,
+`VIDOZA_D1_DATABASE_ID`, `VIDOZA_PRODUCTION_D1_DATABASE_ID`) matching
+its binding and the resolved production binding. Missing/malformed/
+duplicate/inconsistent Cloudflare data refuses the deploy; config
+values are never printed, IDs masked. Upload logic otherwise unchanged.
 
 ## Tests (actual, local isolated copy)
 
-- `npm test` (`node --test tests/*.test.mjs`): **213/213 pass, 0 fail,
-  0 skipped** (~10.4s, Node v24.22.1). Baseline suite was 188; +25 new
-  regression tests (env guard cases, KDF vectors/legacy upgrade/malformed,
-  restore identity/checksum/SQL, deploy gate).
+- `npm test` (`node --test tests/*.test.mjs`): **231/231 pass, 0 fail,
+  0 skipped** (Node v24.22.1), including wrangler/connector-stub
+  regression tests for Cloudflare-resolved restore identity (alias,
+  fake UUIDs, missing/malformed inventory, dry-run read-only) and
+  deployment-time binding-vs-inventory verification (refusal before any
+  upload call). No real Cloudflare/production access was used.
 - `bash -n scripts/d1-restore-isolated.sh` OK; `node --check deploy.mjs` OK.
 - Clean build: `npm ci --ignore-scripts` (137 packages) then
   `npm run build` — success, 49 modules, dist 60 files.

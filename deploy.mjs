@@ -10,6 +10,23 @@
 // before dist/ contents are read (beyond a filename listing in dry-run)
 // and before any connector call. Build first: npm run build
 //
+// Deployment-time binding verification (fail-closed): a --preview or
+// --production run first makes ONE read-only connector call fetching
+// the Pages project config (deployment_configs for BOTH environments)
+// and the account D1 inventory, then validates locally, before dist/
+// is read and before any upload/deployment write: project name and
+// production branch, CONTENT_DB binding present in both environments,
+// both binding UUIDs present in the inventory (fake UUIDs refused),
+// preview binding != production binding (alias refused), production
+// binding resolving to vidoza-content-store, and each environment's
+// declared identity (VIDOZA_ENVIRONMENT, CF_PAGES_BRANCH,
+// VIDOZA_D1_DATABASE_ID, VIDOZA_PRODUCTION_D1_DATABASE_ID) matching its
+// binding and the independently resolved production binding. Missing,
+// malformed, duplicate or inconsistent Cloudflare data, or a failed
+// connector read, refuses the deploy. Config values/IDs are never
+// printed (IDs masked). Dry-run makes no connector call at all.
+// VIDOZA_CLOUDFLARE_BIN overrides the connector binary (tests stub it).
+//
 // Hard-won lessons (2026-12-13):
 // 1. A single CLI argument cannot exceed ~128 KB (E2BIG), and the execute
 //    sandbox can only reach api.cloudflare.com. NEVER fetch the JS bundle
@@ -88,6 +105,174 @@ if (mode === 'dry-run') {
   if (confirmPreview !== null) gateFail('--confirm-preview is not accepted in production mode')
 }
 
+// ---- Deployment-time binding-vs-inventory verification (fail-closed).
+// Runs only for --preview/--production, before dist/ is read and before
+// any connector write. See header comment for the full rule set.
+const CF_BIN = process.env.VIDOZA_CLOUDFLARE_BIN || '/opt/hatch/bin/cloudflare'
+const PRODUCTION_DB_NAME = 'vidoza-content-store'
+const D1_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const maskId = (u) => `${u.slice(0, 4)}…${u.slice(-4)}`
+function bindingFail(msg) {
+  console.error(`refusing: binding verification failed: ${msg} (fail-closed; no deployment attempted)`)
+  process.exit(2)
+}
+// The connector wraps the execute return value in an envelope whose
+// exact shape is not relied on: search (bounded) for the payload object
+// carrying {project, databases}, parsing JSON strings along the way.
+// Anything unrecognised is missing Cloudflare data -> refuse.
+function findBindingPayload(node, depth = 0) {
+  if (depth > 6 || node === null || node === undefined) return null
+  if (typeof node === 'string') {
+    const t = node.trim()
+    if ((t.startsWith('{') || t.startsWith('[')) && t.length <= 5_000_000) {
+      try { return findBindingPayload(JSON.parse(t), depth + 1) } catch { return null }
+    }
+    return null
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findBindingPayload(item, depth + 1)
+      if (found) return found
+    }
+    return null
+  }
+  if (typeof node === 'object') {
+    if ('project' in node && 'databases' in node) return node
+    for (const key of ['result', 'data', 'content', 'output', 'text']) {
+      if (key in node) {
+        const found = findBindingPayload(node[key], depth + 1)
+        if (found) return found
+      }
+    }
+  }
+  return null
+}
+function verifyBindingsBeforeDeploy() {
+  const code = `async () => { // VIDOZA_BINDING_INVENTORY_CHECK_V1 read-only: GETs only
+  const project = await cloudflare.request({method:"GET",path:\`/accounts/\${accountId}/pages/projects/vidoza-web\`});
+  const databases = [];
+  let page = 1, totalPages = 1;
+  do {
+    const res = await cloudflare.request({method:"GET",path:\`/accounts/\${accountId}/d1/database?per_page=100&page=\${page}\`});
+    const rows = res && res.result;
+    if (!Array.isArray(rows)) return {error:"d1-inventory-malformed"};
+    databases.push(...rows);
+    totalPages = (res.result_info && res.result_info.total_pages) || 1;
+    page++;
+    if (page > 50) return {error:"d1-inventory-too-large"};
+  } while (page <= totalPages);
+  return {project: project && project.result, databases};
+}`
+  let stdout
+  try {
+    stdout = execFileSync(CF_BIN,
+      ['execute', '--arguments-json', JSON.stringify({ code })],
+      { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+  } catch {
+    bindingFail('Cloudflare connector read failed; binding config/inventory unavailable')
+  }
+  let parsed = null
+  try { parsed = JSON.parse(stdout) } catch {
+    const start = Math.min(...[stdout.indexOf('{'), stdout.indexOf('[')].filter(i => i >= 0))
+    const end = Math.max(stdout.lastIndexOf('}'), stdout.lastIndexOf(']'))
+    if (Number.isFinite(start) && end > start) {
+      try { parsed = JSON.parse(stdout.slice(start, end + 1)) } catch { parsed = null }
+    }
+  }
+  const payload = findBindingPayload(parsed)
+  if (!payload) bindingFail('Cloudflare binding config/inventory missing or unrecognised in connector output')
+  if (payload.error) bindingFail(`Cloudflare read reported ${String(payload.error).slice(0, 80)}`)
+  const project = payload.project
+  const databases = payload.databases
+  if (!project || typeof project !== 'object' || Array.isArray(project))
+    bindingFail('Pages project config missing from Cloudflare data')
+  if (project.name !== PROJECT)
+    bindingFail(`Pages project name is not ${PROJECT}`)
+  if (project.production_branch !== 'main')
+    bindingFail('Pages production_branch is not main (or missing)')
+  if (!Array.isArray(databases) || databases.length === 0)
+    bindingFail('D1 inventory is missing or empty')
+  const inventory = new Map() // uuid -> name
+  const inventoryNames = new Map() // lower name -> uuid
+  for (const entry of databases) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      bindingFail('D1 inventory contains a malformed entry')
+    const name = entry.name || entry.database_name
+    const uuid = entry.uuid || entry.id || entry.database_id
+    if (typeof name !== 'string' || !name)
+      bindingFail('D1 inventory entry has no database name')
+    if (typeof uuid !== 'string' || !D1_UUID_RE.test(uuid))
+      bindingFail(`D1 inventory entry '${name}' has no valid UUID`)
+    const lc = uuid.toLowerCase()
+    if (inventory.has(lc))
+      bindingFail(`D1 inventory maps UUID ${maskId(lc)} to both '${inventory.get(lc)}' and '${name}'; alias/ambiguous`)
+    if (inventoryNames.has(name.toLowerCase()))
+      bindingFail(`D1 inventory has duplicate name '${name}'; ambiguous`)
+    inventory.set(lc, name)
+    inventoryNames.set(name.toLowerCase(), lc)
+  }
+  const configs = project.deployment_configs
+  if (!configs || typeof configs !== 'object')
+    bindingFail('Pages deployment_configs missing from Cloudflare data')
+  const resolved = {}
+  for (const envName of ['production', 'preview']) {
+    const config = configs[envName]
+    if (!config || typeof config !== 'object')
+      bindingFail(`Pages ${envName} deployment config missing`)
+    const binding = config.d1_databases && config.d1_databases.CONTENT_DB
+    const bindingId = binding && (binding.id || binding.database_id)
+    if (typeof bindingId !== 'string' || !D1_UUID_RE.test(bindingId))
+      bindingFail(`Pages ${envName} CONTENT_DB binding is missing or not a UUID`)
+    const lc = bindingId.toLowerCase()
+    if (!inventory.has(lc))
+      bindingFail(`Pages ${envName} CONTENT_DB binding ${maskId(lc)} is not in the D1 inventory; fake or unknown database`)
+    resolved[envName] = { config, bindingId: lc, dbName: inventory.get(lc) }
+  }
+  const prod = resolved.production
+  const prev = resolved.preview
+  if (prod.dbName !== PRODUCTION_DB_NAME)
+    bindingFail(`production CONTENT_DB binding resolves to '${prod.dbName}', not ${PRODUCTION_DB_NAME}`)
+  if (prev.bindingId === prod.bindingId)
+    bindingFail(`preview CONTENT_DB binding aliases the production database ${maskId(prod.bindingId)}`)
+  if (prev.dbName === PRODUCTION_DB_NAME)
+    bindingFail('preview CONTENT_DB binding resolves to the production database name')
+  // Declared identity in BOTH environments must match the bindings and
+  // the independently resolved production binding; a half-declared or
+  // inconsistent config blocks any deploy, not just that environment's.
+  for (const envName of ['production', 'preview']) {
+    const { config, bindingId } = resolved[envName]
+    const vars = config.env_vars
+    if (!vars || typeof vars !== 'object')
+      bindingFail(`Pages ${envName} env_vars missing; declared D1 identity unproven`)
+    const declared = (name) => {
+      const v = vars[name]
+      const value = v && typeof v === 'object' ? v.value : undefined
+      if (typeof value !== 'string' || !value.trim())
+        bindingFail(`Pages ${envName} ${name} is missing or not a plain-text value; declared D1 identity unproven`)
+      return value.trim()
+    }
+    if (declared('VIDOZA_ENVIRONMENT') !== envName)
+      bindingFail(`Pages ${envName} VIDOZA_ENVIRONMENT does not declare '${envName}'`)
+    const declaredBranch = declared('CF_PAGES_BRANCH')
+    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(declaredBranch) ||
+        declaredBranch.includes('..') || declaredBranch.includes('//'))
+      bindingFail(`Pages ${envName} CF_PAGES_BRANCH is invalid`)
+    if (envName === 'production' && declaredBranch !== 'main')
+      bindingFail('Pages production CF_PAGES_BRANCH is not main')
+    if (envName === 'preview' && declaredBranch === 'main')
+      bindingFail('Pages preview CF_PAGES_BRANCH declares main (production)')
+    const declaredBound = declared('VIDOZA_D1_DATABASE_ID')
+    if (!D1_UUID_RE.test(declaredBound) || declaredBound.toLowerCase() !== bindingId)
+      bindingFail(`Pages ${envName} VIDOZA_D1_DATABASE_ID does not match its CONTENT_DB binding ${maskId(bindingId)}`)
+    const declaredProd = declared('VIDOZA_PRODUCTION_D1_DATABASE_ID')
+    if (!D1_UUID_RE.test(declaredProd) || declaredProd.toLowerCase() !== prod.bindingId)
+      bindingFail(`Pages ${envName} VIDOZA_PRODUCTION_D1_DATABASE_ID does not match the resolved production binding ${maskId(prod.bindingId)}`)
+  }
+  console.log(`binding verification: OK — production CONTENT_DB '${prod.dbName}' ${maskId(prod.bindingId)}, ` +
+    `preview CONTENT_DB '${prev.dbName}' ${maskId(prev.bindingId)}, inventory ${inventory.size} database(s); ` +
+    `declared identity matches bindings in both environments`)
+}
+
 if (mode === 'dry-run') {
   const shownBranch = branch || 'main'
   console.log(`mode: dry-run (default; no deployment will happen)`)
@@ -106,6 +291,7 @@ if (mode === 'dry-run') {
     console.log(`build output: MISSING (${BUILD_DIR}/ not found — run npm run build first)`)
   }
   console.log('planned commands (not run):')
+  console.log('  binding check: read-only Pages config + D1 inventory verification (fail-closed, before any upload)')
   console.log('  phaseA: upload small assets via Cloudflare connector execute (check-missing + assets/upload)')
   console.log('  phaseB1: upload JS bundle if missing; phaseLarge: upload large assets')
   console.log(`  phaseB2: upsert hashes + create deployment (branch=${shownBranch}, _worker.js + _headers form parts)`)
@@ -119,6 +305,9 @@ if (mode === 'dry-run') {
 }
 
 console.log(`mode: ${mode} deployment of project ${PROJECT}, branch ${branch}`)
+// Fail-closed: prove the binding config against the D1 inventory
+// before dist/ is read and before any upload/deployment write.
+verifyBindingsBeforeDeploy()
 if (!fs.existsSync(BUILD_DIR) || !fs.statSync(BUILD_DIR).isDirectory()) {
   console.error(`refusing: ${BUILD_DIR}/ not found — run npm run build first`)
   process.exit(2)
@@ -165,7 +354,7 @@ const headersFile = fs.readFileSync('dist/_headers', 'utf8')
 function runExecute(code, label) {
   const arg = JSON.stringify({ code })
   if (arg.length > 120000) throw new Error(`${label} argument too large: ${arg.length}`)
-  const out = execFileSync('/opt/hatch/bin/cloudflare', ['execute', '--arguments-json', arg], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+  const out = execFileSync(CF_BIN, ['execute', '--arguments-json', arg], { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
   console.log(label, out.slice(0, 2000))
   return out
 }

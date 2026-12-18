@@ -331,6 +331,10 @@ async function durableRateLimit(env, ip, kind) {
   rateLimit(ip, kind, limit) // in-memory first layer (also 429s)
   const db = dbOf(env)
   if (!db) return
+  // Preview/Production isolation: never write counters into a
+  // database whose attestation does not prove it is this
+  // deployment's; degrade to the in-memory layer only.
+  if (!(await d1WritesAllowed(env))) return
   const now = Date.now()
   const windowStart = Math.floor(now / 60_000) * 60_000
   try {
@@ -1925,7 +1929,9 @@ async function latestAppUrl(env) {
         // Persist last-known-good so a later GitHub API failure (rate
         // limit) never sends visitors to a stale release.
         const db = dbOf(env)
-        if (db) { try { await storePut(db, 'latestApp', url) } catch { /* best effort */ } }
+        if (db && await d1WritesAllowed(env)) {
+          try { await storePut(db, 'latestApp', url) } catch { /* best effort */ }
+        }
       }
     }
   } catch { /* fall through to last-known-good */ }
@@ -2573,60 +2579,144 @@ function dbOf(env) {
 
 // ------------------------------------------ Preview/Production isolation
 // Preview and Production must never share a D1 database (audit WS3).
-// Code cannot see which physical database a binding points at, so
-// this guard FAILS CLOSED for admin mutations unless every identity
-// signal is present, well-formed and mutually consistent:
-//   VIDOZA_ENVIRONMENT          'production' | 'preview' (required)
-//   CF_PAGES_BRANCH             'main' = production deployment, any
-//                               other valid branch = preview (required)
-//   VIDOZA_D1_DATABASE_ID       UUID of the D1 database bound to THIS
-//                               deployment (required)
+//
+// HARD LIMIT, verified against Cloudflare's docs (2026-12-19): the
+// runtime D1 binding exposes NO trustworthy identity. The documented
+// D1Database surface is methods only — prepare/batch/exec/dump/
+// withSession (https://developers.cloudflare.com/d1/worker-api/
+// d1-database/) — with no database id/name property, and nothing in
+// a query result (meta.served_by etc.) identifies the database.
+// CF_PAGES_BRANCH is likewise not runtime proof: Cloudflare
+// documents it as a BUILD-time system variable that can be
+// overridden (https://developers.cloudflare.com/pages/
+// configuration/build-configuration); a direct-upload deployment may
+// not have it at runtime at all, and a manually set runtime copy is
+// just another operator-typed string.
+//
+// Therefore every env value below is a CLAIM / expectation, never
+// proof — in particular the UUIDs. The previous guard treated
+// consistent claims as identity, so a preview deployment whose
+// CONTENT_DB binding actually pointed at the production database
+// still passed as long as its env vars *said* "preview" with a
+// non-production UUID. That is the hole this design closes:
+//
+//   VIDOZA_ENVIRONMENT          expected role: 'production' |
+//                               'preview' (required claim)
+//   CF_PAGES_BRANCH             optional claim; when present it
+//                               must be valid and consistent with
+//                               the role ('main' = production).
+//                               Absent is fine — it proves nothing
+//                               either way, so requiring it only
+//                               broke direct-upload deploys.
+//   VIDOZA_D1_DATABASE_ID       expected UUID of the database bound
+//                               to THIS deployment (required claim)
 //   VIDOZA_PRODUCTION_D1_DATABASE_ID
-//                               UUID of the production D1 database
-//                               (required, set identically in both
-//                               environments so preview can prove it
-//                               is NOT bound to production)
-// Blocked: missing/unknown environment, missing/invalid branch,
-// environment/branch conflict, missing/malformed D1 identity,
-// preview bound to the production D1, production bound to anything
-// other than the production D1. There is no legacy "unset passes"
-// path any more (Phase 01): a deployment that has not declared its
-// identity cannot mutate admin state. Public reads are never
-// guarded; logout stays exempt at the call site so a session can
-// always be closed. The result carries state/reason NAMES only —
-// D1 ID values are never returned, logged or put in error text.
+//                               expected UUID of the production
+//                               database (required claim, identical
+//                               in both environments)
+//   VIDOZA_D1_ATTESTATION_SECRET
+//                               optional secret (>= 32 chars). When
+//                               set, the attestation row must carry
+//                               a valid HMAC-SHA256 signature; when
+//                               a row is signed but no secret is
+//                               configured here, verification fails
+//                               closed (no silent downgrade).
+//
+// PROOF is a deployment-time attestation stored INSIDE the physical
+// database itself, seeded out-of-band at provisioning/deploy time
+// against that specific database (never by this Worker — code that
+// could mint its own attestation could attest a misbound database):
+//
+//   wrangler d1 execute <db-name> --remote --command \
+//     "CREATE TABLE IF NOT EXISTS schema_meta \
+//        (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER); \
+//      INSERT INTO schema_meta (k, v, updated_at) VALUES \
+//        ('d1_identity_attestation', \
+//         '{\"v\":1,\"environment\":\"preview\",\"databaseId\":\"<uuid>\"}', \
+//         unixepoch()*1000) \
+//      ON CONFLICT(k) DO UPDATE SET v=excluded.v, \
+//        updated_at=excluded.updated_at"
+//
+// (environment/databaseId = that database's own role/UUID; add
+// "sig":"<hex hmac-sha256>" over the canonical string
+// "vidoza-d1-attestation-v1\n<environment>\n<databaseId-lowercase>"
+// when the secret is configured.) The guard reads that row from the
+// actually-bound CONTENT_DB with a read-only probe — deliberately
+// NOT via ensureSchema/storeGet, so verification itself performs no
+// write to a possibly-wrong database — and requires it to match the
+// claims. A preview bound to production now reads production's
+// attestation and is refused, whatever its env vars claim.
+//
+// FAIL CLOSED: missing/invalid/conflicting claims, missing binding,
+// or missing/invalid/mismatched/unverifiable attestation all refuse
+// admin mutations (503 configuration_error) and pause best-effort
+// public D1 writes (stats, durable rate-limit counters, latest-app
+// cache, crash reports). Public reads and logout are never guarded.
+// MIGRATION ORDER: seed the attestation row in BOTH databases
+// BEFORE deploying this code; until then the above writes pause
+// (public site + logout keep working), which is the intended
+// fail-closed behaviour, not a legacy "unset passes" path.
+//
+// RESIDUAL LIMITS (explicit): (1) anyone with direct write access
+// to a database can forge/replace its attestation — that is
+// operator-level trust, the same level that can rebind CONTENT_DB;
+// the optional HMAC only helps if the secret is kept out of the
+// hands of whoever can write the row. (2) Clone/restore/backup-copy
+// carries the attestation with the data: restoring production into
+// a preview database keeps it blocked (correct) until the owner
+// re-attests it as preview out-of-band. (3) Logout stays exempt and
+// deletes its own session row even under a bad identity — closing a
+// session must always work; that single-row delete is the accepted
+// exemption. (4) Read paths may still run ensureSchema DDL on a
+// database that has not recorded the current schema version; on an
+// already-migrated database (production) that path is one read.
+// Results/errors carry state + variable NAMES only — ID values and
+// the secret are never returned, logged or put in error text.
 const D1_UUID_RE =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+const D1_ATTESTATION_KEY = 'd1_identity_attestation'
+
+function environmentClaims(env) {
+  return {
+    declared: String((env && env.VIDOZA_ENVIRONMENT) || '')
+      .trim().toLowerCase(),
+    branch: String((env && env.CF_PAGES_BRANCH) || '').trim(),
+    boundId: String((env && env.VIDOZA_D1_DATABASE_ID) || '').trim(),
+    productionId:
+      String((env && env.VIDOZA_PRODUCTION_D1_DATABASE_ID) || '').trim(),
+  }
+}
+
+/** Synchronous claim-consistency check ONLY. A consistent claim set
+ *  returns claimsOk:true but ok:false / attested:false — claims are
+ *  operator-typed strings and never prove which database is bound.
+ *  Only verifyEnvironmentAttestation() can return ok:true. */
 function environmentGuard(env) {
-  const declared = String((env && env.VIDOZA_ENVIRONMENT) || '')
-    .trim().toLowerCase()
-  const branch = String((env && env.CF_PAGES_BRANCH) || '').trim()
-  const boundId = String((env && env.VIDOZA_D1_DATABASE_ID) || '').trim()
-  const productionId =
-    String((env && env.VIDOZA_PRODUCTION_D1_DATABASE_ID) || '').trim()
-  const base = { declared: declared || null, branch: branch || null }
-  if (!declared) return { ...base, state: 'unset', ok: false }
+  const { declared, branch, boundId, productionId } =
+    environmentClaims(env)
+  const base = { declared: declared || null, branch: branch || null,
+    ok: false, claimsOk: false, attested: false }
+  if (!declared) return { ...base, state: 'unset' }
   if (declared !== 'production' && declared !== 'preview') {
-    return { ...base, state: 'invalid', ok: false }
+    return { ...base, state: 'invalid' }
   }
-  if (!branch) {
-    return { ...base, state: 'declared-no-branch-signal', ok: false }
-  }
-  if (!BRANCH_RE.test(branch) || branch.includes('..') ||
-      branch.includes('//') || branch.endsWith('/') ||
-      branch.endsWith('.')) {
-    return { ...base, state: 'invalid-branch', ok: false }
-  }
-  const isProductionDeployment = branch === 'main'
-  if ((declared === 'production') !== isProductionDeployment) {
-    return { ...base, state: 'conflict', ok: false, isProductionDeployment }
+  const isProductionDeployment = declared === 'production'
+  if (branch) {
+    if (!BRANCH_RE.test(branch) || branch.includes('..') ||
+        branch.includes('//') || branch.endsWith('/') ||
+        branch.endsWith('.')) {
+      return { ...base, state: 'invalid-branch', isProductionDeployment }
+    }
+    if ((branch === 'main') !== isProductionDeployment) {
+      return { ...base, state: 'conflict', isProductionDeployment }
+    }
   }
   const missing = []
   if (!boundId) missing.push('VIDOZA_D1_DATABASE_ID')
   if (!productionId) missing.push('VIDOZA_PRODUCTION_D1_DATABASE_ID')
   if (missing.length) {
-    return { ...base, state: 'd1-identity-missing', ok: false,
+    return { ...base, state: 'd1-identity-missing',
       isProductionDeployment, missing }
   }
   const invalid = []
@@ -2635,31 +2725,136 @@ function environmentGuard(env) {
     invalid.push('VIDOZA_PRODUCTION_D1_DATABASE_ID')
   }
   if (invalid.length) {
-    return { ...base, state: 'd1-identity-invalid', ok: false,
+    return { ...base, state: 'd1-identity-invalid',
       isProductionDeployment, invalid }
   }
   const boundIsProduction =
     boundId.toLowerCase() === productionId.toLowerCase()
   if (declared === 'preview' && boundIsProduction) {
-    return { ...base, state: 'preview-bound-to-production-d1', ok: false,
+    return { ...base, state: 'preview-bound-to-production-d1',
       isProductionDeployment }
   }
   if (declared === 'production' && !boundIsProduction) {
-    return { ...base, state: 'production-d1-mismatch', ok: false,
+    return { ...base, state: 'production-d1-mismatch',
       isProductionDeployment }
   }
-  return { ...base, state: 'ok', ok: true, isProductionDeployment }
+  return { ...base, state: 'claims-consistent-unattested',
+    claimsOk: true, isProductionDeployment }
 }
-function assertEnvironmentGuard(env) {
-  const guard = environmentGuard(env)
+
+function attestationMessage(environment, databaseId) {
+  return `vidoza-d1-attestation-v1\n${environment}\n` +
+    String(databaseId).toLowerCase()
+}
+
+/** Full guard: claims + attestation read from the actually-bound
+ *  database. This is the only path that can return ok:true. */
+async function verifyEnvironmentAttestation(env) {
+  const claims = environmentGuard(env)
+  if (!claims.claimsOk) return claims
+  const { declared, boundId } = environmentClaims(env)
+  const db = dbOf(env)
+  if (!db || typeof db.prepare !== 'function') {
+    return { ...claims, state: 'd1-binding-missing' }
+  }
+  let row
+  try {
+    // Read-only probe on purpose: no ensureSchema (DDL writes)
+    // before identity is proven.
+    row = await db.prepare('SELECT v FROM schema_meta WHERE k = ?')
+      .bind(D1_ATTESTATION_KEY).first()
+  } catch (e) {
+    const msg = String((e && e.message) || e)
+    return { ...claims, state: /no such table/i.test(msg)
+      ? 'attestation-missing' : 'attestation-unreadable' }
+  }
+  if (!row || typeof row.v !== 'string' || !row.v) {
+    return { ...claims, state: 'attestation-missing' }
+  }
+  let att
+  try { att = JSON.parse(row.v) } catch { att = null }
+  if (!att || typeof att !== 'object' || Array.isArray(att) ||
+      att.v !== 1 ||
+      (att.environment !== 'production' &&
+        att.environment !== 'preview') ||
+      typeof att.databaseId !== 'string' ||
+      !D1_UUID_RE.test(att.databaseId) ||
+      (att.sig !== undefined &&
+        (typeof att.sig !== 'string' || !/^[0-9a-f]{64}$/.test(att.sig)))) {
+    return { ...claims, state: 'attestation-invalid' }
+  }
+  const secret = env && env.VIDOZA_D1_ATTESTATION_SECRET
+  const hasSecret = typeof secret === 'string' && secret.length > 0
+  if (hasSecret && secret.length < 32) {
+    return { ...claims, state: 'attestation-secret-invalid',
+      invalid: ['VIDOZA_D1_ATTESTATION_SECRET'] }
+  }
+  if (hasSecret && !att.sig) {
+    return { ...claims, state: 'attestation-signature-required' }
+  }
+  if (!hasSecret && att.sig) {
+    // Signed row, no way to verify here: fail closed instead of
+    // silently downgrading to an unsigned check.
+    return { ...claims, state: 'attestation-unverifiable' }
+  }
+  if (hasSecret) {
+    const expected = await hmacTextHex(secret,
+      attestationMessage(att.environment, att.databaseId))
+    if (!timingSafeEqual(expected, att.sig)) {
+      return { ...claims, state: 'attestation-signature-invalid' }
+    }
+  }
+  if (att.environment !== declared) {
+    // The classic misbind: env claims preview, the bound database
+    // attests production (or vice versa). Refuse either way.
+    return { ...claims, state: 'attestation-environment-mismatch' }
+  }
+  if (att.databaseId.toLowerCase() !== boundId.toLowerCase()) {
+    return { ...claims, state: 'attestation-database-mismatch' }
+  }
+  return { ...claims, state: 'ok', ok: true, attested: true,
+    signed: !!att.sig }
+}
+
+async function assertEnvironmentGuard(env) {
+  const guard = await verifyEnvironmentAttestation(env)
   if (!guard.ok) {
-    // State name + variable names only; never an ID value.
+    // State name + variable names only; never an ID/secret value.
     const names = [...(guard.missing || []), ...(guard.invalid || [])]
     throw err(503,
-      'إعدادات البيئة متعارضة أو غير مكتملة (Preview/Production). اترفضت الكتابة حمايةً لبيانات الإنتاج. راجع VIDOZA_ENVIRONMENT وCF_PAGES_BRANCH وVIDOZA_D1_DATABASE_ID وVIDOZA_PRODUCTION_D1_DATABASE_ID وربط قاعدة البيانات.' +
+      'إعدادات البيئة متعارضة أو غير مكتملة (Preview/Production). اترفضت الكتابة حمايةً لبيانات الإنتاج. راجع VIDOZA_ENVIRONMENT وVIDOZA_D1_DATABASE_ID وVIDOZA_PRODUCTION_D1_DATABASE_ID وربط قاعدة البيانات وصف إثبات الهوية d1_identity_attestation المزروع وقت التهيئة جوه قاعدة البيانات نفسها.' +
         ` (${guard.state}${names.length ? ': ' + names.join(', ') : ''})`,
       null, 'configuration_error', false)
   }
+  return guard
+}
+
+// Best-effort public writes (stats / durable rate limits / caches)
+// check this instead of asserting: unattested => skip the write,
+// keep serving. Cached per bound-db object for 60s so public
+// traffic does not add a D1 read per request; admin mutations
+// always verify fresh via assertEnvironmentGuard above.
+let attestationCache = new WeakMap()
+async function d1WritesAllowed(env) {
+  const db = dbOf(env)
+  if (!db || typeof db.prepare !== 'function') return false
+  if (!environmentGuard(env).claimsOk) return false
+  const { declared, branch, boundId, productionId } =
+    environmentClaims(env)
+  const secret = env && env.VIDOZA_D1_ATTESTATION_SECRET
+  // In-memory cache key only; never logged or returned.
+  const fingerprint = [declared, branch, boundId.toLowerCase(),
+    productionId.toLowerCase(),
+    typeof secret === 'string' ? secret : ''].join('|')
+  const now = Date.now()
+  const hit = attestationCache.get(db)
+  if (hit && hit.fingerprint === fingerprint && hit.expiresAt > now) {
+    return hit.ok
+  }
+  let ok = false
+  try { ok = (await verifyEnvironmentAttestation(env)).ok } catch { ok = false }
+  attestationCache.set(db, { fingerprint, expiresAt: now + 60_000, ok })
+  return ok
 }
 
 let schemaReady = null
@@ -4205,6 +4400,9 @@ function recordStat(env, ctx, platform, kind, ok, category, source = 'web', opts
     ? Math.min(600000, Math.max(0, Math.round(opts.latencyMs))) : null
   const p = (async () => {
     try {
+      // Preview/Production isolation: unattested/misbound database
+      // gets no stats/health writes (public response unaffected).
+      if (!(await d1WritesAllowed(env))) return
       await ensureSchema(db)
       if (opts.countDaily !== false) {
         const v = {
@@ -5534,15 +5732,18 @@ function adminJson(request, status, obj, extraHeaders = {}) {
 async function handleAdmin(request, env, pathname, ctx) {
   const db = dbOf(env)
   const ip = clientIp(request)
-  // Preview/Production isolation guard (see environmentGuard): every
-  // admin mutation (any non-GET/HEAD/OPTIONS /api/admin/* request)
-  // refuses to run unless the deployment identity is fully declared
-  // and consistent. Logout is exempt — closing a session must always
-  // work. Public reads/writes are outside /api/admin/ and unaffected.
+  // Preview/Production isolation guard (see
+  // verifyEnvironmentAttestation): every admin mutation (any
+  // non-GET/HEAD/OPTIONS /api/admin/* request) refuses to run
+  // unless the bound database's deployment-time attestation proves
+  // it matches the declared role — env claims alone never pass.
+  // Logout is exempt — closing a session must always work. Public
+  // reads are unaffected; best-effort public writes are gated
+  // separately via d1WritesAllowed.
   if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
       pathname.startsWith('/api/admin/') &&
       pathname !== '/api/admin/logout') {
-    assertEnvironmentGuard(env)
+    await assertEnvironmentGuard(env)
   }
 
   if (pathname === '/api/content') {
@@ -5682,6 +5883,9 @@ async function handleAdmin(request, env, pathname, ctx) {
     const report = validateCrashReport(await readJsonBody(request, 8192))
     if (!report) throw err(400, 'بيانات تقرير العطل مش سليمة.')
     if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه.', null, 'configuration_error', false)
+    // Public write, same isolation rule: no attestation proof, no
+    // write into the bound database (fail closed, 503).
+    await assertEnvironmentGuard(env)
     await storeCrashReport(db, report)
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
@@ -6626,23 +6830,25 @@ export const __adminSecurityTest = {
   createSession, requireSession, sessionCookie,
   pbkdf2Hex, parsePasswordKdf, verifyPassword, applyPasswordKdf,
   passwordKdfInfo, environmentGuard, assertEnvironmentGuard,
+  verifyEnvironmentAttestation, d1WritesAllowed, D1_ATTESTATION_KEY,
   loginFailKey, readLoginFails, writeLoginFails,
   clearLoginFails, recordFailedLogin, readFailedLogins,
   listSessions, revokeOtherSessions, storeGet, storePut, ensureSchema,
   clearTempCache, TEMP_CACHE_KEYS, validateAds, readAds, adSlotReady,
-  resetSchemaCache() { schemaReady = null },
+  resetSchemaCache() { schemaReady = null; attestationCache = new WeakMap() },
 }
 
 export const __reliabilityTest = {
   DIAGNOSTICS, HEALTH_STATES, diagnoseError, deriveHealthState,
   EARLY_WARNING_THRESHOLDS, evaluateEarlyWarning, readEarlyWarnings,
-  SCHEMA_VERSION, environmentGuard, errorContractBody, httpErrorCode,
+  SCHEMA_VERSION, environmentGuard, verifyEnvironmentAttestation,
+  d1WritesAllowed, D1_ATTESTATION_KEY, errorContractBody, httpErrorCode,
   API_ALLOWED_METHODS,
   normaliseDiagCode, recordStat, readStats, readPublicPlatformStatus,
   healthStatusView, ensureSchema, PLATFORM_FETCH_HOSTS,
   ANALYSE_DEADLINE_MS,
   analyseInflightSize: () => analyseInflight.size,
-  resetSchemaCache() { schemaReady = null },
+  resetSchemaCache() { schemaReady = null; attestationCache = new WeakMap() },
 }
 
 // Local FCM test hooks (fake keys only in tests; no secrets).

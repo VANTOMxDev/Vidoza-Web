@@ -18,6 +18,14 @@ const VALID_PREVIEW_ENV = {
 
 function fakeD1() {
   const sqlite = new DatabaseSync(':memory:')
+  // Deployment-time attestation seeded inside the fake preview DB,
+  // as provisioning does out-of-band; env claims alone never pass.
+  sqlite.exec('CREATE TABLE IF NOT EXISTS schema_meta ' +
+    '(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
+  sqlite.prepare('INSERT INTO schema_meta (k, v, updated_at) ' +
+    "VALUES ('d1_identity_attestation', ?, 0)").run(JSON.stringify(
+    { v: 1, environment: 'preview',
+      databaseId: '11111111-1111-4111-8111-111111111111' }))
   const wrap = (sql, args) => ({
     async run() { sqlite.prepare(sql).run(...args); return {} },
     async first() { return sqlite.prepare(sql).get(...args) ?? null },

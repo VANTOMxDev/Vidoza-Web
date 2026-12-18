@@ -29,16 +29,16 @@
           <section id="setup-view" class="panel" hidden>
             <h1>إعداد كلمة سر الأدمن</h1>
             <p class="muted">
-              دي أول مرة تدخل الداشبورد. اختر كلمة سر خاصة بيك (8 حروف على الأقل)
+              دي أول مرة تدخل الداشبورد. اختر كلمة سر خاصة بيك (12 حرف على الأقل)
               واحفظها في مكان آمن، لأنها مفتاح تعديل محتوى الموقع ومفيش استرجاع
               تلقائي ليها. بعد الحفظ، الإعداد ده هيتقفل ومش هيظهر تاني.
             </p>
             <form id="setup-form">
               <label>كلمة السر الجديدة
-                <span class="pw-wrap"><input type="password" id="setup-pass" autocomplete="new-password" required minlength="8" /><button type="button" class="eye-btn" data-eye="setup-pass" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
+                <span class="pw-wrap"><input type="password" id="setup-pass" autocomplete="new-password" required minlength="12" /><button type="button" class="eye-btn" data-eye="setup-pass" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
               </label>
               <label>تأكيد كلمة السر
-                <span class="pw-wrap"><input type="password" id="setup-pass2" autocomplete="new-password" required minlength="8" /><button type="button" class="eye-btn" data-eye="setup-pass2" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
+                <span class="pw-wrap"><input type="password" id="setup-pass2" autocomplete="new-password" required minlength="12" /><button type="button" class="eye-btn" data-eye="setup-pass2" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
               </label>
               <button type="submit" class="btn-brand btn-solid">حفظ كلمة السر والدخول</button>
               <p class="form-error" id="setup-error" role="alert"></p>
@@ -235,10 +235,11 @@
               <h2>إشعار التطبيق</h2>
               <p class="muted">
                 ابعت إشعار لمستخدمين التطبيق، زي تنبيه إن في تحديث جديد.
-                الإشعار بيظهر للمستخدم لما يفتح التطبيق (مش إشعار فوري والتطبيق مقفول).
+                الإشعار فوري وبيوصل للمستخدم على التليفون حتى والتطبيق مفتوح أو في الخلفية أو مقفول (مش لو عمل Force Stop).
                 كل دوسة على «إرسال الإشعار» بتبعته من جديد حتى للي قفلوه قبل كده.
               </p>
               <p id="app-ann-state" class="ann-state" role="status">جاري تحميل حالة الإشعار…</p>
+              <p id="app-ann-push-state" class="ann-state" role="status">جاري تحميل حالة الإرسال الفوري…</p>
               <label>عنوان الإشعار
                 <input type="text" id="app-ann-title" maxlength="120" placeholder="مثال: تحديث جديد للتطبيق" />
               </label>
@@ -369,6 +370,7 @@
                 <button type="button" class="btn-ghost alerts-danger" id="alerts-clear-all">مسح الكل</button>
                 <span id="alerts-status" role="status"></span>
               </div>
+              <div id="early-warnings" aria-live="polite"></div>
               <div id="alerts-list"></div>
               <h3 class="stats-subtitle">حد تنبيه فشل المنصات</h3>
               <label>يفتح التنبيه بعد كام فشل متتالي؟ (من 2 لـ 50)
@@ -524,11 +526,11 @@
                 <label>كلمة السر الحالية
                   <span class="pw-wrap"><input type="password" id="sec-pass-current" autocomplete="current-password" required /><button type="button" class="eye-btn" data-eye="sec-pass-current" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
                 </label>
-                <label>كلمة السر الجديدة (8 حروف على الأقل)
-                  <span class="pw-wrap"><input type="password" id="sec-pass-new" autocomplete="new-password" required minlength="8" /><button type="button" class="eye-btn" data-eye="sec-pass-new" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
+                <label>كلمة السر الجديدة (12 حرف على الأقل)
+                  <span class="pw-wrap"><input type="password" id="sec-pass-new" autocomplete="new-password" required minlength="12" /><button type="button" class="eye-btn" data-eye="sec-pass-new" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
                 </label>
                 <label>تأكيد كلمة السر الجديدة
-                  <span class="pw-wrap"><input type="password" id="sec-pass-new2" autocomplete="new-password" required minlength="8" /><button type="button" class="eye-btn" data-eye="sec-pass-new2" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
+                  <span class="pw-wrap"><input type="password" id="sec-pass-new2" autocomplete="new-password" required minlength="12" /><button type="button" class="eye-btn" data-eye="sec-pass-new2" aria-label="إظهار كلمة السر" aria-pressed="false" title="إظهار/إخفاء كلمة السر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/></svg></button></span>
                 </label>
                 <button type="submit" class="btn-brand btn-solid" id="change-pass-btn">تغيير كلمة السر</button>
                 <p class="muted">بعد التغيير، كل الجلسات التانية المفتوحة هتتقفل وجلستك الحالية هتفضل شغالة.</p>
@@ -563,6 +565,6 @@
         </footer>
       </div>
     </div>
-    <script src="/admin.js?v=20261217g"></script>
+    <script src="/admin.js?v=20261218fcm"></script>
   </body>
 </html>

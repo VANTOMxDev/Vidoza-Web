@@ -31,6 +31,10 @@
   --line: #373940;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html,
 body {
   overflow-x: clip;

@@ -51,7 +51,9 @@ const largeAssets = Object.entries(manifest)
     gzB64: zlib.gzipSync(contents[rel], { level: 9 }).toString('base64'),
     contentType: types[path.extname(rel)] || 'application/octet-stream' }))
 const jsGzB64 = zlib.gzipSync(contents[jsRel], { level: 9 }).toString('base64')
-const workerGzB64 = zlib.gzipSync(fs.readFileSync('dist/_worker.js'), { level: 9 }).toString('base64')
+// Brotli (2026-12-18): worker outgrew the ~120 KB CLI arg limit as gzip;
+// sandbox DecompressionStream accepts 'brotli'.
+const workerGzB64 = zlib.brotliCompressSync(fs.readFileSync('dist/_worker.js'), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } }).toString('base64')
 const headersFile = fs.readFileSync('dist/_headers', 'utf8')
 
 function runExecute(code, label) {
@@ -136,7 +138,7 @@ const phaseB2 = `async () => {
   form.append("manifest",JSON.stringify(manifest));
   form.append("branch","main");
   const wgz=Uint8Array.from(atob(${JSON.stringify(workerGzB64)}),c=>c.charCodeAt(0));
-  const workerText=await new Response(new Blob([wgz]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  const workerText=await new Response(new Blob([wgz]).stream().pipeThrough(new DecompressionStream("brotli"))).text();
   form.append("_worker.js",new Blob([workerText],{type:"application/javascript+module"}),"_worker.js");
   form.append("_headers",new Blob([${JSON.stringify(headersFile)}],{type:"text/plain"}),"_headers");
   const dep=await cloudflare.request({method:"POST",path:\`/accounts/\${accountId}/pages/projects/vidoza-web/deployments\`,body:form});

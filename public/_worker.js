@@ -51,6 +51,10 @@ const SITE_ORIGIN = 'https://vidoza-web.pages.dev'
 const PAGE_CAP_BYTES = 4 * 1024 * 1024
 const MAX_REDIRECTS = 5
 const FETCH_TIMEOUT_MS = 15_000
+// Overall server-side analyse deadline: below the web client's 30s
+// abort, so a slow platform chain (YouTube especially) fails with a
+// clear timeout instead of running on after the client gave up.
+const ANALYSE_DEADLINE_MS = 25_000
 const DOWNLOAD_MAX_BYTES = 500 * 1024 * 1024
 // SEC-W01: signed download authorizations live this long (reusable for
 // Range/preview until expiry, then the user re-analyses).
@@ -86,6 +90,22 @@ const PLATFORM_HOSTS = {
 }
 const ALL_PLATFORM_HOSTS = Object.values(PLATFORM_HOSTS).flat()
 
+// Per-extractor fetch allowlists (WS8 isolation): an extractor may only
+// fetch its own platform's hosts (+ the one public embed/CDN host it
+// genuinely needs), never another platform's. A cross-platform
+// redirect is refused instead of being followed and misattributed to
+// the original platform's stats/health.
+const PLATFORM_FETCH_HOSTS = {
+  instagram: ['instagram.com'],
+  facebook: ['facebook.com', 'fb.watch', 'fb.com'],
+  x: ['x.com', 'twitter.com', 't.co', 'twimg.com'],
+  pinterest: ['pinterest.com', 'pin.it'],
+  threads: ['threads.com', 'threads.net'],
+  tiktok: ['tiktok.com'],
+  youtube: ['youtube.com', 'youtu.be'],
+  snapchat: ['snapchat.com'],
+}
+
 // Media CDN suffixes allowed through the download proxy. tiktok.com is
 // included because TikTok playAddr URLs live on *.tiktok.com hosts
 // (e.g. v16-webapp-prime.us.tiktok.com, proven in the Android app);
@@ -112,7 +132,7 @@ const PLATFORM_REFERER = {
 }
 
 class ApiError extends Error {
-  constructor(status, errorAr, headers, diagCode) {
+  constructor(status, errorAr, headers, diagCode, retryable) {
     super(errorAr)
     this.status = status
     this.errorAr = errorAr
@@ -121,10 +141,94 @@ class ApiError extends Error {
     // DIAGNOSTICS below). When absent, diagnoseError() classifies from
     // status + message, so older throw sites keep working unchanged.
     this.diagCode = diagCode || null
+    // Explicit retryable override for configuration errors, where
+    // retrying the same request cannot help until the owner fixes
+    // the setup (undefined = derive from status/diagnostic).
+    this.retryable = retryable
   }
 }
-const err = (status, ar, headers, diagCode) =>
-  new ApiError(status, ar, headers, diagCode)
+const err = (status, ar, headers, diagCode, retryable) =>
+  new ApiError(status, ar, headers, diagCode, retryable)
+
+// ------------------------------------------------- unified error contract
+// Every API error body (media, admin, public) carries, additively:
+//   errorAr   Arabic message (unchanged; older clients keep working)
+//   errorCode stable machine code (diagnostic code on media paths,
+//             HTTP-derived code elsewhere)
+//   requestId opaque id, also returned as the X-Request-Id header,
+//             so a user report can be matched to one request
+//   retryable whether retrying the same request can plausibly help
+//   retryAfterSeconds  only when a Retry-After header is present
+// Media errors additionally keep diagnostic {code,labelAr,
+// suggestionAr,retryable} exactly as before.
+function newRequestId() {
+  try { return crypto.randomUUID() } catch { return randomHex(16) }
+}
+const HTTP_ERROR_CODES = {
+  400: 'invalid_request', 401: 'unauthorized', 403: 'forbidden',
+  404: 'not_found', 405: 'method_not_allowed', 409: 'conflict',
+  413: 'payload_too_large', 422: 'unprocessable_content',
+  429: 'rate_limit', 499: 'client_closed_request',
+  500: 'internal_error', 502: 'bad_gateway',
+  503: 'service_unavailable', 504: 'timeout',
+}
+function httpErrorCode(status) {
+  return HTTP_ERROR_CODES[status] || (status >= 500 ? 'internal_error' : 'invalid_request')
+}
+function errorContractBody(status, errorAr, opts = {}) {
+  const body = {
+    errorAr,
+    errorCode: opts.errorCode || httpErrorCode(status),
+    requestId: opts.requestId || newRequestId(),
+    retryable: opts.retryable != null ? opts.retryable
+      : status === 429 || status >= 500,
+  }
+  if (Number.isFinite(opts.retryAfterSeconds)) {
+    body.retryAfterSeconds = opts.retryAfterSeconds
+  }
+  if (opts.diagnostic) body.diagnostic = opts.diagnostic
+  return body
+}
+
+// Allowed methods per known API path. Drives the Allow header on 405s
+// and lets handleAdmin answer 405 method_not_allowed (not 404) when a
+// known path is called with a wrong method. OPTIONS is handled
+// globally in handleApi and appended to Allow there.
+const API_ALLOWED_METHODS = {
+  '/api/analyse': ['POST'],
+  '/api/download': ['GET', 'HEAD'],
+  '/api/latest-app': ['GET', 'HEAD'],
+  '/api/content': ['GET', 'HEAD'],
+  '/api/app-announcement': ['GET', 'HEAD'],
+  '/api/platform-status': ['GET', 'HEAD'],
+  '/api/app-stats': ['POST'],
+  '/api/crash-report': ['POST'],
+  '/api/ads': ['GET', 'HEAD'],
+  '/ads.txt': ['GET', 'HEAD'],
+  '/api/admin/state': ['GET'],
+  '/api/admin/setup': ['POST'],
+  '/api/admin/login': ['POST'],
+  '/api/admin/logout': ['POST'],
+  '/api/admin/content': ['GET', 'POST'],
+  '/api/admin/restore': ['POST'],
+  '/api/admin/app-announcement': ['GET', 'POST'],
+  '/api/admin/stats': ['GET'],
+  '/api/admin/security': ['GET'],
+  '/api/admin/security/change-password': ['POST'],
+  '/api/admin/security/sessions/close': ['POST'],
+  '/api/admin/security/clear-cache': ['POST'],
+  '/api/admin/ads': ['GET', 'POST'],
+  '/api/admin/seo': ['GET', 'POST'],
+  '/api/admin/maintenance': ['GET', 'POST'],
+  '/api/admin/alerts': ['GET'],
+  '/api/admin/alerts/action': ['POST'],
+  '/api/admin/crash-reports': ['GET'],
+  '/api/admin/alerts/config': ['POST'],
+  '/api/admin/export': ['POST'],
+  '/api/admin/import': ['POST'],
+  '/api/admin/changelog': ['GET'],
+  '/api/admin/diagnostics': ['GET', 'POST'],
+}
 
 // ---------------------------------------------------------------- helpers
 
@@ -268,6 +372,10 @@ function corsOrigin(request) {
 
 function jsonResponse(request, status, obj) {
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+  // Correlate every JSON response with one opaque request id. Error
+  // bodies carry the same id; success bodies are unchanged.
+  headers['X-Request-Id'] =
+    obj && typeof obj.requestId === 'string' ? obj.requestId : newRequestId()
   const origin = corsOrigin(request)
   if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
   return new Response(JSON.stringify(obj), { status, headers })
@@ -322,22 +430,77 @@ function collectCookies(headers) {
   return out
 }
 
+/** Longest allowlisted suffix matching `host` — the cookie scope. */
+function cookieScope(host, suffixes) {
+  const matches = (suffixes || []).filter(
+    (x) => host === x || host.endsWith('.' + x))
+  matches.sort((a, b) => b.length - a.length)
+  return matches[0] || host
+}
+
+/** Network-failure error recorded on the analyse ctx by safeFetch, or
+ *  null. Lets extractors tell "could not reach the platform"
+ *  (timeout/connection) apart from an HTTP answer that means the
+ *  content is private/gated — a network failure is never reported to
+ *  the user as private content. */
+function networkErr(ctx, platformAr) {
+  if (ctx && ctx.lastNetworkError === 'timeout') {
+    return err(504,
+      `المنصة (${platformAr}) اتأخرت في الرد ومهلة الاتصال انتهت. جرّب مرة تانية بعد شوية.`,
+      null, 'timeout')
+  }
+  if (ctx && ctx.lastNetworkError === 'connection') {
+    return err(502,
+      `تعذر الاتصال بـ${platformAr} دلوقتي (مشكلة شبكة عند خادم الموقع أو المنصة). جرّب مرة تانية بعد شوية.`,
+      null, 'connection')
+  }
+  return null
+}
+
 /**
  * Fetch with manual redirects (<=5), re-validating every hop against
  * `suffixes`, https-only, with a timeout. Returns
  * {status, headers, finalUrl, text, cookies} — text is capped.
- * Throws ApiError(502) on network failure unless `soft` (returns null).
+ * Throws ApiError on network failure unless `soft` (returns null and
+ * records ctx.lastNetworkError = 'timeout' | 'connection').
+ * `ctx` (analyse only) carries the overall deadline + abort signal:
+ * every hop is bounded by the time left, and a client disconnect /
+ * deadline aborts the upstream fetch instead of letting it run on.
+ * Cookies are scoped to the allowlisted suffix that set them and are
+ * never sent to a different platform/host scope.
  */
-async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes, timeoutMs = FETCH_TIMEOUT_MS, cap = PAGE_CAP_BYTES, soft = false } = {}) {
+async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes, timeoutMs = FETCH_TIMEOUT_MS, cap = PAGE_CAP_BYTES, soft = false, ctx = null } = {}) {
   let url = validateFetchUrl(rawUrl, suffixes, 'الرابط مش صالح أو مش من منصة مدعومة.')
-  const cookies = []
+  const cookiesByScope = new Map() // scope -> Map(name -> pair)
+  const remainingMs = () => ctx && ctx.deadlineAt
+    ? ctx.deadlineAt - Date.now() : Infinity
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const budget = Math.min(timeoutMs, remainingMs())
+    if (budget <= 0 || (ctx && ctx.signal && ctx.signal.aborted)) {
+      if (ctx) ctx.lastNetworkError = 'timeout'
+      if (soft) return null
+      throw err(504, 'مهلة الاتصال بالمنصة انتهت. جرّب مرة تانية بعد شوية.', null, 'timeout')
+    }
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller.abort() }, budget)
+    const onCtxAbort = () => controller.abort()
+    if (ctx && ctx.signal) {
+      if (ctx.signal.aborted) controller.abort()
+      else ctx.signal.addEventListener('abort', onCtxAbort, { once: true })
+    }
     let response
     try {
       const h = { ...headers }
-      if (cookies.length && !h.Cookie && !h.cookie) h.Cookie = cookies.join('; ')
+      if (!h.Cookie && !h.cookie) {
+        const scoped = []
+        for (const [scope, jar] of cookiesByScope) {
+          if (url.hostname === scope || url.hostname.endsWith('.' + scope)) {
+            scoped.push(...jar.values())
+          }
+        }
+        if (scoped.length) h.Cookie = scoped.join('; ')
+      }
       response = await fetch(url.toString(), {
         method: hop === 0 ? method : 'GET',
         headers: h,
@@ -347,14 +510,21 @@ async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes,
       })
     } catch {
       clearTimeout(timer)
+      if (ctx && ctx.signal) ctx.signal.removeEventListener('abort', onCtxAbort)
+      const code = timedOut || (ctx && ctx.signal && ctx.signal.aborted)
+        ? 'timeout' : 'connection'
+      if (ctx) ctx.lastNetworkError = code
       if (soft) return null
-      throw err(502, 'تعذر الاتصال بالمنصة. جرّب مرة تانية بعد شوية.', null, 'timeout')
+      throw code === 'timeout'
+        ? err(504, 'مهلة الاتصال بالمنصة انتهت. جرّب مرة تانية بعد شوية.', null, 'timeout')
+        : err(502, 'تعذر الاتصال بالمنصة. جرّب مرة تانية بعد شوية.', null, 'connection')
     }
     clearTimeout(timer)
+    if (ctx && ctx.signal) ctx.signal.removeEventListener('abort', onCtxAbort)
+    const scope = cookieScope(url.hostname, suffixes)
     for (const c of collectCookies(response.headers)) {
-      const name = c.split('=')[0]
-      const i = cookies.findIndex((x) => x.split('=')[0] === name)
-      if (i >= 0) cookies[i] = c; else cookies.push(c)
+      if (!cookiesByScope.has(scope)) cookiesByScope.set(scope, new Map())
+      cookiesByScope.get(scope).set(c.split('=')[0], c)
     }
     const location = response.headers.get('location')
     if ([301, 302, 303, 307, 308].includes(response.status) && location) {
@@ -365,12 +535,16 @@ async function safeFetch(rawUrl, { headers = {}, method = 'GET', body, suffixes,
         url = validateFetchUrl(new URL(location, url).toString(), suffixes,
           'الرابط حوّل لمكان غير مدعوم.')
       } catch (e) {
+        if (ctx) ctx.lastBlockedRedirect = true
         if (soft) return null
         throw e
       }
       continue
     }
-    const text = await readCappedText(response, cap, timeoutMs)
+    const text = await readCappedText(response, cap,
+      Math.max(1, Math.min(timeoutMs, remainingMs())))
+    const finalScope = cookieScope(url.hostname, suffixes)
+    const cookies = [...(cookiesByScope.get(finalScope)?.values() || [])]
     return { status: response.status, headers: response.headers, finalUrl: url.toString(), text, cookies }
   }
   if (soft) return null
@@ -470,7 +644,8 @@ function videoVersionsVariants(list) {
       label: v.height ? `${v.height}p` : 'فيديو',
       width: v.width || undefined,
       height: v.height || undefined,
-      codec: 'H.264',
+      // No codec claim: video_versions mixes H.264/HEVC encodes and
+      // carries no codec field, so a default would be a guess.
       url: v.url,
       _type: v.type,
     }))
@@ -555,14 +730,16 @@ function metaPlatformItems(html, anchorIndex = null) {
   return []
 }
 
-async function extractInstagram(url) {
+async function extractInstagram(url, ctx) {
   let page = null
   for (const ua of [UA_FB_CRAWLER, UA_GOOGLEBOT]) {
-    page = await safeFetch(url, { headers: pageHeaders(ua), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+    page = await safeFetch(url, { headers: pageHeaders(ua), suffixes: PLATFORM_FETCH_HOSTS.instagram, ctx, soft: true })
     if (page && page.status < 400 &&
         (page.text.includes('video_versions') || page.text.includes('image_versions2'))) break
   }
-  if (!page || page.status >= 400) {
+  if (!page) throw networkErr(ctx, 'إنستجرام') ||
+    err(502, 'تعذر فتح رابط إنستجرام. جرّب مرة تانية بعد شوية.', null, 'connection')
+  if (page.status >= 400) {
     throw err(502, 'تعذر فتح رابط إنستجرام. ممكن يكون المحتوى خاص أو اتحذف.', null, 'content_private')
   }
   const html = page.text
@@ -586,14 +763,16 @@ async function extractInstagram(url) {
   }
 }
 
-async function extractThreads(url) {
+async function extractThreads(url, ctx) {
   let page = null
   for (const ua of [UA_GOOGLEBOT, UA_FB_CRAWLER]) {
-    page = await safeFetch(url, { headers: pageHeaders(ua), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+    page = await safeFetch(url, { headers: pageHeaders(ua), suffixes: PLATFORM_FETCH_HOSTS.threads, ctx, soft: true })
     if (page && page.status < 400 &&
         (page.text.includes('video_versions') || page.text.includes('image_versions2'))) break
   }
-  if (!page || page.status >= 400) {
+  if (!page) throw networkErr(ctx, 'ثريدز') ||
+    err(502, 'تعذر فتح رابط ثريدز. جرّب مرة تانية بعد شوية.', null, 'connection')
+  if (page.status >= 400) {
     throw err(502, 'تعذر فتح رابط ثريدز. ممكن يكون المنشور خاص أو اتحذف.', null, 'content_private')
   }
   const html = page.text
@@ -650,7 +829,7 @@ function facebookDashVariants(html) {
     .map((r) => ({
       label: r.label || (r.height ? `${r.height}p` : 'فيديو'),
       width: r.width, height: r.height,
-      codec: codecName(r.codecs) || 'H.264',
+      codec: codecName(r.codecs), // undefined when the manifest omits it
       url: r.url,
       // DASH video Representations are video-only; the m412
       // Representation is the AAC audio track.
@@ -691,7 +870,7 @@ function facebookPhotoItems(html, ogImage) {
     }))
 }
 
-async function extractFacebook(url) {
+async function extractFacebook(url, ctx) {
   // Facebook serves different pages per UA and per egress region: the
   // crawler UA gets og tags, Googlebot often gets the full embedded JSON
   // (photo_image blocks), and some regions get a login wall. Try all and
@@ -709,7 +888,7 @@ async function extractFacebook(url) {
   for (const ua of [UA_GOOGLEBOT, UA_FB_CRAWLER, UA_DESKTOP]) {
    for (const variantUrl of urlVariants) {
     const candidate = await safeFetch(variantUrl, {
-      headers: pageHeaders(ua), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+      headers: pageHeaders(ua), suffixes: PLATFORM_FETCH_HOSTS.facebook, ctx, soft: true })
     if (!candidate || candidate.status >= 400) continue
     const t = candidate.text
     const score =
@@ -722,9 +901,8 @@ async function extractFacebook(url) {
    }
    if (bestScore >= 4) break
   }
-  if (!page) {
-    throw err(502, 'تعذر فتح رابط فيسبوك. ممكن يكون المحتوى خاص أو اتحذف.', null, 'content_private')
-  }
+  if (!page) throw networkErr(ctx, 'فيسبوك') ||
+    err(502, 'تعذر فتح رابط فيسبوك. ممكن يكون المحتوى خاص أو اتحذف.', null, 'content_private')
   const html = page.text
   const title = meta(html, 'og:title')
   const ogImage = httpsOnly(meta(html, 'og:image'))
@@ -756,7 +934,7 @@ async function extractFacebook(url) {
   const embed = await safeFetch(
     'https://www.facebook.com/plugins/post.php?href=' +
       encodeURIComponent(url) + '&show_text=true&width=500',
-    { headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+    { headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.facebook, ctx, soft: true })
   if (embed && embed.status < 400) {
     const seen = new Map()
     for (const m of embed.text.matchAll(
@@ -794,7 +972,7 @@ function syndicationToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '')
 }
 
-async function extractX(rawUrl) {
+async function extractX(rawUrl, ctx) {
   // Normalise share links: drop tracking params (?a=…&s=20&t=…) that can
   // make X serve a degraded page; the status id is all we need.
   let url = rawUrl
@@ -804,7 +982,7 @@ async function extractX(rawUrl) {
   if (!tweetId) {
     // t.co / share short link: resolve redirects first.
     pageFallback = await safeFetch(url, {
-      headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+      headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.x, ctx, soft: true })
     tweetId = pageFallback?.finalUrl.match(/\/status(?:es)?\/(\d+)/)?.[1]
     if (!tweetId) throw err(400, 'الرابط المدخل مش رابط منشور إكس صالح.', null, 'invalid_link')
   }
@@ -813,7 +991,7 @@ async function extractX(rawUrl) {
     const res = await safeFetch(
       `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${token}`,
       { headers: { 'User-Agent': UA_DESKTOP, Accept: 'application/json' },
-        suffixes: ['twimg.com'], soft: true })
+        suffixes: ['twimg.com'], soft: true, ctx })
     if (!res || res.status >= 400) continue
     let data
     try { data = JSON.parse(res.text) } catch { continue }
@@ -830,7 +1008,7 @@ async function extractX(rawUrl) {
               label: wh ? `${wh[2]}p` : 'فيديو',
               width: wh ? Number(wh[1]) : undefined,
               height: wh ? Number(wh[2]) : undefined,
-              codec: 'H.264', url: v.url,
+              url: v.url,
             }
           })
           .sort((a, b) => (b.height || 0) - (a.height || 0))
@@ -860,7 +1038,7 @@ async function extractX(rawUrl) {
   // 2) Public tweet page with desktop UA (proven in the Android app).
   const page = pageFallback && pageFallback.text.includes('twimg')
     ? pageFallback
-    : await safeFetch(url, { headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+    : await safeFetch(url, { headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.x, ctx, soft: true })
   if (page && page.status < 400) {
     const clean = unescapeHtml(page.text)
     const variants = dedupeVariants(
@@ -868,7 +1046,7 @@ async function extractX(rawUrl) {
         const wh = m[0].match(/\/(\d+)x(\d+)\//)
         return { label: wh ? `${wh[2]}p` : 'فيديو',
           width: wh ? Number(wh[1]) : undefined, height: wh ? Number(wh[2]) : undefined,
-          codec: 'H.264', url: m[0].replace(/\\+$/, '') }
+          url: m[0].replace(/\\+$/, '') }
       })).sort((a, b) => (b.height || 0) - (a.height || 0))
     const ogImage = httpsOnly(meta(clean, 'og:image'))
     if (variants.length) {
@@ -894,6 +1072,8 @@ async function extractX(rawUrl) {
         }) }
     }
   }
+  if (!page) throw networkErr(ctx, 'إكس') ||
+    err(502, 'تعذر فتح رابط إكس. جرّب مرة تانية بعد شوية.', null, 'connection')
   throw err(422, 'تعذر استخراج وسائط من منشور إكس ده. تأكد إنه عام ومش محذوف وفيه فيديو أو صورة.', null, 'extraction_failed')
 }
 
@@ -905,10 +1085,10 @@ async function extractX(rawUrl) {
 // endpoint below returns the same pin JSON without login, so it is the
 // primary source whenever the pin id is known; page scraping stays as
 // the fallback (it also covers story/idea pins the widget omits).
-async function pinterestPinInfo(pinId) {
+async function pinterestPinInfo(pinId, ctx) {
   const res = await safeFetch(
     `https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=${pinId}`,
-    { headers: pageHeaders(UA_DESKTOP), suffixes: ['pinterest.com'], soft: true })
+    { headers: pageHeaders(UA_DESKTOP), suffixes: ['pinterest.com'], soft: true, ctx })
   if (!res || res.status >= 400) return null
   try {
     const data = JSON.parse(res.text)?.data?.[0]
@@ -924,7 +1104,9 @@ function pinterestResultFromInfo(info) {
   const videoList = info.videos?.video_list || {}
   const mp4s = Object.entries(videoList)
     .filter(([, v]) => typeof v?.url === 'string' && v.url.includes('.mp4'))
-    .map(([k, v]) => ({ key: k, url: v.url, width: Number(v.width) || 0 }))
+    .map(([k, v]) => ({ key: k, url: v.url, width: Number(v.width) || 0,
+      height: Number(v.height) || 0,
+      codec: codecName(v.codec || v.mimeType || v.mime_type) }))
   if (mp4s.length) {
     const videoVariants = []
     // expMp4 serves the standard width ladder up to the largest listed.
@@ -934,19 +1116,27 @@ function pinterestResultFromInfo(info) {
     if (exp) {
       const maxW = Math.max(...mp4s.map((v) => v.width), Number(exp[2]))
       for (const w of [720, 540, 360, 240].filter((x) => x <= maxW)) {
-        videoVariants.push({ label: `${w}w`, height: w, codec: 'H.264',
+        // expMp4 ladder is keyed by WIDTH (…_720w.mp4) and is the
+        // H.264+AAC progressive encode; the height is not stated by
+        // the URL, so it is left unknown instead of storing width
+        // in the height field.
+        videoVariants.push({ label: `${w}w`, width: w, codec: 'H.264',
           url: `https://v1.pinimg.com/videos/iht/expMp4/${exp[1]}_${w}w.mp4` })
       }
     } else {
       for (const v of mp4s) {
-        const h = Number(v.key.match(/V_(\d+)P/)?.[1]) || v.width
-        videoVariants.push({ label: h ? `${h}p` : 'فيديو', height: h || undefined,
-          codec: 'H.264', url: v.url })
+        const keyP = Number(v.key.match(/V_(\d+)P/)?.[1]) || 0
+        const h = v.height || keyP
+        videoVariants.push({
+          label: h ? `${h}p` : (v.width ? `${v.width}w` : 'فيديو'),
+          width: v.width || undefined, height: h || undefined,
+          ...(v.codec ? { codec: v.codec } : {}), url: v.url })
       }
     }
     const items = [
       { id: '0', position: 0, isVideo: true, thumbnailUrl: thumb,
-        variants: dedupeVariants(videoVariants).sort((a, b) => (b.height || 0) - (a.height || 0)) }]
+        variants: dedupeVariants(videoVariants).sort((a, b) =>
+          (b.height || b.width || 0) - (a.height || a.width || 0)) }]
     if (cover) {
       items.push({ id: '1', position: 1, isVideo: false, thumbnailUrl: thumb,
         variants: [{ label: 'صورة الغلاف', url: cover }] })
@@ -972,7 +1162,7 @@ function parsePinterestPage(html) {
   // Video pins: video_list entries "V_720P":{"url":"https://...mp4",...}
   const videoVariants = []
   for (const m of clean.matchAll(/"V_(\d+)P"\s*:\s*\{[^}]*?"url"\s*:\s*"(https:\/\/[^"]+\.mp4[^"]*)"/g)) {
-    videoVariants.push({ label: `${m[1]}p`, height: Number(m[1]), codec: 'H.264', url: m[2] })
+    videoVariants.push({ label: `${m[1]}p`, height: Number(m[1]), url: m[2] })
   }
   if (!videoVariants.length) {
     // Current format: v1.pinimg.com/videos/iht/<codec>/<hash path>_<width>w.mp4
@@ -989,7 +1179,7 @@ function parsePinterestPage(html) {
       // expMp4 serves the standard width ladder up to the largest listed.
       const maxW = Math.max(...main.widths)
       for (const w of [720, 540, 360, 240].filter((x) => x <= maxW)) {
-        videoVariants.push({ label: `${w}w`, height: w, codec: 'H.264',
+        videoVariants.push({ label: `${w}w`, width: w, codec: 'H.264',
           url: `https://v1.pinimg.com/videos/iht/expMp4/${main.path}_${w}w.mp4` })
       }
     }
@@ -997,13 +1187,14 @@ function parsePinterestPage(html) {
   if (!videoVariants.length) {
     const anyMp4 = clean.match(/https:\/\/(?:v1\.pinimg\.com|i\.pinimg\.com)\/videos\/[^"'\s]+\.mp4[^"'\s]*/)?.[0]
     if (anyMp4) {
-      videoVariants.push({ label: 'فيديو', codec: 'H.264', url: anyMp4 })
+      videoVariants.push({ label: 'فيديو', url: anyMp4 }) // codec unknown
     }
   }
   if (videoVariants.length) {
     const items = [
       { id: '0', position: 0, isVideo: true, thumbnailUrl: ogImage,
-        variants: dedupeVariants(videoVariants).sort((a, b) => (b.height || 0) - (a.height || 0)) }]
+        variants: dedupeVariants(videoVariants).sort((a, b) =>
+          (b.height || b.width || 0) - (a.height || a.width || 0)) }]
     if (ogImage) {
       items.push({ id: '1', position: 1, isVideo: false, thumbnailUrl: ogImage,
         variants: [{ label: 'صورة الغلاف', url: ogImage.replace('/736x/', '/originals/') }] })
@@ -1027,7 +1218,7 @@ function parsePinterestPage(html) {
   return null
 }
 
-async function extractPinterest(url) {
+async function extractPinterest(url, ctx) {
   // Normalize share/feedback links to the canonical pin page.
   let pinId = String(url).match(/\/pin\/(\d+)/)?.[1]
   let page = null
@@ -1035,23 +1226,25 @@ async function extractPinterest(url) {
     // pin.it short link: resolve it; the pin id may only appear in the
     // final URL (or in the auth-gate login redirect's `next` parameter).
     page = await safeFetch(url, {
-      headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+      headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.pinterest, ctx, soft: true })
     if (page) {
       const final = decodeURIComponent(page.finalUrl || '')
       pinId = final.match(/\/pin\/(\d+)/)?.[1]
     }
   }
   if (pinId) {
-    const info = await pinterestPinInfo(pinId)
+    const info = await pinterestPinInfo(pinId, ctx)
     const fromInfo = info && pinterestResultFromInfo(info)
     if (fromInfo) return fromInfo
   }
   if (!page) {
     const target = pinId ? `https://www.pinterest.com/pin/${pinId}/` : url
     page = await safeFetch(target, {
-      headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+      headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.pinterest, ctx, soft: true })
   }
-  if (!page || page.status >= 400) {
+  if (!page) throw networkErr(ctx, 'بينترست') ||
+    err(502, 'تعذر فتح رابط بينترست. جرّب مرة تانية بعد شوية.', null, 'connection')
+  if (page.status >= 400) {
     throw err(502, 'تعذر فتح رابط بينترست. ممكن يكون الـ Pin خاص أو اتحذف، أو بينترست حاجبة الطلب مؤقتًا.', null, 'platform_refused')
   }
   const parsed = parsePinterestPage(page.text)
@@ -1119,11 +1312,13 @@ function parseTikTokStatus(html) {
   } catch { return null }
 }
 
-async function extractTikTok(url) {
+async function extractTikTok(url, ctx) {
   const page = await safeFetch(url, {
     headers: { ...pageHeaders(UA_MOBILE), Referer: 'https://www.tiktok.com/' },
-    suffixes: ALL_PLATFORM_HOSTS, soft: true })
-  if (!page || page.status >= 400) {
+    suffixes: PLATFORM_FETCH_HOSTS.tiktok, ctx, soft: true })
+  if (!page) throw networkErr(ctx, 'تيك توك') ||
+    err(502, 'تعذر فتح رابط تيك توك. جرّب مرة تانية بعد شوية.', null, 'connection')
+  if (page.status >= 400) {
     throw err(502, 'تعذر فتح رابط تيك توك. ممكن يكون الفيديو خاص أو اتحذف.', null, 'content_private')
   }
   const item = parseTikTokItem(page.text)
@@ -1155,11 +1350,13 @@ async function extractTikTok(url) {
   const duration = Number(video.duration) || undefined
   const variants = []
   const seenLabels = new Set()
-  const pushVariant = (u, label, sizeBytes, sizeEstimated) => {
+  const pushVariant = (u, label, sizeBytes, sizeEstimated, codec) => {
     if (!httpsOnly(u)) return
     variants.push({
       label, width: video.width || undefined, height: video.height || undefined,
-      codec: 'H.264', ...(sizeBytes ? { sizeBytes, sizeEstimated: !!sizeEstimated } : {}),
+      // bitrateInfo gears mix H.264/HEVC; only playAddrH264 is known.
+      ...(codec ? { codec } : {}),
+      ...(sizeBytes ? { sizeBytes, sizeEstimated: !!sizeEstimated } : {}),
       url: u,
     })
   }
@@ -1177,7 +1374,7 @@ async function extractTikTok(url) {
   }
   pushVariant(video.playAddr, video.height ? `${video.height}p` : 'فيديو')
   pushVariant(video.downloadAddr, 'جودة التحميل')
-  pushVariant(video.playAddrH264, 'H.264')
+  pushVariant(video.playAddrH264, 'H.264', 0, false, 'H.264')
   const finalVariants = dedupeVariants(variants)
   if (!finalVariants.length) {
     throw err(422, 'تعذر استخراج رابط فيديو تيك توك ده. تأكد إنه عام وجرّب تاني.', null, 'extraction_failed')
@@ -1213,7 +1410,7 @@ function youtubeId(url) {
   return m ? m[1] : null
 }
 
-async function extractYouTube(url) {
+async function extractYouTube(url, ctx) {
   const videoId = youtubeId(url)
   if (!videoId || !/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
     throw err(400, 'الرابط المدخل مش رابط فيديو يوتيوب صالح.', null, 'invalid_link')
@@ -1225,7 +1422,7 @@ async function extractYouTube(url) {
   // public Shorts link 2026-12-13.
   const reasons = []
   for (let round = 0; round < 6; round++) {
-    const attempt = await tryYouTubeOnce(videoId, round)
+    const attempt = await tryYouTubeOnce(videoId, round, ctx)
     if (attempt.result) return attempt.result
     if (attempt.reason) reasons.push(attempt.reason)
   }
@@ -1235,8 +1432,12 @@ async function extractYouTube(url) {
   // truly private/removed video.
   const oembed = await safeFetch(
     `https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + videoId)}&format=json`,
-    { headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
+    { headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.youtube, ctx, soft: true })
   const isPublic = !!oembed && oembed.status === 200
+  if (!isPublic && ctx && ctx.lastNetworkError &&
+      reasons.every((r) => /network|HTTP network|شبكة/.test(r))) {
+    throw networkErr(ctx, 'يوتيوب')
+  }
   const botWall = isPublic || /sign in|login|bot/i.test(allReasons)
   const restricted = !botWall && /private|age|unavailable|not available|removed/i.test(allReasons)
   throw err(422, botWall
@@ -1248,7 +1449,7 @@ async function extractYouTube(url) {
       : restricted ? 'content_private' : 'extraction_failed')
 }
 
-async function tryYouTubeOnce(videoId, round = 0) {
+async function tryYouTubeOnce(videoId, round = 0, ctx) {
   // Watch page first: it carries the session VISITOR_DATA that lifts the
   // LOGIN_REQUIRED / bot wall for the Innertube player clients (vc21).
   // Consent cookies stop the watch page redirecting to consent.google.com
@@ -1259,12 +1460,12 @@ async function tryYouTubeOnce(videoId, round = 0) {
   let page = await safeFetch(
     `https://www.youtube.com/watch?v=${videoId}&hl=${hl}&gl=${gl}`,
     { headers: { ...pageHeaders(UA_DESKTOP), Cookie: consentCookie },
-      suffixes: ALL_PLATFORM_HOSTS, soft: true })
+      suffixes: PLATFORM_FETCH_HOSTS.youtube, ctx, soft: true })
   if (!page || page.status >= 400) {
     page = await safeFetch(
       `https://www.youtube.com/watch?v=${videoId}&hl=${hl}&gl=${gl}&persist_gl=1`,
       { headers: { ...pageHeaders(UA_MOBILE), Cookie: consentCookie },
-        suffixes: ALL_PLATFORM_HOSTS, soft: true })
+        suffixes: PLATFORM_FETCH_HOSTS.youtube, ctx, soft: true })
   }
   if (!page || page.status >= 400) return { reason: 'watch page HTTP ' + (page?.status || 'network') }
   const apiKey = page.text.match(/"INNERTUBE_API_KEY":"([^"]+)"/)?.[1]
@@ -1289,7 +1490,7 @@ async function tryYouTubeOnce(videoId, round = 0) {
       { method: 'POST', body: JSON.stringify(payload),
         headers: { 'User-Agent': attempt.ua, 'Content-Type': 'application/json',
           'X-YouTube-Client-Name': attempt.name, 'X-YouTube-Client-Version': attempt.client.clientVersion },
-        suffixes: ALL_PLATFORM_HOSTS, soft: true })
+        suffixes: PLATFORM_FETCH_HOSTS.youtube, ctx, soft: true })
     if (!res || res.status >= 400) { lastReason = 'HTTP ' + (res?.status || 'شبكة'); continue }
     let data
     try { data = JSON.parse(res.text) } catch { continue }
@@ -1340,10 +1541,11 @@ async function tryYouTubeOnce(videoId, round = 0) {
 
 // ------------------------------------------------------------------ Snapchat
 
-async function extractSnapchat(url) {
+async function extractSnapchat(url, ctx) {
   const page = await safeFetch(url, {
-    headers: pageHeaders(UA_DESKTOP), suffixes: ALL_PLATFORM_HOSTS, soft: true })
-  if (!page) throw err(502, 'تعذر الاتصال بسناب شات. تأكد من الاتصال وجرّب تاني.', null, 'timeout')
+    headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.snapchat, ctx, soft: true })
+  if (!page) throw networkErr(ctx, 'سناب شات') ||
+    err(502, 'تعذر الاتصال بسناب شات. تأكد من الاتصال وجرّب تاني.', null, 'connection')
   // Snapchat's payload is escaped JSON inside the flight data
   // (\"rawSnapId\":\"...\"), so unescape quotes before matching.
   const html = unescapeHtml(page.text).replace(/\\"/g, '"')
@@ -1446,7 +1648,7 @@ async function signDownloadUrl(env, platform, mediaUrl, nowMs = Date.now()) {
 }
 async function verifyDownloadSig(env, platform, mediaUrl, token, nowMs = Date.now()) {
   const secret = downloadSecret(env)
-  if (!secret) throw err(503, 'خدمة التحميل مش مهيأة دلوقتي. جرّب بعد شوية أو استخدم التطبيق.')
+  if (!secret) throw err(503, 'خدمة التحميل مش مهيأة دلوقتي. جرّب بعد شوية أو استخدم التطبيق.', null, 'configuration_error', false)
   const m = typeof token === 'string' && token.match(/^(\d{10})\.([0-9a-f]{64})$/)
   if (!m) throw err(403, 'رابط التحميل مش مصرح. حلّل الرابط من جديد وجرّب التحميل من النتيجة.')
   const exp = Number(m[1])
@@ -1461,7 +1663,7 @@ async function verifyDownloadSig(env, platform, mediaUrl, token, nowMs = Date.no
 /** Sign every variant url/audioUrl in an analysis result (in place). */
 async function signAnalysisResult(env, result) {
   if (!downloadSecret(env)) {
-    throw err(503, 'خدمة التحميل مش مهيأة دلوقتي. جرّب بعد شوية أو استخدم التطبيق.')
+    throw err(503, 'خدمة التحميل مش مهيأة دلوقتي. جرّب بعد شوية أو استخدم التطبيق.', null, 'configuration_error', false)
   }
   for (const item of result.items || []) {
     for (const v of item.variants || []) {
@@ -1560,7 +1762,7 @@ async function handleDownload(request, env, ctx, countDownload) {
         'رابط مصدر تيك توك مش صالح.')
       const page = await safeFetch(srcUrl.toString(), {
         headers: { ...pageHeaders(UA_MOBILE), Referer: 'https://www.tiktok.com/' },
-        suffixes: ALL_PLATFORM_HOSTS, soft: true })
+        suffixes: PLATFORM_HOSTS.tiktok, soft: true })
       if (page?.cookies?.length) headers.Cookie = page.cookies.join('; ')
       const fresh = page ? parseTikTokItem(page.text)?.video : null
       for (const u of [fresh?.playAddr, fresh?.downloadAddr, fresh?.playAddrH264]) {
@@ -1570,7 +1772,7 @@ async function handleDownload(request, env, ctx, countDownload) {
       }
     } else {
       const session = await safeFetch('https://www.tiktok.com/', {
-        headers: pageHeaders(UA_MOBILE), suffixes: ALL_PLATFORM_HOSTS,
+        headers: pageHeaders(UA_MOBILE), suffixes: PLATFORM_HOSTS.tiktok,
         cap: 64 * 1024, soft: true })
       if (session?.cookies?.length) headers.Cookie = session.cookies.join('; ')
     }
@@ -1640,6 +1842,7 @@ async function handleDownload(request, env, ctx, countDownload) {
     `${disposition}; filename="${filename.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`)
   out.set('Cache-Control', 'no-store')
   out.set('X-Content-Type-Options', 'nosniff')
+  out.set('X-Request-Id', newRequestId())
   for (const h of ['content-length', 'content-range', 'accept-ranges']) {
     const v = response.headers.get(h)
     if (v) out.set(h, v)
@@ -1747,6 +1950,7 @@ async function handleLatestApp(env) {
     headers: {
       Location: url,
       'Cache-Control': 'public, max-age=600, s-maxage=600',
+      'X-Request-Id': newRequestId(),
     },
   })
 }
@@ -1880,7 +2084,7 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
     ],
     "featuresTitle": "ليه Vidoza؟",
     "footerTagline": "نزّل المحتوى العام اللي ليك حق تنزيله، واحترم حقوق أصحابه.",
-    "heroDesc": "فيديو وصور وصوت من 8 منصات، باكتشاف تلقائي للمنصة وجودات حقيقية واختيار فيديو أو صوت أو الاثنين، من غير تسجيل دخول.",
+    "heroDesc": "تحميل فيديو وصور وصوت من 8 منصات، باكتشاف تلقائي للمنصة وجودات حقيقية واختيار فيديو أو صوت أو الاثنين، من غير تسجيل دخول.",
     "heroTitle": "الصق الرابط، وخلّي Vidoza يتعرف عليه",
     "howTitle": "بيشتغل إزاي؟",
     "platformsDesc": "إصلاح أي منصة ما بيأثرش على الباقي، وده نفس مبدأ Platform Engine في التطبيق.",
@@ -1920,7 +2124,7 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
   },
   "pages": {
     "instagram": {
-      "heroTitle": "تنزيل إنستجرام بسهولة",
+      "heroTitle": "تنزيل فيديو وريلز إنستجرام",
       "heroLead": "ريلز إنستجرام ومنشوراته العامة هي أكتر محتوى بيتلصق في Vidoza. الصق رابط الريل أو المنشور، وهيتعرف عليه تلقائيًا ويعرض لك الجودات الفعلية اللي إنستجرام بيقدمها للفيديو، مع اختيار تنزيل الفيديو بصوته أو الصوت لوحده أو الاثنين معًا.",
       "cards": [
         {
@@ -1944,7 +2148,7 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
       "faq": [
         {
           "q": "أقدر أنزّل صوت الريل لوحده؟",
-          "a": "أيوه، اختر «صوت فقط» وهينزل ملف صوت M4A من نفس الفيديو."
+          "a": "أيوه، اختر «صوت فقط» وهينزل ملف MP3 بيتحوّل في متصفحك من نفس الريل. لو التحويل فشل، هينزل بالصيغة الأصلية M4A مع تنبيه صريح."
         },
         {
           "q": "الكاروسيل بينزل كله ولا عنصر واحد؟",
@@ -1953,13 +2157,17 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         {
           "q": "محتاج حساب إنستجرام؟",
           "a": "لا، المحتوى العام بس ومن غير أي تسجيل دخول."
+        },
+        {
+          "q": "أقدر أنزّل أكتر من رابط مرة واحدة؟",
+          "a": "أيوه، الصق أكتر من رابط في خانة الرابط في الصفحة الرئيسية وهيتحللوا معًا، وكل رابط بيظهر بعناصره وجوداته لوحده."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
       "crossBody": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."
     },
     "facebook": {
-      "heroTitle": "تنزيل فيسبوك بسهولة",
+      "heroTitle": "تنزيل فيديو وريلز فيسبوك",
       "heroLead": "روابط فيسبوك ليها أشكال كتير: ريلز، فيديو عادي، وروابط مشاركة قصيرة. Vidoza بيفك رابط المشاركة لحد ما يوصل للفيديو الأصلي، وبيعرض الجودات المتاحة، وبيجمع الصوت مع الفيديو لأن فيسبوك بيقدمهم منفصلين في الجودات العالية.",
       "cards": [
         {
@@ -1992,13 +2200,17 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         {
           "q": "أقدر أنزّل من مجموعة؟",
           "a": "المجموعات العامة بس؛ المغلقة محتاجة عضوية وحساب، وده بره نطاق Vidoza."
+        },
+        {
+          "q": "أقدر أنزّل صوت الفيديو بس MP3؟",
+          "a": "أيوه، اختر «صوت فقط» وهينزل ملف MP3 بيتحوّل في متصفحك. لو التحويل فشل، هينزل بالصيغة الأصلية M4A مع تنبيه صريح."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
       "crossBody": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."
     },
     "x": {
-      "heroTitle": "تنزيل إكس بسهولة",
+      "heroTitle": "تنزيل فيديو وصور إكس",
       "heroLead": "فيديوهات إكس بتتقدم بعدة دقات جاهزة، وVidoza بيعرضها كلها قبل التنزيل عشان تختار بين الحجم والجودة. المنشور اللي فيه أكتر من صورة أو فيديو بيظهر كله بترتيبه الأصلي.",
       "cards": [
         {
@@ -2031,13 +2243,17 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         {
           "q": "الفيديو الطويل بينزل كامل؟",
           "a": "لو المنشور عام والفيديو متاح، بينزل كامل بالجودة اللي تختارها، لحد حد حجم الموقع 500MB."
+        },
+        {
+          "q": "أقدر أنزّل صوت الفيديو بس؟",
+          "a": "أيوه، اختر «صوت فقط» وهينزل ملف MP3 بيتحوّل في متصفحك من نفس الفيديو، أو نزّل الفيديو بصوته المدمج كاملًا."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
       "crossBody": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."
     },
     "pinterest": {
-      "heroTitle": "تنزيل بينترست بسهولة",
+      "heroTitle": "تنزيل صور وفيديو بينترست",
       "heroLead": "أهم حاجة في بينترست هي الصورة الأصلية مش النسخة المصغرة اللي بتظهر في الخلاصة. Vidoza بيجيب البن العام وبيعرض الصورة بدقتها الأصلية، ولو البن فيديو بيعرض جوداته المتاحة للتنزيل.",
       "cards": [
         {
@@ -2070,13 +2286,17 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         {
           "q": "أقدر أنزّل بورد كامل؟",
           "a": "حاليًا بن واحد في كل مرة، عشان كل تنزيل يكون مقصود وواضح."
+        },
+        {
+          "q": "البن اللي فيه فيديو بينزل بصوته؟",
+          "a": "أيوه، فيديوهات البنز العامة بتنزل بصوتها بالجودة اللي تختارها من الجودات المتاحة."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
       "crossBody": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."
     },
     "threads": {
-      "heroTitle": "تنزيل ثريدز بسهولة",
+      "heroTitle": "تنزيل فيديو وصور ثريدز",
       "heroLead": "منشورات ثريدز العامة، سواء فيديو أو صور متعددة، بتتحلل في Vidoza بترتيب عناصرها الأصلي. وروابط المشاركة اللي بتطلع من التطبيق بتتحل لحد المنشور نفسه قبل التحليل.",
       "cards": [
         {
@@ -2109,13 +2329,17 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         {
           "q": "محتاج حساب ثريدز أو إنستجرام؟",
           "a": "لا، المحتوى العام بس."
+        },
+        {
+          "q": "أقدر أنزّل عنصر واحد من المنشور؟",
+          "a": "أيوه، كل صورة أو فيديو في المنشور بيظهر لوحده، فتقدر تنزّل عنصر واحد أو تحدد أكتر من عنصر أو تنزّل الكل ZIP."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
       "crossBody": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."
     },
     "tiktok": {
-      "heroTitle": "تنزيل تيك توك بسهولة",
+      "heroTitle": "تنزيل فيديو تيك توك",
       "heroLead": "فيديوهات تيك توك العامة بتنزل في Vidoza بصوتها وبأعلى جودة بيقدمها المصدر، وكمان منشورات الصور (السلايدشو) بتظهر كل صورها بترتيبها مع إمكانية تنزيل الصوت المرافق.",
       "cards": [
         {
@@ -2148,13 +2372,17 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         {
           "q": "الروابط القصيرة vt شغالة؟",
           "a": "أيوه، بتتحل للفيديو الأصلي تلقائيًا."
+        },
+        {
+          "q": "أقدر أنزّل صوت الفيديو بس MP3؟",
+          "a": "أيوه، اختر «صوت فقط» وهينزل الصوت ملف MP3 بيتحوّل في متصفحك، وده بيشمل الصوت المرافق للسلايدشو كمان."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
       "crossBody": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."
     },
     "youtube": {
-      "heroTitle": "تنزيل يوتيوب بسهولة",
+      "heroTitle": "تنزيل فيديو وShorts يوتيوب",
       "heroLead": "يوتيوب بيقدم أكتر عدد جودات بين المنصات: من 144p لحد أعلى دقة رفعها صاحب الفيديو. Vidoza بيعرض الجودات الفعلية كلها بالدقة والحجم والترميز، وتقدر تنزّل الفيديو أو الصوت لوحده أو الاثنين.",
       "cards": [
         {
@@ -2182,18 +2410,22 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         },
         {
           "q": "أقدر أنزّل الصوت بس MP3؟",
-          "a": "الصوت بينزل M4A بجودته الأصلية من غير إعادة ترميز، وبيشتغل على كل الأجهزة."
+          "a": "أيوه، اختر «صوت فقط» وهينزل ملف MP3 بيتحوّل في متصفحك. لو التحويل فشل لأي سبب، هينزل بالصيغة الأصلية M4A مع تنبيه صريح."
         },
         {
           "q": "ليه 1080p بتنزل ملفين؟",
           "a": "لأن يوتيوب بيفصل الصوت في الجودات العالية؛ التطبيق بيدمجهم في ملف واحد."
+        },
+        {
+          "q": "أقدر أنزّل أكتر من فيديو مرة واحدة؟",
+          "a": "أيوه، الصق أكتر من رابط في خانة الرابط وهيتحللوا معًا، وتختار جودة كل فيديو لوحده قبل التنزيل."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
       "crossBody": "الزر العائم، التقاط الحافظة، مدير تنزيلات بيسيبك تكمل بعد قفل التطبيق، ودمج الصوت مع الفيديو تلقائيًا في الجودات العالية."
     },
     "snapchat": {
-      "heroTitle": "تنزيل سناب شات بسهولة",
+      "heroTitle": "تنزيل فيديو سناب شات وSpotlight",
       "heroLead": "المحتوى العام في سناب شات، زي Spotlight والبروفايلات العامة، ممكن يتحلل ويتنزل في Vidoza من رابطه العام. المحتوى الخاص والستوريز الشخصية بره النطاق تمامًا.",
       "cards": [
         {
@@ -2226,6 +2458,10 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
         {
           "q": "محتاج حساب سناب شات؟",
           "a": "لا، الروابط العامة بس."
+        },
+        {
+          "q": "أقدر أنزّل الصوت بس؟",
+          "a": "أيوه لو الفيديو العام متاح للتنزيل، اختر «صوت فقط» وهينزل ملف MP3 بيتحوّل في متصفحك."
         }
       ],
       "crossTitle": "التجربة الكاملة في تطبيق Android",
@@ -2283,15 +2519,89 @@ const CONTENT_DEFAULTS = /*DEFAULTS:START*/
 }
 /*DEFAULTS:END*/
 
-const ADMIN_COOKIE = 'vidoza_admin'
+// __Host- prefix: browser only accepts it with Secure + Path=/ and no
+// Domain, which sessionCookie() already satisfies. The legacy name is
+// still read (never issued) so the owner's open session survives the
+// rename; logout clears both.
+const ADMIN_COOKIE = '__Host-vidoza_admin'
+const LEGACY_ADMIN_COOKIE = 'vidoza_admin'
 const SESSION_TTL_S = 12 * 60 * 60
+// Idle timeout inside the 12h absolute cap: a session unused for this
+// long is revoked server-side. Sessions created before this shipped
+// get a fresh idle window on their first request (grace), so the
+// owner's current login is not broken by the upgrade itself.
+const SESSION_IDLE_MS = 4 * 60 * 60 * 1000
+// Concurrent-session cap: a new login beyond this revokes the oldest
+// other sessions (single-owner dashboard; stolen-cookie blast radius).
+const MAX_ADMIN_SESSIONS = 5
+// Policy for NEW passwords only (setup / change). Login never checks
+// length, so an existing shorter password keeps working until the
+// owner chooses to change it.
+const PASSWORD_MIN_LENGTH = 12
+const PASSWORD_MAX_LENGTH = 200
+// D1 schema version recorded in schema_meta after migrations run.
+// Bump when ensureSchema/migrations change shape; a database recorded
+// as NEWER than this code understands fails closed (rollback guard)
+// instead of being written by older code.
+const SCHEMA_VERSION = 1
 // OWASP-recommended PBKDF2-HMAC-SHA256 work factor. Existing hashes made
 // with fewer iterations are transparently upgraded on next good login.
+// Cloudflare Workers rejects a single deriveBits call above 100,000
+// iterations (NotSupportedError) — that silently broke this upgrade in
+// production while Node tests passed (owner logout/login 2026-12-18 did
+// not upgrade). pbkdf2Hex therefore chains rounds of at most
+// PBKDF2_MAX_PER_CALL iterations, feeding each round's output into the
+// next, for the same total work factor.
 const PBKDF2_ITERATIONS = 600_000
+const PBKDF2_MAX_PER_CALL = 100_000
 const MAX_BACKUPS = 10
 
 function dbOf(env) {
   return env && env.CONTENT_DB ? env.CONTENT_DB : null
+}
+
+// ------------------------------------------ Preview/Production isolation
+// Preview and Production must never share a D1 database or signing
+// secret (audit WS3: they once did; the bindings were separated by
+// the owner). Code cannot see which physical database a binding
+// points at, so this guard checks the declared environment against
+// the Pages deployment signal and fails closed on a CONFLICT:
+//   VIDOZA_ENVIRONMENT=production on a non-main (preview) deployment
+//   VIDOZA_ENVIRONMENT=preview    on the main (production) deployment
+// Unset/empty (current production) keeps legacy behaviour so nothing
+// breaks before the owner sets the variable per environment. But once
+// a value IS declared the guard fails closed: an unrecognised value
+// (typo such as 'prod') or a declared value with no branch signal to
+// check it against both refuse admin writes instead of silently
+// passing unprotected. Values are trimmed before comparison, so
+// ' production ' cannot slip past as "unset". Guarded surface: admin
+// writes + login/setup (the paths that mutate content/sessions),
+// never public reads; logout stays exempt at the call site.
+function environmentGuard(env) {
+  const declared = String((env && env.VIDOZA_ENVIRONMENT) || '')
+    .trim().toLowerCase()
+  const branch = String((env && env.CF_PAGES_BRANCH) || '').trim()
+  if (!declared) {
+    return { state: 'unset', declared: null, branch: branch || null }
+  }
+  if (declared !== 'production' && declared !== 'preview') {
+    return { state: 'invalid', declared, branch: branch || null }
+  }
+  if (!branch) return { state: 'declared-no-branch-signal', declared, branch: null }
+  const isProductionDeployment = branch === 'main'
+  const conflict = (declared === 'production') !== isProductionDeployment
+  return {
+    state: conflict ? 'conflict' : 'ok', declared, branch,
+    isProductionDeployment,
+  }
+}
+function assertEnvironmentGuard(env) {
+  const { state } = environmentGuard(env)
+  if (state !== 'ok' && state !== 'unset') {
+    throw err(503,
+      'إعدادات البيئة متعارضة أو غير مكتملة (Preview/Production). اترفضت الكتابة حمايةً لبيانات الإنتاج. راجع قيمة VIDOZA_ENVIRONMENT وإشارة الفرع وربط قاعدة البيانات.',
+      null, 'configuration_error', false)
+  }
 }
 
 let schemaReady = null
@@ -2349,6 +2659,18 @@ async function migrateStatsSource(db) {
 /** Phase 5A migration: add Reliability Engine columns to an existing
  *  platform_status table (additive only, no data loss). No-op on a
  *  fresh database, whose CREATE TABLE already carries the columns. */
+/** ADD COLUMN that tolerates a concurrent isolate winning the same
+ *  migration first (observed live 2026-12-18: two admin GETs 500'd
+ *  once during the auth_streak migration, then recovered). Only the
+ *  duplicate-column outcome is swallowed; real errors still throw. */
+async function addColumnIfMissing(db, table, name, type) {
+  try {
+    await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`).run()
+  } catch (e) {
+    if (!/duplicate column/i.test(String(e && e.message || e))) throw e
+  }
+}
+
 async function migrateHealthColumns(db) {
   const { results } = await db.prepare('PRAGMA table_info(platform_status)').all()
   const have = new Set((results || []).map((c) => c.name))
@@ -2361,12 +2683,12 @@ async function migrateHealthColumns(db) {
     failure_count: 'INTEGER NOT NULL DEFAULT 0',
     fault_streak: 'INTEGER NOT NULL DEFAULT 0',
     unsupported_streak: 'INTEGER NOT NULL DEFAULT 0',
+    auth_streak: 'INTEGER NOT NULL DEFAULT 0',
     last_error_code: 'TEXT',
   }
   for (const [name, type] of Object.entries(wanted)) {
     if (!have.has(name)) {
-      await db.prepare(
-        `ALTER TABLE platform_status ADD COLUMN ${name} ${type}`).run()
+      await addColumnIfMissing(db, 'platform_status', name, type)
     }
   }
 }
@@ -2382,7 +2704,7 @@ async function migrateAlertCenterColumns(db) {
     const have = new Set((results || []).map((c) => c.name))
     for (const name of ['read_at', 'dismissed_at']) {
       if (!have.has(name)) {
-        await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${name} INTEGER`).run()
+        await addColumnIfMissing(db, table, name, 'INTEGER')
       }
     }
   }
@@ -2394,6 +2716,26 @@ async function migrateAlertCenterColumns(db) {
 function ensureSchema(db) {
   if (!schemaReady) {
     schemaReady = (async () => {
+      // Schema versioning + cold-isolate fast path: once migrations
+      // have recorded the current version, one read replaces ~15 DDL
+      // statements and PRAGMA probes on every cold isolate (fewer D1
+      // statements; see docs/REMEDIATION-WS3-WS10.md). A database
+      // recorded as newer than this code fails closed. Missing
+      // schema_meta (fresh or pre-versioning database) falls through
+      // to the full idempotent DDL + migrations below.
+      let recordedVersion = null
+      try {
+        const row = await db.prepare(
+          "SELECT v FROM schema_meta WHERE k = 'schema_version'").first()
+        recordedVersion = row ? Number(row.v) : null
+      } catch { recordedVersion = null }
+      if (Number.isFinite(recordedVersion) && recordedVersion != null) {
+        if (recordedVersion > SCHEMA_VERSION) {
+          throw err(503,
+            'قاعدة البيانات بإصدار أحدث من الكود الحالي. اترفض التشغيل حمايةً للبيانات.')
+        }
+        if (recordedVersion === SCHEMA_VERSION) return
+      }
       await db.prepare(
         'CREATE TABLE IF NOT EXISTS db (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)').run()
       // Aggregate-only statistics: daily counters per platform and the
@@ -2425,7 +2767,8 @@ function ensureSchema(db) {
         'success_count INTEGER NOT NULL DEFAULT 0, ' +
         'failure_count INTEGER NOT NULL DEFAULT 0, ' +
         'fault_streak INTEGER NOT NULL DEFAULT 0, ' +
-        'unsupported_streak INTEGER NOT NULL DEFAULT 0, last_error_code TEXT, ' +
+        'unsupported_streak INTEGER NOT NULL DEFAULT 0, ' +
+        'auth_streak INTEGER NOT NULL DEFAULT 0, last_error_code TEXT, ' +
         'PRIMARY KEY (platform, source))').run()
       // Phase 5A: health-state change history (aggregate only).
       await db.prepare(
@@ -2473,6 +2816,14 @@ function ensureSchema(db) {
       await migrateStatsSource(db)
       await migrateHealthColumns(db)
       await migrateAlertCenterColumns(db)
+      await db.prepare(
+        'CREATE TABLE IF NOT EXISTS schema_meta (' +
+        'k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)').run()
+      await db.prepare(
+        'INSERT INTO schema_meta (k, v, updated_at) VALUES (?, ?, ?) ' +
+        'ON CONFLICT(k) DO UPDATE SET v = excluded.v, ' +
+        'updated_at = excluded.updated_at')
+        .bind('schema_version', String(SCHEMA_VERSION), Date.now()).run()
     })().catch((e) => { schemaReady = null; throw e })
   }
   return schemaReady
@@ -2525,11 +2876,28 @@ function timingSafeEqual(a, b) {
 }
 
 async function pbkdf2Hex(password, saltHex, iterations) {
-  const key = await crypto.subtle.importKey(
-    'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: hexToBytes(saltHex), iterations }, key, 256)
-  return bytesToHex(new Uint8Array(bits))
+  // Chained rounds (see PBKDF2_MAX_PER_CALL): round 1 is plain
+  // PBKDF2-HMAC-SHA256(password, salt) so hashes stored at <=100,000
+  // iterations verify exactly as before. Later rounds derive from the
+  // previous round's 32-byte output with a round-tagged salt, so a
+  // 600,000-iteration hash costs 6 x 100,000 iterations of work and no
+  // single deriveBits call exceeds the Workers ceiling.
+  const salt = hexToBytes(saltHex)
+  let material = new TextEncoder().encode(password)
+  let remaining = Math.max(1, Math.floor(iterations) || 1)
+  for (let round = 0; remaining > 0; round++) {
+    const chunk = Math.min(PBKDF2_MAX_PER_CALL, remaining)
+    const roundSalt = round === 0 ? salt
+      : new Uint8Array([...salt, round])
+    const key = await crypto.subtle.importKey(
+      'raw', material, 'PBKDF2', false, ['deriveBits'])
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: roundSalt, iterations: chunk },
+      key, 256)
+    material = new Uint8Array(bits)
+    remaining -= chunk
+  }
+  return bytesToHex(material)
 }
 
 async function hmacHex(secretHex, message) {
@@ -2647,7 +3015,10 @@ async function getAuth(db) {
 async function requireSession(request, db) {
   const auth = await getAuth(db)
   if (!auth) return null
-  const raw = parseCookies(request)[ADMIN_COOKIE] || ''
+  const cookies = parseCookies(request)
+  // Current __Host- name first, legacy name as read-only fallback so
+  // a session issued before the rename keeps working until expiry.
+  const raw = cookies[ADMIN_COOKIE] || cookies[LEGACY_ADMIN_COOKIE] || ''
   const dot = raw.lastIndexOf('.')
   if (dot < 1) return null
   const sid = raw.slice(0, dot)
@@ -2662,12 +3033,22 @@ async function requireSession(request, db) {
     session = JSON.parse(sessionRaw)
     if (!session.expiresAt || session.expiresAt < Date.now()) return null
   } catch { return null }
-  // Last-seen for the «أمان الحساب» sessions list, refreshed at most
-  // every 5 minutes so normal requests stay read-only. Times only —
-  // no IP or device data is stored for sessions.
   const now = Date.now()
-  if (!session.lastSeenAt || now - session.lastSeenAt > 5 * 60 * 1000) {
+  // Idle timeout: an unused session is revoked server-side (row
+  // deleted), not merely ignored. Legacy sessions without an idle
+  // deadline get a fresh window now (grace) instead of being cut.
+  if (session.idleExpiresAt && session.idleExpiresAt < now) {
+    try { await storeDelete(db, 'session:' + sid) } catch { /* already gone */ }
+    return null
+  }
+  // Last-seen for the «أمان الحساب» sessions list, refreshed at most
+  // every 5 minutes so normal requests stay read-only. The idle
+  // deadline slides with the same write. Times only — no IP or
+  // device data is stored for sessions.
+  if (!session.idleExpiresAt || !session.lastSeenAt ||
+      now - session.lastSeenAt > 5 * 60 * 1000) {
     session.lastSeenAt = now
+    session.idleExpiresAt = Math.min(session.expiresAt, now + SESSION_IDLE_MS)
     try {
       await storePut(db, 'session:' + sid, JSON.stringify(session),
         Math.max(60, Math.floor((session.expiresAt - now) / 1000)))
@@ -2679,11 +3060,63 @@ async function requireSession(request, db) {
 async function createSession(db, auth) {
   const sid = randomHex(24)
   const now = Date.now()
+  const expiresAt = now + SESSION_TTL_S * 1000
   await storePut(db, 'session:' + sid,
-    JSON.stringify({ createdAt: now, lastSeenAt: now, expiresAt: now + SESSION_TTL_S * 1000 }),
+    JSON.stringify({
+      createdAt: now, lastSeenAt: now, expiresAt,
+      idleExpiresAt: Math.min(expiresAt, now + SESSION_IDLE_MS),
+    }),
     SESSION_TTL_S)
   const sig = await hmacHex(auth.sessionSecret, 'session:' + sid)
   return { sid, cookie: sessionCookie(`${sid}.${sig}`, SESSION_TTL_S) }
+}
+
+/** Enforce MAX_ADMIN_SESSIONS after a login/setup: revoke the oldest
+ *  sessions beyond the cap, never the just-created one. Best-effort:
+ *  a pruning failure must not block a valid login. */
+async function pruneSessions(db, keepSid) {
+  try {
+    const keys = await storeKeys(db, 'session:')
+    const rows = []
+    for (const key of keys) {
+      const sid = key.slice('session:'.length)
+      let rec = null
+      try { rec = JSON.parse((await storeGet(db, key)) || 'null') } catch { rec = null }
+      if (!rec || !rec.expiresAt || rec.expiresAt < Date.now()) {
+        if (sid !== keepSid) await storeDelete(db, key)
+        continue
+      }
+      rows.push({ sid, createdAt: rec.createdAt || 0 })
+    }
+    rows.sort((a, b) => b.createdAt - a.createdAt) // newest first
+    let revoked = 0
+    for (const row of rows.slice(MAX_ADMIN_SESSIONS)) {
+      if (row.sid === keepSid) continue
+      await storeDelete(db, 'session:' + row.sid)
+      revoked++
+    }
+    return revoked
+  } catch { return 0 }
+}
+
+/** New-password policy (setup/change only; login is never checked,
+ *  so an existing shorter password keeps working). Returns an Arabic
+ *  error message, or null when acceptable. */
+function passwordPolicyError(password) {
+  if (typeof password !== 'string' ||
+      password.length < PASSWORD_MIN_LENGTH ||
+      password.length > PASSWORD_MAX_LENGTH) {
+    return `كلمة السر لازم تكون ${PASSWORD_MIN_LENGTH} حرف على الأقل.`
+  }
+  if (/^(.)\1+$/.test(password)) {
+    return 'كلمة السر ضعيفة: ما ينفعش تكون حرف واحد مكرر.'
+  }
+  const lower = password.toLowerCase()
+  if (lower.includes('vidoza') || lower.includes('password') ||
+      lower.includes('123456')) {
+    return 'كلمة السر ضعيفة: تجنّب كلمات متوقعة زي اسم الموقع أو تسلسل أرقام.'
+  }
+  return null
 }
 
 async function csrfToken(auth, sid) {
@@ -2715,10 +3148,13 @@ async function clearTempCache(db) {
 }
 
 // ------------------------------------------------- ad slots
-// «المساحات الإعلانية»: owner-controlled, OFF by default. Two slots
-// (below the tool, between sections). Sources: Google AdSense
-// (publisher+slot ids only), an image+link, or custom code which the
-// site renders inside a sandboxed iframe — never inline in the page.
+// «المساحات الإعلانية»: owner-controlled. Two slots (below the tool,
+// between sections), both far from the download buttons. Sources: a
+// built-in test creative («إعلان تجريبي», the default until the owner
+// saves his own settings — no external network, tracking or clicks),
+// Google AdSense (publisher+slot ids only), an image+link, or custom
+// code which the site renders inside a sandboxed iframe — never
+// inline in the page.
 const ADS_KEY = 'ads'
 const AD_SLOT_IDS = ['below-tool', 'between-sections']
 const emptyAdSlot = () => ({ enabled: false, source: 'adsense',
@@ -2727,7 +3163,7 @@ function validateAds(input) {
   const out = {}
   for (const id of AD_SLOT_IDS) {
     const v = input?.[id] && typeof input[id] === 'object' ? input[id] : {}
-    const source = ['adsense', 'custom', 'image'].includes(v.source) ? v.source : 'adsense'
+    const source = ['test', 'adsense', 'custom', 'image'].includes(v.source) ? v.source : 'adsense'
     const slot = {
       enabled: v.enabled === true, source,
       publisherId: cleanStr(v.publisherId ?? '', 40, 'معرف الناشر'),
@@ -2747,15 +3183,20 @@ function validateAds(input) {
   }
   return out
 }
+const defaultAds = () => Object.fromEntries(AD_SLOT_IDS.map((id) => [id,
+  { ...emptyAdSlot(), enabled: true, source: 'test' }]))
 async function readAds(db) {
-  const empty = Object.fromEntries(AD_SLOT_IDS.map((id) => [id, emptyAdSlot()]))
-  if (!db) return empty
+  // No saved settings yet: both slots show the built-in test creative.
+  // Once the owner saves from the dashboard (disable, or a real ad),
+  // the stored settings win exactly as saved.
+  if (!db) return defaultAds()
   try {
     const raw = await storeGet(db, ADS_KEY)
-    return raw ? validateAds(JSON.parse(raw)) : empty
-  } catch { return empty }
+    return raw ? validateAds(JSON.parse(raw)) : defaultAds()
+  } catch { return defaultAds() }
 }
 const adSlotReady = (slot) => Boolean(slot.enabled && (
+  slot.source === 'test' ||
   (slot.source === 'adsense' && slot.publisherId && slot.slotId) ||
   (slot.source === 'custom' && slot.code.trim()) ||
   (slot.source === 'image' && slot.imageUrl && slot.linkUrl)))
@@ -2995,7 +3436,8 @@ function validateContent(input) {
 }
 
 // ------------------------------------------------- app announcement
-// Sent from the dashboard («إشعار التطبيق»): the Android app polls
+// Sent from the dashboard («إشعار التطبيق»): instant FCM push, with
+// the Android app polling on open/foreground as fallback.
 // GET /api/app-announcement when it opens and shows the notice once per
 // id (dismissing stores the id on-device). Stored under its own D1 key,
 // separate from the public content document. No visitor data is stored.
@@ -3038,6 +3480,114 @@ function publicAppAnnouncement(ann) {
     text: String(ann.text || ''),
     url: String(ann.url || ''),
     updatedAt: Number(ann.updatedAt) || 0,
+  }
+}
+
+
+// ------------------------------------------------- FCM instant push
+// Dashboard «إرسال الإشعار» also pushes instantly via FCM HTTP v1 to
+// topic vidoza_announcements (high-priority DATA message, so the app
+// shows it in foreground/background/closed states — no reopen needed).
+// The service-account JSON lives ONLY in the encrypted Cloudflare
+// secret env.FCM_SERVICE_ACCOUNT_JSON — never in source/GitHub/app.
+// Without the secret the announcement is still saved and the vc43
+// foreground poll remains the fallback; push.configured=false says so.
+const FCM_TOPIC = 'vidoza_announcements'
+let fcmTokenCache = { token: '', exp: 0 }
+
+function parseServiceAccount(raw) {
+  if (!raw || typeof raw !== 'string') return null
+  try {
+    const sa = JSON.parse(raw)
+    if (!sa || typeof sa !== 'object') return null
+    const projectId = String(sa.project_id || '').trim()
+    const clientEmail = String(sa.client_email || '').trim()
+    const privateKey = String(sa.private_key || '')
+    if (!/^[a-z0-9][a-z0-9-]{2,60}$/.test(projectId)) return null
+    if (!/^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(clientEmail)) return null
+    if (!privateKey.includes('BEGIN PRIVATE KEY')) return null
+    return { projectId, clientEmail, privateKey }
+  } catch { return null }
+}
+
+function b64url(bytes) {
+  let bin = ''
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  for (let i = 0; i < arr.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, arr.subarray(i, i + 0x8000))
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+async function serviceAccountJwt(sa, nowSec = Math.floor(Date.now() / 1000)) {
+  const header = b64url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })))
+  const claims = b64url(new TextEncoder().encode(JSON.stringify({
+    iss: sa.clientEmail,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: nowSec, exp: nowSec + 3600,
+  })))
+  const unsigned = header + '.' + claims
+  const pem = sa.privateKey.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0))
+  const key = await crypto.subtle.importKey(
+    'pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'])
+  const sig = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned))
+  return unsigned + '.' + b64url(sig)
+}
+
+function buildFcmMessage(ann) {
+  return {
+    message: {
+      topic: FCM_TOPIC,
+      // Data-only + HIGH priority: app displays immediately in every
+      // state; same id as the dashboard announcement for dedupe.
+      data: {
+        id: String(ann.id || ''),
+        title: String(ann.title || ''),
+        text: String(ann.text || ''),
+        url: String(ann.url || ''),
+        updatedAt: String(Number(ann.updatedAt) || Date.now()),
+      },
+      android: { priority: 'HIGH', ttl: '86400s' },
+    },
+  }
+}
+
+async function sendFcmAnnouncement(ann, env, fetchImpl = fetch) {
+  const sa = parseServiceAccount(env?.FCM_SERVICE_ACCOUNT_JSON)
+  if (!sa) return { configured: false, ok: false }
+  try {
+    let token = fcmTokenCache.token
+    if (!token || Date.now() > fcmTokenCache.exp - 60_000) {
+      const jwt = await serviceAccountJwt(sa)
+      const tokRes = await fetchImpl('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') +
+          '&assertion=' + encodeURIComponent(jwt),
+      })
+      if (!tokRes.ok) return { configured: true, ok: false, error: 'oauth_' + tokRes.status }
+      const tok = await tokRes.json()
+      token = String(tok.access_token || '')
+      if (!token) return { configured: true, ok: false, error: 'oauth_empty' }
+      fcmTokenCache = { token, exp: Date.now() + (Number(tok.expires_in) || 3600) * 1000 }
+    }
+    const res = await fetchImpl(
+      'https://fcm.googleapis.com/v1/projects/' + sa.projectId + '/messages:send', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + token,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(buildFcmMessage(ann)),
+      })
+    if (!res.ok) return { configured: true, ok: false, error: 'fcm_' + res.status }
+    const out = await res.json().catch(() => ({}))
+    return { configured: true, ok: true, messageId: String(out.name || '') }
+  } catch {
+    return { configured: true, ok: false, error: 'fcm_exception' }
   }
 }
 
@@ -3120,12 +3670,17 @@ const DIAGNOSTICS = {
     labelAr: 'المحتوى مقيّد جغرافيًا', fault: false, retryable: false,
     suggestionAr: 'المنصة مش بتسمح بعرض المحتوى ده في منطقة خادم الموقع. جرّب تنزيله من تطبيق Vidoza على موبايلك، لأنه بيشتغل من منطقتك.',
   },
+  // Auth/blocked is its own category (like Android's AUTH streak):
+  // the platform is walling off the site server, which is not an
+  // engine fault, so it never raises the fault streak or degrades
+  // health to degraded/unavailable. Repeated auth outcomes surface
+  // as the authentication_required health state instead.
   authentication_required: {
-    labelAr: 'المنصة طالبة تسجيل دخول / حاجبة الخادم', fault: true, retryable: true,
+    labelAr: 'المنصة طالبة تسجيل دخول / حاجبة الخادم', fault: false, auth: true, retryable: true,
     suggestionAr: 'المنصة حاجبة خادم الموقع مؤقتًا رغم إن المحتوى ممكن يكون عام. جرّب مرة تانية بعد شوية، أو استخدم تطبيق Vidoza.',
   },
   platform_refused: {
-    labelAr: 'المنصة رفضت الطلب', fault: true, retryable: true,
+    labelAr: 'المنصة رفضت الطلب', fault: false, auth: true, retryable: true,
     suggestionAr: 'المنصة رفضت الطلب المرة دي. حلّل الرابط من جديد وجرّب فورًا، أو استخدم التطبيق.',
   },
   extraction_failed: {
@@ -3135,6 +3690,10 @@ const DIAGNOSTICS = {
   timeout: {
     labelAr: 'مهلة الاتصال انتهت', fault: true, retryable: true,
     suggestionAr: 'المنصة اتأخرت في الرد. استنى شوية وجرّب تاني، وتأكد من اتصالك بالإنترنت.',
+  },
+  connection: {
+    labelAr: 'مشكلة اتصال بالمنصة', fault: true, retryable: true,
+    suggestionAr: 'مقدرناش نوصل للمنصة أصلًا (مشكلة شبكة). استنى شوية وجرّب تاني، وتأكد من اتصالك بالإنترنت.',
   },
   transfer_failed: {
     labelAr: 'فشل نقل الملف', fault: true, retryable: true,
@@ -3160,6 +3719,18 @@ const DIAGNOSTICS = {
     labelAr: 'حد الطلبات المؤقت', fault: false, retryable: true,
     suggestionAr: 'طلبات كتير في وقت قصير. استنى دقيقة وجرّب تاني.',
   },
+  not_found: {
+    labelAr: 'المسار غير موجود', fault: false, retryable: false,
+    suggestionAr: 'المسار ده مش موجود في Vidoza. تأكد من الرابط أو ارجع للصفحة الرئيسية.',
+  },
+  method_not_allowed: {
+    labelAr: 'طريقة طلب غير مسموحة', fault: false, retryable: false,
+    suggestionAr: 'الطلب اتبعت بطريقة مش مسموحة للمسار ده. حدّث الصفحة وجرّب من الواجهة.',
+  },
+  configuration_error: {
+    labelAr: 'إعدادات الخادم غير مكتملة', fault: false, retryable: false,
+    suggestionAr: 'خدمة الموقع مش مهيأة دلوقتي من جهة الخادم. جرّب تطبيق Vidoza، والموقع هيرجع أول ما الإعداد يكتمل.',
+  },
   other: {
     labelAr: 'سبب آخر', fault: true, retryable: true,
     suggestionAr: 'جرّب مرة تانية بعد شوية، ولو اتكررت جرّب رابط تاني أو استخدم التطبيق.',
@@ -3173,7 +3744,7 @@ const LEGACY_FAILURE_CODES = {
   unavailable: 'content_private',
   no_media: 'try_another_link',
   too_large: 'storage',
-  network: 'timeout',
+  network: 'connection',
 }
 const FAILURE_LABELS = {
   ...Object.fromEntries(Object.entries(DIAGNOSTICS).map(([k, v]) => [k, v.labelAr])),
@@ -3199,15 +3770,25 @@ function diagnoseError(e, kind) {
   const status = e && e.status
   if (!code) {
     if (status === 429) code = 'rate_limit'
+    else if (status === 404) code = 'not_found'
+    else if (status === 405 || /طريقة الطلب/.test(msg)) code = 'method_not_allowed'
+    else if (/مش مهيأة|مش مربوط|إعدادات البيئة متعارضة/.test(msg)) code = 'configuration_error'
     else if (status === 413 || /500MB|أكبر من الحد/.test(msg)) code = 'storage'
-    else if (/مش رابط.*صالح|مش صالح أو مش من منصة|المنصة دي مش مدعومة|المنصة مش معروفة|مش من شبكة وسائط/.test(msg)) code = 'invalid_link'
-    else if (/انتهت صلاحيته|مش مصرح/.test(msg)) code = 'platform_refused'
-    else if (/تسجيل دخول|حاجبة|حجب|محظور|login|blocked/i.test(msg)) code = 'authentication_required'
+    // Malformed request is a client link problem, never a platform
+    // fault (400 used to fall through to other).
+    else if (status === 400 ||
+        /مش رابط.*صالح|مش صالح أو مش من منصة|المنصة مش معروفة|مش من شبكة وسائط|بيانات الطلب/.test(msg)) code = 'invalid_link'
+    else if (/جغرافي|مقيّد.*(منطق|بلد)|غير متاح في (بلد|منطق)|region|geo|cross_border/i.test(msg)) code = 'region_restricted'
+    else if (/غير مدعوم|مش مدعوم|نوع محتوى.*مدعوم|unsupported/i.test(msg)) code = 'unsupported_content'
+    else if (/انتهت صلاحي|expired/i.test(msg)) code = 'content_deleted'
+    else if (/مش مصرح/.test(msg)) code = 'platform_refused'
+    else if (/تسجيل دخول|حاجب|حجب|محظور|login|blocked|auth/i.test(msg)) code = 'authentication_required'
     else if (/ملقيتش وسائط|مفيش وسائط|وسائط قابلة/.test(msg)) code = 'try_another_link'
     else if (/اتحذف|محذوف|انتهى|منتهي/.test(msg) && !/خاص/.test(msg)) code = 'content_deleted'
     else if (/خاص|غير متاح علنًا|مش متاح علنًا|جروب مغلق/.test(msg)) code = 'content_private'
     else if (/تعذر استخراج/.test(msg)) code = 'extraction_failed'
-    else if (/مهلة|timeout|تعذر الاتصال|شبكة/i.test(msg)) code = 'timeout'
+    else if (/مهلة|timeout|اتأخر/i.test(msg)) code = 'timeout'
+    else if (/تعذر الاتصال|مشكلة اتصال|شبكة|connection|network|dns/i.test(msg)) code = 'connection'
     else if (/تعذر تحميل الملف|نقل|مش ملف وسائط/.test(msg)) code = 'transfer_failed'
     else if (kind === 'download') code = 'transfer_failed'
     else code = 'other'
@@ -3229,9 +3810,13 @@ function deriveHealthState(h) {
   const total = (h.successCount || 0) + (h.failureCount || 0)
   if (!total && !h.lastEventAt) return 'unknown'
   const streak = h.faultStreak || 0
-  if (streak >= HEALTH_UNAVAILABLE_STREAK) {
-    return h.lastErrorCode === 'authentication_required'
-      ? 'authentication_required' : 'unavailable'
+  if (streak >= HEALTH_UNAVAILABLE_STREAK) return 'unavailable'
+  // Repeated auth/blocked outcomes: their own state, never degraded
+  // or unavailable (auth is not an engine fault). Legacy rows that
+  // counted auth in the fault streak keep surfacing the same state.
+  if ((h.authStreak || 0) >= 2 ||
+      (streak >= 2 && DIAGNOSTICS[h.lastErrorCode]?.auth)) {
+    return 'authentication_required'
   }
   // unsupportedStreak resets on success/other outcomes by construction.
   if ((h.unsupportedStreak || 0) >= HEALTH_UNSUPPORTED_STREAK) {
@@ -3239,10 +3824,6 @@ function deriveHealthState(h) {
   }
   if (streak >= 1) {
     // One or two platform faults in a row: degraded, never unavailable.
-    // A fresh auth wall is surfaced as such once it repeats.
-    if (streak >= 2 && h.lastErrorCode === 'authentication_required') {
-      return 'authentication_required'
-    }
     return 'degraded'
   }
   // Recent success wins over lifetime counters: old failures
@@ -3261,6 +3842,178 @@ function deriveHealthState(h) {
     }
   }
   return 'operational'
+}
+
+// ------------------------------------------- Phase 05 Early Warning
+// Extraction-engine early warning: a PURE evaluation over aggregate
+// counters only (platform/source, streaks, recent sample/failure
+// counts, diagnostic-code counts, last success/failure times). It
+// never sees or returns a URL or any visitor/personal data, creates
+// no new alert rows and no duplicate system: readAlertCenter exposes
+// its non-empty results additively as `earlyWarnings` in the existing
+// admin alerts payload. Existing health states (deriveHealthState)
+// and the consecutive-failure alerts keep their exact behaviour.
+//
+// Thresholds (earlier than the default 5-failure alert):
+//   * sustained fault streak: 2 in a row -> watch, >=3 -> warning;
+//   * recent failure rate: >=10 recent samples AND >=3 recent
+//     platform-fault failures AND rate >=50% -> warning
+//     (rate >=35% -> watch);
+//   * timeout/connection repetition in the recent window:
+//     >=3 -> watch, >=5 -> warning (catches flapping engines whose
+//     streak keeps resetting on interleaved successes).
+// False-positive guards: content-specific failures never count (the
+// caller counts only DIAGNOSTICS fault codes as fault failures), a
+// single failure is never a warning, small samples never trigger the
+// rate signal, stale failures (older than the window) are ignored,
+// and a recovery (last success after last failure, streak reset)
+// suppresses streak/rate signals — only heavy timeout/connection
+// repetition (>=5) still surfaces, downgraded to watch.
+const EARLY_WARNING_THRESHOLDS = {
+  windowMs: 24 * 3600000,
+  streakWatch: 2,
+  streakWarning: 3,
+  rateMinSamples: 10,
+  rateMinFaultFailures: 3,
+  rateWatchPercent: 35,
+  rateWarningPercent: 50,
+  timeoutConnectionWatch: 3,
+  timeoutConnectionWarning: 5,
+}
+
+function evaluateEarlyWarning(input, now = Date.now()) {
+  const h = input || {}
+  const t = EARLY_WARNING_THRESHOLDS
+  const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0
+    ? Number(v) : 0)
+  const faultStreak = num(h.faultStreak)
+  const recentSamples = num(h.recentSamples)
+  const recentFailures = num(h.recentFailures)
+  const recentFaultFailures = num(h.recentFaultFailures)
+  const recentTimeoutConnection = num(h.recentTimeoutConnectionFailures)
+  const lastSuccessAt = num(h.lastSuccessAt) || null
+  const lastFailureAt = num(h.lastFailureAt) || null
+  const failureRatePercent = recentSamples > 0
+    ? Math.round((recentFailures / recentSamples) * 100) : null
+  const recovered = Boolean(lastSuccessAt && lastFailureAt &&
+    lastSuccessAt > lastFailureAt && faultStreak === 0)
+  const metrics = {
+    faultStreak, recentSamples, recentFailures, recentFaultFailures,
+    recentTimeoutConnectionFailures: recentTimeoutConnection,
+    failureRatePercent, lastSuccessAt, lastFailureAt,
+  }
+  const none = { level: 'none', signals: [], reasonsAr: [], recovered, metrics }
+  // Stale or absent failure data is not an early warning.
+  if (!lastFailureAt || now - lastFailureAt > t.windowMs) return none
+  // Nothing fault-shaped at all (e.g. only private/deleted links).
+  if (faultStreak === 0 && recentFaultFailures === 0 &&
+      recentTimeoutConnection === 0) return none
+
+  const signals = []
+  const reasonsAr = []
+  let level = 'none'
+  const raise = (next, signal, reasonAr) => {
+    signals.push(signal)
+    reasonsAr.push(reasonAr)
+    if (next === 'warning' || level === 'none') level = next
+  }
+
+  if (!recovered && faultStreak >= t.streakWatch) {
+    raise(faultStreak >= t.streakWarning ? 'warning' : 'watch',
+      'sustained_fault_streak',
+      `فشل محرك متتالي ${faultStreak} مرة من غير نجاح بينهم.`)
+  }
+  if (!recovered && recentSamples >= t.rateMinSamples &&
+      recentFaultFailures >= t.rateMinFaultFailures &&
+      failureRatePercent != null &&
+      failureRatePercent >= t.rateWatchPercent) {
+    raise(failureRatePercent >= t.rateWarningPercent ? 'warning' : 'watch',
+      'high_recent_failure_rate',
+      `نسبة فشل حديثة ${failureRatePercent}٪ من ${recentSamples} محاولة، منها ${recentFaultFailures} فشل محرك.`)
+  }
+  if (recentTimeoutConnection >= t.timeoutConnectionWatch) {
+    // After a recovery only heavy repetition still surfaces, as watch.
+    if (!recovered || recentTimeoutConnection >= t.timeoutConnectionWarning) {
+      raise(!recovered &&
+          recentTimeoutConnection >= t.timeoutConnectionWarning
+          ? 'warning' : 'watch',
+        'timeout_connection_repetition',
+        `مهلة/اتصال اتكررت ${recentTimeoutConnection} مرة في آخر 24 ساعة.`)
+    }
+  }
+  return { level, signals, reasonsAr, recovered, metrics }
+}
+
+/** Aggregate early warnings per platform+source from existing tables
+ *  only: platform_status streaks/times, diagnostic_logs fault-code
+ *  counts (last 24h) and stats_daily sample/failure counts (today +
+ *  yesterday, Cairo days). Read-only; no URLs or visitor data exist
+ *  in these tables. Returns only watch/warning entries. */
+async function readEarlyWarnings(db, now = Date.now()) {
+  const since = now - EARLY_WARNING_THRESHOLDS.windowMs
+  const { results: statusRows } = await db.prepare(
+    'SELECT platform, source, last_success_at, last_failure_at,' +
+    ' fault_streak, last_error_code FROM platform_status').all()
+  const { results: diagRows } = await db.prepare(
+    'SELECT platform, source, code, COUNT(*) AS n FROM diagnostic_logs' +
+    ' WHERE at >= ? GROUP BY platform, source, code').bind(since).all()
+  const { results: dailyRows } = await db.prepare(
+    'SELECT platform, source, SUM(analyses + downloads) AS samples,' +
+    ' SUM(analyse_fail + download_fail) AS failures FROM stats_daily' +
+    ' WHERE day >= ? GROUP BY platform, source')
+    .bind(cairoDay(since)).all()
+
+  const key = (platform, source) =>
+    platform + '|' + (source === 'app' ? 'app' : 'web')
+  const diag = new Map()
+  for (const r of diagRows || []) {
+    const k = key(r.platform, r.source)
+    const entry = diag.get(k) || { fault: 0, timeoutConnection: 0 }
+    const code = normaliseDiagCode(r.code)
+    if (DIAGNOSTICS[code]?.fault) entry.fault += Number(r.n) || 0
+    if (code === 'timeout' || code === 'connection') {
+      entry.timeoutConnection += Number(r.n) || 0
+    }
+    diag.set(k, entry)
+  }
+  const daily = new Map()
+  for (const r of dailyRows || []) {
+    daily.set(key(r.platform, r.source), {
+      samples: Number(r.samples) || 0,
+      failures: Number(r.failures) || 0,
+    })
+  }
+
+  const warnings = []
+  for (const r of statusRows || []) {
+    if (!STATS_PLATFORMS.includes(r.platform)) continue
+    const source = r.source === 'app' ? 'app' : 'web'
+    const d = diag.get(key(r.platform, source)) ||
+      { fault: 0, timeoutConnection: 0 }
+    const day = daily.get(key(r.platform, source)) ||
+      { samples: 0, failures: 0 }
+    const result = evaluateEarlyWarning({
+      faultStreak: r.fault_streak || 0,
+      lastErrorCode: r.last_error_code || null,
+      lastSuccessAt: r.last_success_at || null,
+      lastFailureAt: r.last_failure_at || null,
+      recentSamples: day.samples,
+      recentFailures: day.failures,
+      recentFaultFailures: d.fault,
+      recentTimeoutConnectionFailures: d.timeoutConnection,
+    }, now)
+    if (result.level === 'none') continue
+    warnings.push({
+      platform: r.platform,
+      platformAr: PLATFORM_LABELS_AR[r.platform] || r.platform,
+      source,
+      sourceAr: source === 'app' ? 'التطبيق' : 'الموقع',
+      ...result,
+    })
+  }
+  warnings.sort((a, b) =>
+    (a.level === b.level ? 0 : a.level === 'warning' ? -1 : 1))
+  return warnings
 }
 
 function cairoDay(ts) {
@@ -3322,10 +4075,11 @@ function recordStat(env, ctx, platform, kind, ok, category, source = 'web', opts
         'SELECT last_success_at, last_failure_at, consecutive_failures,' +
         ' health_state, health_since, latency_sum_ms, latency_count,' +
         ' success_count, failure_count, fault_streak, unsupported_streak,' +
-        ' last_error_code' +
+        ' auth_streak, last_error_code' +
         ' FROM platform_status WHERE platform = ? AND source = ?')
         .bind(platform, source).first()
       const isFault = !ok && DIAGNOSTICS[code].fault
+      const isAuth = !ok && !!DIAGNOSTICS[code].auth
       const isUnsupported = !ok &&
         (code === 'unsupported_content' || code === 'try_another_link')
       const next = {
@@ -3354,11 +4108,20 @@ function recordStat(env, ctx, platform, kind, ok, category, source = 'web', opts
               ? (prev?.unsupported_streak || 0) + 1 : 1)
           : 0
       next.unsupportedStreak = unsupportedStreak
+      // Auth streak: grows only on auth/blocked outcomes, resets on
+      // success or any other outcome (mirrors unsupportedStreak).
+      const authStreak = ok ? 0
+        : isAuth
+          ? (DIAGNOSTICS[prev?.last_error_code]?.auth &&
+             (prev?.last_failure_at || 0) > (prev?.last_success_at || 0)
+              ? (prev?.auth_streak || 0) + 1 : 1)
+          : 0
+      next.authStreak = authStreak
       const avgLatencyMs = next.latencyCount
         ? Math.round(next.latencySum / next.latencyCount) : null
       const state = deriveHealthState({
         successCount: next.successCount, failureCount: next.failureCount,
-        faultStreak: next.faultStreak, unsupportedStreak,
+        faultStreak: next.faultStreak, unsupportedStreak, authStreak,
         lastErrorCode: next.lastErrorCode, avgLatencyMs,
         lastSuccessAt: next.lastSuccessAt, lastFailureAt: next.lastFailureAt,
         lastEventAt: now,
@@ -3370,8 +4133,8 @@ function recordStat(env, ctx, platform, kind, ok, category, source = 'web', opts
         ' last_failure_at, last_failure_reason, last_event_at,' +
         ' consecutive_failures, health_state, health_since, last_latency_ms,' +
         ' latency_sum_ms, latency_count, success_count, failure_count,' +
-        ' fault_streak, unsupported_streak, last_error_code)' +
-        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+        ' fault_streak, unsupported_streak, auth_streak, last_error_code)' +
+        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
         'ON CONFLICT(platform, source) DO UPDATE SET' +
         ' last_success_at = excluded.last_success_at,' +
         ' last_failure_at = excluded.last_failure_at,' +
@@ -3387,11 +4150,12 @@ function recordStat(env, ctx, platform, kind, ok, category, source = 'web', opts
         ' failure_count = excluded.failure_count,' +
         ' fault_streak = excluded.fault_streak,' +
         ' unsupported_streak = excluded.unsupported_streak,' +
+        ' auth_streak = excluded.auth_streak,' +
         ' last_error_code = excluded.last_error_code')
         .bind(platform, source, next.lastSuccessAt, next.lastFailureAt,
           ok ? null : code, now, next.consecutiveFailures, state, stateSince,
           latencyMs, next.latencySum, next.latencyCount, next.successCount,
-          next.failureCount, next.faultStreak, unsupportedStreak,
+          next.failureCount, next.faultStreak, unsupportedStreak, authStreak,
           next.lastErrorCode).run()
       if (state !== prevState) {
         await db.prepare(
@@ -3447,8 +4211,8 @@ async function readStats(db, days) {
     'SELECT platform, source, last_success_at, last_failure_at, last_failure_reason,' +
     ' last_event_at, consecutive_failures, health_state, health_since,' +
     ' last_latency_ms, latency_sum_ms, latency_count, success_count,' +
-    ' failure_count, fault_streak, unsupported_streak, last_error_code' +
-    ' FROM platform_status').all()
+    ' failure_count, fault_streak, unsupported_streak, auth_streak,' +
+    ' last_error_code FROM platform_status').all()
   // Phase 5A admin-only detail: recent state changes + diagnostic log
   // (fixed technical fields only, no visitor data).
   const { results: historyRows } = await db.prepare(
@@ -3544,7 +4308,7 @@ function healthStatusView(id, mine) {
     healthLabelAr: HEALTH_LABELS_AR.unknown, healthSince: null,
     lastSuccessAt: null, lastFailureAt: null, lastFailureReason: null,
     lastFailureReasonAr: null, lastErrorCode: null, lastEventAt: null,
-    consecutiveFailures: 0, faultStreak: 0, successCount: 0,
+    consecutiveFailures: 0, faultStreak: 0, authStreak: 0, successCount: 0,
     failureCount: 0, successRate: null, lastLatencyMs: null,
     avgLatencyMs: null,
   }
@@ -3564,13 +4328,14 @@ function healthStatusView(id, mine) {
   const faultStreak = mine.reduce((n, r) => n + (r.fault_streak || 0), 0)
   const unsupportedStreak = mine.reduce(
     (n, r) => n + (r.unsupported_streak || 0), 0)
+  const authStreak = mine.reduce((n, r) => n + (r.auth_streak || 0), 0)
   const lastErrorCode = failRow
     ? normaliseDiagCode(failRow.last_error_code || failRow.last_failure_reason)
     : null
   let healthState
   if (successCount + failureCount > 0) {
     healthState = deriveHealthState({
-      successCount, failureCount, faultStreak, unsupportedStreak,
+      successCount, failureCount, faultStreak, unsupportedStreak, authStreak,
       lastErrorCode, avgLatencyMs, lastSuccessAt, lastFailureAt, lastEventAt,
     })
   } else {
@@ -3590,7 +4355,7 @@ function healthStatusView(id, mine) {
     lastFailureReasonAr: failRow
       ? (FAILURE_LABELS[failRow.last_failure_reason] || null) : null,
     lastErrorCode,
-    lastEventAt, consecutiveFailures, faultStreak,
+    lastEventAt, consecutiveFailures, faultStreak, authStreak,
     successCount, failureCount,
     successRate: successCount + failureCount > 0
       ? Math.round((successCount / (successCount + failureCount)) * 100) : null,
@@ -3619,7 +4384,7 @@ async function readPublicPlatformStatus(db) {
     ' last_failure_reason, last_event_at, consecutive_failures,' +
     ' health_state, health_since, last_latency_ms, latency_sum_ms,' +
     ' latency_count, success_count, failure_count, fault_streak,' +
-    ' unsupported_streak, last_error_code FROM platform_status').all()
+    ' unsupported_streak, auth_streak, last_error_code FROM platform_status').all()
   const view = (want) => STATS_PLATFORMS.map((id) => {
     const mine = (results || []).filter((x) => x.platform === id &&
       (x.source === 'app' ? 'app' : 'web') === want)
@@ -3673,48 +4438,48 @@ const SEO_KEY = 'seo'
 // reset target). Keep in sync with index.html / public/*.html heads.
 const SEO_DEFAULTS = {
   "home": {
-    "title": "Vidoza - Online Video Downloader for 8 Platforms",
-    "description": "Vidoza is a free online video downloader for 8 platforms: Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube and Snapchat. Paste a public link, pick the real quality, download video or audio. تنزيل الفيديو والصوت من 8 منصات بجودات حقيقية ومن غير تسجيل دخول."
+    "title": "Vidoza | تنزيل فيديو وصوت من 8 منصات — Online Video Downloader",
+    "description": "نزّل فيديو وصور وصوت MP3 من إنستجرام وفيسبوك وإكس وتيك توك ويوتيوب وسناب شات وبينترست وثريدز بجودات حقيقية، مجانًا ومن غير تسجيل دخول. Vidoza: free online video & MP3 downloader for 8 platforms, no sign-in."
   },
   "instagram": {
-    "title": "تنزيل فيديو وريلز إنستجرام - Vidoza | Instagram Video Downloader",
-    "description": "Download public Instagram reels, posts and photos in their real qualities with Vidoza. نزّل ريلز ومنشورات وصور إنستجرام العامة بجوداتها الحقيقية، فيديو أو صوت أو الاثنين، من غير تسجيل دخول."
+    "title": "تنزيل فيديو وريلز إنستجرام مجانًا - Vidoza | Instagram Downloader",
+    "description": "نزّل ريلز ومنشورات وصور وكاروسيل إنستجرام العامة بجوداتها الحقيقية مع Vidoza — فيديو أو صوت MP3 أو الاثنين، مجانًا ومن غير تسجيل دخول. Download public Instagram reels, posts and photos in real quality."
   },
   "facebook": {
-    "title": "تنزيل فيديو وريلز فيسبوك - Vidoza | Facebook Video Downloader",
-    "description": "Download public Facebook videos and reels, including share links, with Vidoza. نزّل فيديو وريلز فيسبوك العامة وروابط المشاركة بجودات حقيقية وصوت كامل، من غير تسجيل دخول."
+    "title": "تنزيل فيديو وريلز فيسبوك مجانًا - Vidoza | Facebook Downloader",
+    "description": "نزّل فيديو وريلز فيسبوك العامة وروابط المشاركة بجودات حقيقية وصوت كامل مع Vidoza، مجانًا ومن غير تسجيل دخول. Download public Facebook videos and reels, including share links."
   },
   "x": {
-    "title": "تنزيل فيديو وصور إكس (تويتر) - Vidoza | X (Twitter) Video Downloader",
-    "description": "Download public X (Twitter) videos and photos in all available qualities with Vidoza. نزّل فيديو وصور إكس العامة بكل الجودات المتاحة، فيديو أو صوت، من غير تسجيل دخول."
+    "title": "تنزيل فيديو وصور إكس (تويتر) - Vidoza | X Video Downloader",
+    "description": "نزّل فيديو وصور إكس (تويتر) العامة بكل الجودات المتاحة مع Vidoza — فيديو بصوته أو صوت فقط أو صور أصلية، من غير تسجيل دخول. Download public X (Twitter) videos and photos."
   },
   "pinterest": {
     "title": "تنزيل صور وفيديو بينترست - Vidoza | Pinterest Downloader",
-    "description": "Download public Pinterest pins, original images and videos with Vidoza. نزّل صور بينترست الأصلية وفيديوهات البنز العامة بأعلى جودة متاحة، من غير تسجيل دخول."
+    "description": "نزّل صور بينترست الأصلية وفيديوهات البنز العامة بأعلى جودة متاحة مع Vidoza، من غير تسجيل دخول. Download public Pinterest pins, original images and videos."
   },
   "threads": {
-    "title": "تنزيل فيديو وصور ثريدز - Vidoza | Threads Video Downloader",
-    "description": "Download public Threads videos and photos, including share links, with Vidoza. نزّل فيديو وصور منشورات ثريدز العامة وروابط المشاركة بترتيبها الأصلي، من غير تسجيل دخول."
+    "title": "تنزيل فيديو وصور ثريدز - Vidoza | Threads Downloader",
+    "description": "نزّل فيديو وصور منشورات ثريدز العامة وروابط المشاركة بترتيبها الأصلي مع Vidoza، من غير تسجيل دخول. Download public Threads videos and photos, including share links."
   },
   "tiktok": {
-    "title": "تنزيل فيديو تيك توك - Vidoza | TikTok Video Downloader",
-    "description": "Download public TikTok videos and photo slideshows with sound using Vidoza. نزّل فيديو تيك توك العام والسلايدشو بصوته وبجودته المتاحة، من غير تسجيل دخول."
+    "title": "تنزيل فيديو تيك توك مجانًا - Vidoza | TikTok Downloader",
+    "description": "نزّل فيديو تيك توك العام بصوته ومنشورات الصور (سلايدشو) بترتيبها مع Vidoza، مجانًا ومن غير تسجيل دخول. Download public TikTok videos and photo slideshows with sound."
   },
   "youtube": {
-    "title": "تنزيل فيديو وShorts يوتيوب - Vidoza | YouTube Video Downloader",
-    "description": "Download public YouTube videos and Shorts in real qualities, video or audio, with Vidoza. نزّل فيديو وShorts يوتيوب العام بجوداته الحقيقية، فيديو أو صوت، من غير تسجيل دخول."
+    "title": "تنزيل فيديو وShorts يوتيوب - Vidoza | YouTube Downloader",
+    "description": "نزّل فيديو وShorts يوتيوب العام بجوداته الحقيقية مع Vidoza — فيديو أو صوت MP3 أو الاثنين، من غير تسجيل دخول. Download public YouTube videos and Shorts in real quality."
   },
   "snapchat": {
-    "title": "تنزيل Spotlight وسناب شات العام - Vidoza | Snapchat Downloader",
-    "description": "Download public Snapchat Spotlight and public profile videos with Vidoza. نزّل فيديوهات Spotlight والبروفايلات العامة في سناب شات بجودتها المتاحة، من غير تسجيل دخول."
+    "title": "تنزيل فيديو سناب شات وSpotlight - Vidoza | Snapchat Downloader",
+    "description": "نزّل فيديوهات Spotlight والبروفايلات العامة في سناب شات بجودتها المتاحة مع Vidoza، من غير تسجيل دخول. Download public Snapchat Spotlight and profile videos."
   },
   "privacy": {
-    "title": "سياسة الخصوصية - Vidoza",
-    "description": "سياسة خصوصية Vidoza: السجل مؤقت ويتم حذفه تلقائيًا، ولا يوجد تخزين دائم لروابطك أو ملفاتك."
+    "title": "سياسة الخصوصية - Vidoza | Privacy Policy",
+    "description": "سياسة خصوصية Vidoza: السجل مؤقت ويتم حذفه تلقائيًا، ولا يوجد تخزين دائم لروابطك أو ملفاتك. Vidoza privacy: temporary history, no permanent storage of your links or files."
   },
   "terms": {
-    "title": "شروط الاستخدام - Vidoza",
-    "description": "شروط استخدام Vidoza: نزّل المحتوى العام الذي لك حق تنزيله، واحترم حقوق أصحابه."
+    "title": "شروط الاستخدام - Vidoza | Terms of Use",
+    "description": "شروط استخدام Vidoza: نزّل المحتوى العام الذي لك حق تنزيله، واحترم حقوق أصحابه. Vidoza terms: public content only, respect the owners’ rights."
   }
 }
 
@@ -4196,7 +4961,12 @@ async function readAlertCenter(db) {
   }
 
   items.sort((x, y) => (y.at || 0) - (x.at || 0))
+  // Phase 05: additive early warnings (aggregate only). A failure
+  // here must never break the existing alerts center.
+  let earlyWarnings = []
+  try { earlyWarnings = await readEarlyWarnings(db) } catch { /* keep [] */ }
   return {
+    earlyWarnings,
     threshold: base.threshold,
     activeCount: base.activeCount,
     unreadCount: items.filter((i) => !i.read).length,
@@ -4599,6 +5369,14 @@ function adminJson(request, status, obj, extraHeaders = {}) {
 async function handleAdmin(request, env, pathname, ctx) {
   const db = dbOf(env)
   const ip = clientIp(request)
+  // Preview/Production isolation guard (see environmentGuard): admin
+  // mutations refuse to run when the declared environment conflicts
+  // with the deployment. Logout is exempt — closing a session must
+  // always work. Public reads never reach this branch as POSTs.
+  if (request.method === 'POST' && pathname.startsWith('/api/admin/') &&
+      pathname !== '/api/admin/logout') {
+    assertEnvironmentGuard(env)
+  }
 
   if (pathname === '/api/content') {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -4649,6 +5427,7 @@ async function handleAdmin(request, env, pathname, ctx) {
       'Cache-Control':
         'public, max-age=60, s-maxage=300, stale-while-revalidate=86400',
       ETag: etag,
+         'X-Request-Id': newRequestId(),
     }
     if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
     if (request.headers.get('If-None-Match') === etag) {
@@ -4667,6 +5446,7 @@ async function handleAdmin(request, env, pathname, ctx) {
     const headers = {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'public, max-age=60, s-maxage=60',
+         'X-Request-Id': newRequestId(),
     }
     if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
     return new Response(request.method === 'HEAD' ? null : JSON.stringify(ann),
@@ -4686,6 +5466,7 @@ async function handleAdmin(request, env, pathname, ctx) {
     const headers = {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'public, max-age=60, s-maxage=60',
+         'X-Request-Id': newRequestId(),
     }
     if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
     return new Response(request.method === 'HEAD' ? null : JSON.stringify(body),
@@ -4722,6 +5503,7 @@ async function handleAdmin(request, env, pathname, ctx) {
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
+        'X-Request-Id': newRequestId(),
       },
     })
   }
@@ -4732,18 +5514,19 @@ async function handleAdmin(request, env, pathname, ctx) {
     await durableRateLimit(env, ip, 'crash-report')
     const report = validateCrashReport(await readJsonBody(request, 8192))
     if (!report) throw err(400, 'بيانات تقرير العطل مش سليمة.')
-    if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه.')
+    if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه.', null, 'configuration_error', false)
     await storeCrashReport(db, report)
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
+        'X-Request-Id': newRequestId(),
       },
     })
   }
 
-  if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه. الموقع شغال بالنصوص الافتراضية.')
+  if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه. الموقع شغال بالنصوص الافتراضية.', null, 'configuration_error', false)
 
   if (pathname === '/api/admin/state') {
     if (request.method !== 'GET') throw err(405, 'طريقة الطلب مش صحيحة.')
@@ -4763,9 +5546,8 @@ async function handleAdmin(request, env, pathname, ctx) {
     if (await getAuth(db)) throw err(409, 'كلمة السر متعينة أصلًا. سجل دخول بيها.')
     const body = await readJsonBody(request, 16 * 1024)
     const password = typeof body?.password === 'string' ? body.password : ''
-    if (password.length < 8 || password.length > 200) {
-      throw err(400, 'كلمة السر لازم تكون 8 حروف على الأقل.')
-    }
+    const policyError = passwordPolicyError(password)
+    if (policyError) throw err(400, policyError)
     const salt = randomHex(16)
     const auth = {
       salt,
@@ -4778,6 +5560,7 @@ async function handleAdmin(request, env, pathname, ctx) {
     await recordAdminChange(db, 'أمان الحساب', 'setup',
       'اتعينت كلمة سر الأدمن لأول مرة.')
     const { sid, cookie } = await createSession(db, auth)
+    await pruneSessions(db, sid)
     return adminJson(request, 200,
       { ok: true, csrf: await csrfToken(auth, sid) }, { 'Set-Cookie': cookie })
   }
@@ -4816,10 +5599,18 @@ async function handleAdmin(request, env, pathname, ctx) {
         auth.iterations = PBKDF2_ITERATIONS
         auth.hashUpgradedAt = Date.now()
       }
+    } catch (e) {
+      // Keep the old hash; retry on next login. Log the error name only
+      // (never the password/hash) so a silent repeat is diagnosable —
+      // the Workers 100k cap hid here until 2026-12-18.
+      console.error('pbkdf2 upgrade failed:', e && e.name)
+    }
+    try {
       auth.lastLoginAt = Date.now()
       await storePut(db, 'auth', JSON.stringify(auth))
-    } catch { /* keep the old hash; retry on next login */ }
+    } catch { /* login itself already succeeded */ }
     const { sid, cookie } = await createSession(db, auth)
+    await pruneSessions(db, sid)
     return adminJson(request, 200,
       { ok: true, csrf: await csrfToken(auth, sid) }, { 'Set-Cookie': cookie })
   }
@@ -4827,9 +5618,19 @@ async function handleAdmin(request, env, pathname, ctx) {
   if (pathname === '/api/admin/logout') {
     if (request.method !== 'POST') throw err(405, 'طريقة الطلب مش صحيحة.')
     const session = await requireSession(request, db)
-    if (session) await storeDelete(db, 'session:' + session.sid)
-    return adminJson(request, 200, { ok: true },
+    if (session) {
+      const expected = await csrfToken(session.auth, session.sid)
+      if (!timingSafeEqual(request.headers.get('x-csrf-token') || '', expected)) {
+        throw err(403, 'رمز الحماية مش صالح. حدّث الصفحة وجرّب تاني.')
+      }
+      await storeDelete(db, 'session:' + session.sid)
+    }
+    const res = adminJson(request, 200, { ok: true },
       { 'Set-Cookie': sessionCookie('', 0) })
+    // Also clear the legacy cookie name so no stale credential lingers.
+    res.headers.append('Set-Cookie',
+      `${LEGACY_ADMIN_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`)
+    return res
   }
 
   if (pathname === '/api/admin/content' && request.method === 'GET') {
@@ -4883,6 +5684,7 @@ async function handleAdmin(request, env, pathname, ctx) {
     if (!session) throw err(401, 'لازم تسجل دخول الأول.')
     return adminJson(request, 200, {
       announcement: await readAppAnnouncement(db),
+      pushConfigured: parseServiceAccount(env?.FCM_SERVICE_ACCOUNT_JSON) !== null,
       csrf: await csrfToken(session.auth, session.sid),
     })
   }
@@ -4919,13 +5721,18 @@ async function handleAdmin(request, env, pathname, ctx) {
       updatedAt: send || !prev?.updatedAt ? Date.now() : Number(prev.updatedAt),
     }
     await storePut(db, APP_ANN_KEY, JSON.stringify(ann))
+    // Instant push (FCM topic) when the owner secret is configured;
+    // a push failure never undoes the saved announcement.
+    const push = send && ann.enabled
+      ? await sendFcmAnnouncement(ann, env)
+      : { configured: parseServiceAccount(env?.FCM_SERVICE_ACCOUNT_JSON) !== null, ok: false }
     await recordAdminChange(db, 'إشعار التطبيق', send ? 'send' : 'toggle',
       send
         ? 'اتبعت إشعار جديد للتطبيق: «' + ann.title.slice(0, 80) + '».'
         : (ann.enabled
           ? 'اتفعّل إشعار التطبيق: «' + ann.title.slice(0, 80) + '».'
           : 'اتوقف إشعار التطبيق.'))
-    return adminJson(request, 200, { ok: true, announcement: ann })
+    return adminJson(request, 200, { ok: true, announcement: ann, push })
   }
 
   if (pathname === '/api/admin/stats') {
@@ -4973,9 +5780,8 @@ async function handleAdmin(request, env, pathname, ctx) {
     const body = await readJsonBody(request, 16 * 1024)
     const current = typeof body?.currentPassword === 'string' ? body.currentPassword : ''
     const next = typeof body?.newPassword === 'string' ? body.newPassword : ''
-    if (next.length < 8 || next.length > 200) {
-      throw err(400, 'كلمة السر الجديدة لازم تكون 8 حروف على الأقل.')
-    }
+    const policyError = passwordPolicyError(next)
+    if (policyError) throw err(400, policyError)
     if (next === current) {
       throw err(400, 'كلمة السر الجديدة هي نفس الحالية. اختر واحدة مختلفة.')
     }
@@ -4991,13 +5797,23 @@ async function handleAdmin(request, env, pathname, ctx) {
     auth.hash = await pbkdf2Hex(next, salt, PBKDF2_ITERATIONS)
     auth.iterations = PBKDF2_ITERATIONS
     auth.passwordChangedAt = Date.now()
-    // sessionSecret is kept, so the current session (and its CSRF
-    // token) stays valid; every other session is revoked.
+    // Rotate sessionSecret too: a leaked auth row / old cookie can no
+    // longer forge sessions or CSRF tokens after a password change.
+    // The current session is re-issued under a fresh sid + secret and
+    // returned via Set-Cookie + csrf, so the owner stays logged in;
+    // every other session is revoked. (admin.js adopts data.csrf.)
+    auth.sessionSecret = randomHex(32)
+    auth.sessionSecretRotatedAt = Date.now()
     await storePut(db, 'auth', JSON.stringify(auth))
     const revoked = await revokeOtherSessions(db, session.sid)
+    await storeDelete(db, 'session:' + session.sid)
+    const fresh = await createSession(db, auth)
     await recordAdminChange(db, 'أمان الحساب', 'change-password',
       'اتغيرت كلمة سر الأدمن واتقفلت ' + revoked + ' جلسة تانية.')
-    return adminJson(request, 200, { ok: true, revokedSessions: revoked })
+    return adminJson(request, 200, {
+      ok: true, revokedSessions: revoked,
+      csrf: await csrfToken(auth, fresh.sid),
+    }, { 'Set-Cookie': fresh.cookie })
   }
 
   if (pathname === '/api/admin/security/sessions/close') {
@@ -5037,11 +5853,15 @@ async function handleAdmin(request, env, pathname, ctx) {
   }
 
   if (pathname === '/ads.txt') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      throw err(405, 'طريقة الطلب مش صحيحة.')
+    }
     const txt = db ? await storeGet(db, 'adsTxt') : null
     if (!txt) throw err(404, 'ads.txt مش منشور.')
-    return new Response(txt, { headers: {
+    return new Response(request.method === 'HEAD' ? null : txt, { headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600' } })
+      'Cache-Control': 'public, max-age=3600',
+      'X-Request-Id': newRequestId() } })
   }
 
   if (pathname === '/api/ads') {
@@ -5242,6 +6062,13 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
     return adminJson(request, 200, { ok: true, report })
   }
 
+  // A known path reached here only with a wrong method (the paired
+  // GET/POST and single-method branches above match on method):
+  // that is 405 method_not_allowed, not 404. Truly unknown paths
+  // stay 404 not_found. Both are retryable=false via the contract.
+  if (API_ALLOWED_METHODS[pathname]) {
+    throw err(405, 'طريقة الطلب مش صحيحة.')
+  }
   throw err(404, 'المسار ده مش موجود.')
 }
 
@@ -5249,6 +6076,39 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
  *  static pages are handled here too (see phase 2 section below). */
 export async function handlePage(request, env) {
   const { pathname } = new URL(request.url)
+  // Deleted page guard: «ما الجديد» was removed at the owner's order,
+  // but stale edge caches kept serving the old indexable page
+  // (200/404 flapping). Answering 404 from the Worker — before the
+  // asset server is consulted, with no-store — makes the deletion
+  // stable on every edge regardless of cached assets.
+  if (pathname === '/whats-new' || pathname === '/whats-new/' ||
+      pathname === '/whats-new.html') {
+    const headers = {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, follow',
+    }
+    let body = null
+    if (request.method !== 'HEAD') {
+      try {
+        const res = env && env.ASSETS
+          ? await env.ASSETS.fetch(new Request(
+              new URL('/404.html', request.url).toString()))
+          : null
+        if (res && res.ok) body = await res.text()
+      } catch { /* inline fallback below */ }
+      if (!body) {
+        body = '<!doctype html><html lang="ar" dir="rtl"><head>' +
+          '<meta charset="UTF-8" /><meta name="robots" content="noindex, follow" />' +
+          '<title>الصفحة غير موجودة - Vidoza</title></head><body>' +
+          '<h1>404 — الصفحة غير موجودة</h1>' +
+          '<p>الرابط ده مش موجود في Vidoza.</p>' +
+          '<p><a href="/">العودة إلى الصفحة الرئيسية</a></p>' +
+          '</body></html>'
+      }
+    }
+    return new Response(body, { status: 404, headers })
+  }
   // Maintenance mode: public pages pause with a 503 page. /admin is
   // deliberately not in MAINTENANCE_PATHS, so the dashboard (and the
   // way to turn this off) always stays reachable.
@@ -5256,6 +6116,30 @@ export async function handlePage(request, env) {
       MAINTENANCE_PATHS.has(pathname)) {
     const maint = await readMaintenance(dbOf(env))
     if (maint.enabled) return maintenanceResponse(request, maint)
+  }
+  // Homepage ad state is injected into the HTML so React knows on
+  // first render whether each slot is on. Without this, an off slot
+  // reserved 280px while /api/ads loaded and then collapsed,
+  // shifting #platforms (desktop CLS 0.082). Only ready public
+  // slots are exposed, exactly as /api/ads returns them.
+  if ((pathname === '/' || pathname === '/index.html') &&
+      request.method === 'GET' && env && env.ASSETS) {
+    const res = await env.ASSETS.fetch(request)
+    if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
+      const ads = await readAds(dbOf(env))
+      const pub = Object.fromEntries(Object.entries(ads)
+        .filter(([, slot]) => adSlotReady(slot)))
+      const json = JSON.stringify(pub).replace(/</g, '\\u003c')
+      const html = (await res.text()).replace('</head>',
+        '<script type="application/json" id="vidoza-ads">' + json +
+        '</script></head>')
+      const headers = new Headers(res.headers)
+      headers.delete('content-length')
+      headers.delete('etag')
+      headers.set('Cache-Control', 'public, max-age=0, must-revalidate')
+      return new Response(html, { status: res.status, headers })
+    }
+    return res
   }
   // SEO overrides: only pages with a stored override are rewritten;
   // everything else falls through to the untouched static asset.
@@ -5291,20 +6175,127 @@ export async function handlePage(request, env) {
   return null
 }
 
+// Concurrent analyse coalescing: identical in-flight analyses (same
+// platform + exact URL) share one upstream extraction instead of
+// hammering the platform once per tab/device/retry. Per-isolate and
+// in-memory only; the entry is dropped the moment it settles, so
+// this is never a result cache. Each waiter keeps its own client
+// abort: the shared work is aborted only when its last waiter
+// leaves or the overall deadline hits.
+const analyseInflight = new Map()
+function runAnalyseCoalesced(platform, urlString, deadlineMs, clientSignal) {
+  const key = platform + '\n' + urlString
+  let entry = analyseInflight.get(key)
+  if (!entry) {
+    const controller = new AbortController()
+    const ctx = {
+      signal: controller.signal,
+      deadlineAt: Date.now() + deadlineMs,
+      lastNetworkError: null,
+      lastBlockedRedirect: false,
+    }
+    entry = { controller, ctx, waiters: 0, deadlineHit: false, promise: null }
+    const timer = setTimeout(() => {
+      entry.deadlineHit = true
+      controller.abort()
+    }, deadlineMs)
+    entry.promise = (async () => {
+      try {
+        const result = await EXTRACTORS[platform](urlString, ctx)
+        if (entry.deadlineHit) {
+          throw err(504,
+            'التحليل أخد وقت أطول من اللازم ومهلة الخادم انتهت. جرّب مرة تانية بعد شوية.',
+            null, 'timeout')
+        }
+        return result
+      } catch (e) {
+        if (entry.deadlineHit) {
+          throw err(504,
+            'التحليل أخد وقت أطول من اللازم ومهلة الخادم انتهت. جرّب مرة تانية بعد شوية.',
+            null, 'timeout')
+        }
+        throw e
+      } finally {
+        clearTimeout(timer)
+        if (analyseInflight.get(key) === entry) analyseInflight.delete(key)
+      }
+    })()
+    // Waiters race this promise; a waiter that already left must not
+    // turn the shared rejection into an unhandled rejection.
+    entry.promise.catch(() => {})
+    analyseInflight.set(key, entry)
+  }
+  entry.waiters++
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const leave = () => {
+      entry.waiters--
+      if (entry.waiters <= 0 && analyseInflight.get(key) === entry) {
+        analyseInflight.delete(key)
+        entry.controller.abort()
+      }
+    }
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      leave()
+      const e = err(499, 'اتلغى الطلب قبل ما التحليل يخلص.', null, 'timeout')
+      e.clientAborted = true
+      reject(e)
+    }
+    if (clientSignal) {
+      if (clientSignal.aborted) { onAbort(); return }
+      clientSignal.addEventListener('abort', onAbort, { once: true })
+    }
+    entry.promise.then(
+      (result) => {
+        if (settled) return
+        settled = true
+        if (clientSignal) clientSignal.removeEventListener('abort', onAbort)
+        entry.waiters--
+        // Deep-clone per waiter: signing mutates the result, and
+        // waiters must never share mutable state.
+        resolve(JSON.parse(JSON.stringify(result)))
+      },
+      (e) => {
+        if (settled) return
+        settled = true
+        if (clientSignal) clientSignal.removeEventListener('abort', onAbort)
+        entry.waiters--
+        reject(e)
+      })
+  })
+}
+
 export async function handleApi(request, env, ctx) {
   const { pathname } = new URL(request.url)
   if (pathname !== '/api/analyse' && pathname !== '/api/download' &&
       pathname !== '/api/latest-app' && pathname !== '/api/content' &&
       pathname !== '/api/app-announcement' && pathname !== '/api/app-stats' &&
       pathname !== '/api/crash-report' &&
-      pathname !== '/api/platform-status' &&
-      !pathname.startsWith('/api/admin/')) return null
+      pathname !== '/api/platform-status' && pathname !== '/api/ads' &&
+      pathname !== '/ads.txt' &&
+      !pathname.startsWith('/api/admin/')) {
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
+      const d = diagnoseError(
+        { status: 404, errorAr: 'المسار ده مش موجود.', diagCode: 'not_found' },
+        'analyse')
+      return jsonResponse(request, 404, errorContractBody(
+        404, 'المسار ده مش موجود.', {
+          errorCode: d.code, retryable: false,
+          diagnostic: { code: d.code, labelAr: d.labelAr,
+            suggestionAr: d.suggestionAr, retryable: d.retryable },
+        }))
+    }
+    return null
+  }
   try {
     const origin = corsOrigin(request)
     if (origin === '') throw err(403, 'الطلب ده مش مسموح من الموقع ده.')
     if (request.method === 'OPTIONS') {
       const headers = { 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Range, X-CSRF-Token', 'Access-Control-Max-Age': '86400' }
+        'Access-Control-Allow-Headers': 'Content-Type, Range, X-CSRF-Token', 'Access-Control-Max-Age': '86400',
+        'X-Request-Id': newRequestId() }
       if (origin) { headers['Access-Control-Allow-Origin'] = origin; headers['Vary'] = 'Origin' }
       return new Response(null, { status: 204, headers })
     }
@@ -5335,7 +6326,10 @@ export async function handleApi(request, env, ctx) {
       if (!platform) throw err(400, 'المنصة دي مش مدعومة.')
       const analyseStartedAt = Date.now()
       try {
-        const result = await EXTRACTORS[platform](url.toString())
+        const deadlineMs = envInt(env, 'VIDOZA_ANALYSE_DEADLINE_MS',
+          ANALYSE_DEADLINE_MS, 50, ANALYSE_DEADLINE_MS)
+        const result = await runAnalyseCoalesced(
+          platform, url.toString(), deadlineMs, request.signal)
         if (!result.items?.length) {
           throw err(422, 'ملقيتش وسائط قابلة للتحميل في الرابط ده.',
             null, 'try_another_link')
@@ -5349,10 +6343,14 @@ export async function handleApi(request, env, ctx) {
           { latencyMs: Date.now() - analyseStartedAt })
         return jsonResponse(request, 200, signed)
       } catch (e) {
-        recordStat(env, ctx, platform, 'analyse', false,
-          failureCategory(e, 'analyse'), 'web',
-          { latencyMs: Date.now() - analyseStartedAt,
-            httpStatus: e instanceof ApiError ? e.status : 500 })
+        // A client disconnect is not a platform outcome: never let
+        // it touch stats/health.
+        if (!(e && e.clientAborted)) {
+          recordStat(env, ctx, platform, 'analyse', false,
+            failureCategory(e, 'analyse'), 'web',
+            { latencyMs: Date.now() - analyseStartedAt,
+              httpStatus: e instanceof ApiError ? e.status : 500 })
+        }
         throw e
       }
     }
@@ -5400,23 +6398,46 @@ export async function handleApi(request, env, ctx) {
     const isMediaPath = pathname === '/api/analyse' || pathname === '/api/download'
     const kind = pathname === '/api/download' ? 'download' : 'analyse'
     if (e instanceof ApiError) {
-      const body = { errorAr: e.errorAr }
+      const retryAfter = e.headers && Number(e.headers['Retry-After'])
+      let body
       if (isMediaPath) {
         const d = diagnoseError(e, kind)
-        body.diagnostic = { code: d.code, labelAr: d.labelAr,
-          suggestionAr: d.suggestionAr, retryable: d.retryable }
+        body = errorContractBody(e.status, e.errorAr, {
+          errorCode: d.code,
+          retryable: e.retryable != null ? e.retryable : d.retryable,
+          retryAfterSeconds: Number.isFinite(retryAfter) ? retryAfter : undefined,
+          diagnostic: { code: d.code, labelAr: d.labelAr,
+            suggestionAr: d.suggestionAr, retryable: d.retryable },
+        })
+      } else {
+        // Preserve an explicit diagnostic code (configuration_error
+        // on admin/public paths) instead of flattening it to the
+        // HTTP-derived service_unavailable.
+        body = errorContractBody(e.status, e.errorAr, {
+          errorCode: e.diagCode || undefined,
+          retryable: e.retryable,
+          retryAfterSeconds: Number.isFinite(retryAfter) ? retryAfter : undefined,
+        })
       }
       const res = jsonResponse(request, e.status, body)
       if (e.headers) for (const [k, v] of Object.entries(e.headers)) res.headers.set(k, v)
+      if (e.status === 405 && API_ALLOWED_METHODS[pathname] &&
+          !res.headers.has('Allow')) {
+        res.headers.set('Allow',
+          [...API_ALLOWED_METHODS[pathname], 'OPTIONS'].join(', '))
+      }
       return res
     }
-    const body = { errorAr: 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.' }
+    const errorAr = 'حصلت مشكلة غير متوقعة في الخادم. جرّب مرة تانية.'
     if (isMediaPath) {
       const d = diagnoseError(null, kind)
-      body.diagnostic = { code: d.code, labelAr: d.labelAr,
-        suggestionAr: d.suggestionAr, retryable: d.retryable }
+      return jsonResponse(request, 500, errorContractBody(500, errorAr, {
+        errorCode: d.code, retryable: d.retryable,
+        diagnostic: { code: d.code, labelAr: d.labelAr,
+          suggestionAr: d.suggestionAr, retryable: d.retryable },
+      }))
     }
-    return jsonResponse(request, 500, body)
+    return jsonResponse(request, 500, errorContractBody(500, errorAr))
   }
 }
 
@@ -5440,7 +6461,10 @@ export const __alertsTest = {
 
 // Local admin-security test hooks (fake D1 only; no secrets).
 export const __adminSecurityTest = {
-  PBKDF2_ITERATIONS, LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_SECONDS,
+  PBKDF2_ITERATIONS, PBKDF2_MAX_PER_CALL, LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_SECONDS,
+  SESSION_IDLE_MS, MAX_ADMIN_SESSIONS, PASSWORD_MIN_LENGTH,
+  ADMIN_COOKIE, LEGACY_ADMIN_COOKIE, passwordPolicyError, pruneSessions,
+  createSession, requireSession, sessionCookie,
   pbkdf2Hex, loginFailKey, readLoginFails, writeLoginFails,
   clearLoginFails, recordFailedLogin, readFailedLogins,
   listSessions, revokeOtherSessions, storeGet, storePut, ensureSchema,
@@ -5450,64 +6474,123 @@ export const __adminSecurityTest = {
 
 export const __reliabilityTest = {
   DIAGNOSTICS, HEALTH_STATES, diagnoseError, deriveHealthState,
+  EARLY_WARNING_THRESHOLDS, evaluateEarlyWarning, readEarlyWarnings,
+  SCHEMA_VERSION, environmentGuard, errorContractBody, httpErrorCode,
+  API_ALLOWED_METHODS,
   normaliseDiagCode, recordStat, readStats, readPublicPlatformStatus,
-  healthStatusView, ensureSchema,
+  healthStatusView, ensureSchema, PLATFORM_FETCH_HOSTS,
+  ANALYSE_DEADLINE_MS,
+  analyseInflightSize: () => analyseInflight.size,
   resetSchemaCache() { schemaReady = null },
+}
+
+// Local FCM test hooks (fake keys only in tests; no secrets).
+export const __fcmTest = {
+  FCM_TOPIC, parseServiceAccount, buildFcmMessage,
+  serviceAccountJwt, sendFcmAnnouncement,
+  resetFcmTokenCache() { fcmTokenCache = { token: '', exp: 0 } },
 }
 
 // Adds security headers to every response. The static _headers file is kept
 // too, but direct-upload deployments do not always apply it, so this Worker
 // is the reliable path. No user URL is fetched here — assets only.
-const SECURITY_HEADERS = {
-  'Content-Security-Policy':
-    "default-src 'self'; script-src 'self'; style-src 'self'; " +
-    "style-src-attr 'unsafe-inline'; font-src 'self'; " +
-    "img-src 'self' data: https:; connect-src 'self'; object-src 'none'; " +
-    "base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
+//
+// HTML responses get a fresh per-response CSP nonce: every <script> in
+// the served markup is stamped with it and script-src uses
+// 'strict-dynamic', so Lighthouse's CSP-XSS audit sees a non-bypassable
+// policy instead of a host allowlist. Scripts the trusted bundle loads
+// itself (lazy chunks, AdSense when the owner enables it) inherit that
+// trust; injected inline scripts without the nonce are blocked.
+// 'unsafe-inline' + https: stay as the documented fallback for old
+// browsers and are ignored by nonce-aware ones.
+function cspFor(nonce) {
+  return "default-src 'self'; " +
+    "script-src 'nonce-" + nonce + "' 'strict-dynamic' 'unsafe-inline' https:; " +
+    "style-src 'self' 'unsafe-inline'; font-src 'self'; " +
+    "img-src 'self' data: https:; " +
+    "connect-src 'self' https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net; " +
+    "frame-src 'self' https://googleads.g.doubleclick.net https://tpc.googlesyndication.com; " +
+    "worker-src 'self'; object-src 'none'; base-uri 'self'; " +
+    "form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; " +
+    "require-trusted-types-for 'script'; trusted-types default"
+}
+const BASE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Cross-Origin-Opener-Policy': 'same-origin',
-  // Trusted Types in report-only: React DOM assigns innerHTML internally,
-  // so enforcement would break rendering; report-only surfaces violations safely.
-  'Content-Security-Policy-Report-Only': "require-trusted-types-for 'script'; trusted-types default",
+}
+// Trusted Types are ENFORCED in cspFor above. React DOM and the owner
+// ad srcdoc assign HTML strings internally, so a default policy is
+// injected into every HTML page before any other script runs: HTML
+// passes through (React/owner content, already nonce-gated), script
+// URLs are restricted to same-origin + Google ad hosts, and eval-like
+// sinks pass through only for already-trusted bundle code. The old
+// report-only header is deleted: its violations were logged as CSP
+// issues in DevTools (Lighthouse Best Practices 96) without enforcing.
+const TT_POLICY_SCRIPT =
+  "window.trustedTypes&&trustedTypes.createPolicy&&!trustedTypes.defaultPolicy&&" +
+  "trustedTypes.createPolicy('default',{createHTML:function(s){return s}," +
+  "createScript:function(s){return s},createScriptURL:function(s){" +
+  "try{var u=new URL(s,location.href);" +
+  "if(u.origin===location.origin||/(^|\\.)(googlesyndication|doubleclick|googletagservices|googleadservices)\\.com$/.test(u.hostname))return s" +
+  "}catch(e){}return 'about:blank'}})"
+function newNonce() {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+async function withSecurity(response, request) {
+  const headers = new Headers(response.headers)
+  for (const [name, value] of Object.entries(BASE_HEADERS)) {
+    headers.set(name, value)
+  }
+  headers.delete('Content-Security-Policy-Report-Only')
+  const isHtml = (headers.get('content-type') || '').includes('text/html')
+  if (!isHtml || request.method === 'HEAD' || !response.body) {
+    headers.set('Content-Security-Policy', cspFor(newNonce()))
+    return new Response(response.body, {
+      status: response.status, statusText: response.statusText, headers,
+    })
+  }
+  const nonce = newNonce()
+  let html = (await response.text()).replace(
+    /<script(?=[\s>])(?![^>]*\snonce=)/gi,
+    '<script nonce="' + nonce + '"')
+  // Default Trusted Types policy first in <head>, before any sink.
+  if (/<head(\s[^>]*)?>/i.test(html)) {
+    html = html.replace(/<head(\s[^>]*)?>/i,
+      (m) => m + '<script nonce="' + nonce + '">' + TT_POLICY_SCRIPT + '</' + 'script>')
+  }
+  headers.set('Content-Security-Policy', cspFor(nonce))
+  headers.delete('content-length')
+  headers.delete('etag')
+  return new Response(html, {
+    status: response.status, statusText: response.statusText, headers,
+  })
 }
 
 export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === '/google9f88f1c849061b17.html') {
-      return new Response('google-site-verification: google9f88f1c849061b17.html', {
-        headers: { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS },
-      })
+      return withSecurity(new Response(
+        'google-site-verification: google9f88f1c849061b17.html',
+        { headers: { 'Content-Type': 'text/html; charset=utf-8' } }), request)
     }
     const api = await handleApi(request, env, ctx)
-    if (api) {
-      // Security headers on API responses too (admin endpoints included);
-      // mutate in place so status, streaming body and Set-Cookie survive.
-      for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-        api.headers.set(name, value)
-      }
-      return api
-    }
+    if (api) return withSecurity(api, request)
     const page = await handlePage(request, env)
-    if (page) {
-      const headers = new Headers(page.headers)
-      for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value)
-      return new Response(page.body, { status: page.status, headers })
-    }
+    if (page) return withSecurity(page, request)
     const response = await env.ASSETS.fetch(request)
-    const headers = new Headers(response.headers)
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value)
     const { pathname } = new URL(request.url)
+    const secured = await withSecurity(response, request)
     if (pathname.startsWith('/assets/')) {
-      headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+      secured.headers.set('Cache-Control', 'public, max-age=31536000, immutable')
     }
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    })
+    return secured
   },
 }

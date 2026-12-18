@@ -1,62 +1,110 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://vidoza-web.pages.dev/</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/instagram</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/instagram?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/instagram?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/instagram" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/facebook</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/facebook?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/facebook?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/facebook" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/x</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/x?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/x?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/x" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/pinterest</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/pinterest?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/pinterest?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/pinterest" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/threads</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/threads?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/threads?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/threads" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/tiktok</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/tiktok?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/tiktok?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/tiktok" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/youtube</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/youtube?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/youtube?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/youtube" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/snapchat</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/snapchat?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/snapchat?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/snapchat" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/privacy?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/privacy?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/privacy" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/terms</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/terms?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/terms?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/terms" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>
   <url>
     <loc>https://vidoza-web.pages.dev/status</loc>
+    <xhtml:link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/status?lang=ar" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/status?lang=en" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/status" />
+    <lastmod>2026-12-18</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.6</priority>
   </url>

@@ -5,6 +5,7 @@ import { convertAudioToMp3, saveBlob } from '../lib/mp3'
 import type { Lang, Strings } from '../lib/i18n'
 import PlatformIcon from './PlatformIcon'
 import Notice from './Notice'
+import { radioGroupKeyDown } from '../lib/radioGroup'
 
 export type BatchMode = 'video' | 'audio' | 'both'
 type ItemState = 'waiting' | 'analysing' | 'downloading' | 'done' | 'failed' | 'cancelled'
@@ -249,7 +250,7 @@ export default function BatchPanel({
       )}
 
       <p className="mt-4 text-sm font-bold text-muted">{t.batchType}</p>
-      <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.batchType}>
+      <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.batchType} onKeyDown={radioGroupKeyDown}>
         {([['video', t.modeVideo], ['audio', t.modeAudio], ['both', t.modeBoth]] as [BatchMode, string][]).map(
           ([m, label]) => (
             <button
@@ -257,6 +258,7 @@ export default function BatchPanel({
               type="button"
               role="radio"
               aria-checked={mode === m}
+              tabIndex={mode === m ? 0 : -1}
               disabled={running}
               onClick={() => setMode(m)}
               className={`rounded-2xl px-3 py-3 font-bold disabled:opacity-60 ${

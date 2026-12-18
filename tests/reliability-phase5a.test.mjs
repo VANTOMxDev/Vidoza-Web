@@ -57,7 +57,8 @@ test('diagnoseError: classifies legacy messages without explicit code', () => {
     [{ status: 422, errorAr: 'الفيديو اتحذف.' }, 'content_deleted'],
     [{ status: 422, errorAr: 'يوتيوب حاجب خادم الموقع (تسجيل دخول).' }, 'authentication_required'],
     [{ status: 422, errorAr: 'تعذر استخراج وسائط من المنشور.' }, 'extraction_failed'],
-    [{ status: 502, errorAr: 'تعذر الاتصال بالمنصة.' }, 'timeout'],
+    [{ status: 502, errorAr: 'تعذر الاتصال بالمنصة.' }, 'connection'],
+    [{ status: 504, errorAr: 'مهلة الاتصال انتهت.' }, 'timeout'],
     [{ status: 413, errorAr: 'الملف أكبر من الحد (500MB).' }, 'storage'],
     [{ status: 429, errorAr: 'طلبات كتير.' }, 'rate_limit'],
     [{ status: 422, errorAr: 'ملقيتش وسائط قابلة للتحميل في الرابط ده.' }, 'try_another_link'],
@@ -75,8 +76,13 @@ test('diagnoseError: content-specific failures are not platform faults', () => {
     'quality_unavailable', 'storage', 'unsupported_content', 'try_another_link']) {
     assert.equal(R.DIAGNOSTICS[code].fault, false, code)
   }
-  for (const code of ['authentication_required', 'platform_refused',
-    'extraction_failed', 'timeout', 'transfer_failed']) {
+  // Auth/blocked is its own category, not an engine fault.
+  for (const code of ['authentication_required', 'platform_refused']) {
+    assert.equal(R.DIAGNOSTICS[code].fault, false, code)
+    assert.equal(R.DIAGNOSTICS[code].auth, true, code)
+  }
+  for (const code of ['extraction_failed', 'timeout', 'connection',
+    'transfer_failed']) {
     assert.equal(R.DIAGNOSTICS[code].fault, true, code)
   }
   assert.equal(R.normaliseDiagCode('blocked_login'), 'authentication_required')
@@ -100,12 +106,17 @@ test('deriveHealthState: thresholds — one bad link never downs a platform', ()
   // >=3 platform faults: unavailable; auth wall: authentication_required.
   assert.equal(R.deriveHealthState({ ...base, failureCount: 3, faultStreak: 3,
     lastErrorCode: 'timeout', lastEventAt: 1 }), 'unavailable')
-  assert.equal(R.deriveHealthState({ ...base, failureCount: 2, faultStreak: 2,
+  // Repeated auth outcomes surface as their own state via the auth
+  // streak, never as degraded/unavailable.
+  assert.equal(R.deriveHealthState({ ...base, failureCount: 2, authStreak: 2,
     lastErrorCode: 'authentication_required', lastEventAt: 1 }),
     'authentication_required')
-  assert.equal(R.deriveHealthState({ ...base, failureCount: 5, faultStreak: 5,
-    lastErrorCode: 'authentication_required', lastEventAt: 1 }),
+  assert.equal(R.deriveHealthState({ ...base, failureCount: 5, authStreak: 5,
+    lastErrorCode: 'platform_refused', lastEventAt: 1 }),
     'authentication_required')
+  assert.equal(R.deriveHealthState({ ...base, failureCount: 1, authStreak: 1,
+    lastErrorCode: 'authentication_required', lastEventAt: 1 }),
+    'operational')
   // Repeated unsupported content.
   assert.equal(R.deriveHealthState({ ...base, failureCount: 3,
     unsupportedStreak: 3, lastErrorCode: 'unsupported_content',
@@ -226,7 +237,10 @@ test('recordStat: web and app sources tracked independently', async () => {
   }
   await R.recordStat(env, null, 'x', 'analyse', true, undefined, 'app',
     { latencyMs: 250 })
-  assert.equal((await statusOf(db, 'x', 'web')).healthState, 'unavailable')
+  // platform_refused is auth-category: repeated refusals surface as
+  // authentication_required, not unavailable.
+  assert.equal((await statusOf(db, 'x', 'web')).healthState,
+    'authentication_required')
   assert.equal((await statusOf(db, 'x', 'app')).healthState, 'operational')
 })
 
@@ -364,7 +378,9 @@ test('HTTP download: upstream 403 diagnosed as platform_refused', async () => {
   const body = await res.json()
   assert.equal(body.diagnostic.code, 'platform_refused')
   await Promise.all(waits)
-  assert.equal((await statusOf(db, 'facebook')).faultStreak, 1)
+  const fb = await statusOf(db, 'facebook')
+  assert.equal(fb.faultStreak, 0) // auth category, not an engine fault
+  assert.equal(fb.authStreak, 1)
 })
 
 test('HTTP app-stats: optional latency/errorCode accepted, junk ignored', async () => {

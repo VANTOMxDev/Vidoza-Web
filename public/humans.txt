@@ -5,4 +5,4 @@ Site: https://vidoza-web.pages.dev/
 /* SITE */
 Name: Vidoza
 Description: Arabic video and audio downloader companion — platform detection for 8 platforms.
-Language: Arabic (RTL)
+Language: Arabic (RTL) / English

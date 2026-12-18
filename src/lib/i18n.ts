@@ -74,6 +74,7 @@ export const EN_HOME: SiteContent['home'] = {
 }
 
 const ar = {
+  skipToContent: 'تخطَّ إلى المحتوى', adLabel: 'إعلان', adTestLabel: 'إعلان تجريبي',
   navLabel: 'أقسام الموقع', home: 'الرئيسية', tool: 'الأداة', platforms: 'المنصات',
   features: 'المميزات', faq: 'الأسئلة', downloadApp: 'حمّل التطبيق',
   installPwa: 'تثبيت Vidoza', installDismiss: 'إخفاء زر التثبيت',
@@ -127,6 +128,8 @@ const ar = {
   zipPartial: (f: string) => `تم تنزيل ZIP، وفشل: ${f}`,
   zipCancelled: 'اتلغى تجهيز ZIP.',
   openInApp: 'افتح الرابط في تطبيق Vidoza', trySite: 'جرّب من الموقع',
+  continueInApp: 'كمّل في تطبيق Vidoza',
+  continueInAppHint: 'اختياري: التطبيق بيشتغل من جهازك ومنطقتك، فممكن ينجح في اللي وقف على خادم الموقع. لو التطبيق مش مثبّت، هنوديك لصفحة التثبيت والرابط محفوظ.',
   socialLabel: 'روابط التواصل', privacy: 'سياسة الخصوصية', terms: 'شروط الاستخدام',
   developedBy: 'تطوير', guidesNote: '',
   guideAria: (name: string) => `تنزيل ${name} - دليل وخطوات`,
@@ -145,7 +148,7 @@ const ar = {
   qrFailed: 'تعذر إنشاء رمز QR دلوقتي. انسخ الرابط اللي تحت وشاركه.',
   shortcutReady: (name: string) => `أداة ${name} جاهزة — الصق الرابط وهيتحلل تلقائيًا.`,
   shortcutAria: (name: string) => `فتح أداة تنزيل ${name}`,
-  guideLink: 'الدليل',
+  guideLink: 'دليل التنزيل',
   batchTitle: (n: number) => `روابط متعددة: ${n} رابط`,
   batchHint: 'هيتنزلوا واحد ورا التاني بالترتيب اللي لصقته، بحد أقصى 20 رابط. التكرارات بتتشال تلقائيًا.',
   batchOver: (n: number) => `لقيت ${n} رابط، هننزّل أول 20 بس.`,
@@ -165,6 +168,7 @@ const ar = {
 export type Strings = typeof ar
 
 const en: Strings = {
+  skipToContent: 'Skip to content', adLabel: 'Advertisement', adTestLabel: 'Test ad',
   navLabel: 'Site sections', home: 'Home', tool: 'Tool', platforms: 'Platforms',
   features: 'Features', faq: 'FAQ', downloadApp: 'Download the app',
   installPwa: 'Install Vidoza', installDismiss: 'Hide install button',
@@ -218,6 +222,8 @@ const en: Strings = {
   zipPartial: (f) => `ZIP downloaded; failed: ${f}`,
   zipCancelled: 'ZIP preparation cancelled.',
   openInApp: 'Open this link in the Vidoza app', trySite: 'Try it on the site',
+  continueInApp: 'Continue in the Vidoza app',
+  continueInAppHint: 'Optional: the app runs on your device and in your region, so it may succeed where the site server could not. If the app is not installed, you will go to the install page with your link kept.',
   socialLabel: 'Social links', privacy: 'Privacy policy', terms: 'Terms of use',
   developedBy: 'Developed by',
   guidesNote: '',
@@ -237,7 +243,7 @@ const en: Strings = {
   qrFailed: 'Could not create the QR code right now. Copy the link below instead.',
   shortcutReady: (name) => `${name} tool is ready — paste the link and it analyses automatically.`,
   shortcutAria: (name) => `Open the ${name} download tool`,
-  guideLink: 'Guide',
+  guideLink: 'Download guide',
   batchTitle: (n) => `Multiple links: ${n}`,
   batchHint: 'They download one after another in paste order, up to 20 links. Duplicates are removed automatically.',
   batchOver: (n) => `Found ${n} links — only the first 20 will download.`,

@@ -12,9 +12,8 @@
     <link rel="alternate" hreflang="ar" href="https://vidoza-web.pages.dev/?lang=ar" />
     <link rel="alternate" hreflang="en" href="https://vidoza-web.pages.dev/?lang=en" />
     <link rel="alternate" hreflang="x-default" href="https://vidoza-web.pages.dev/" />
-    <meta name="keywords" content="Vidoza, Video Downloader, Online Video Downloader, Download Video Online, Video and Audio Downloader, Free Video Downloader, تنزيل فيديو, تنزيل صوت" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Vidoza is a free online video downloader for 8 platforms: Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube and Snapchat. Paste a public link, pick the real quality, download video or audio. تنزيل الفيديو والصوت من 8 منصات بجودات حقيقية ومن غير تسجيل دخول." />
+    <meta name="description" content="نزّل فيديو وصور وصوت MP3 من إنستجرام وفيسبوك وإكس وتيك توك ويوتيوب وسناب شات وبينترست وثريدز بجودات حقيقية، مجانًا ومن غير تسجيل دخول. Vidoza: free online video & MP3 downloader for 8 platforms, no sign-in." />
     <meta name="theme-color" content="#191B1F" />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://vidoza-web.pages.dev/" />
@@ -22,38 +21,58 @@
     <meta property="og:site_name" content="Vidoza" />
     <meta name="application-name" content="Vidoza" />
     <meta property="og:locale" content="ar_EG" />
-    <meta property="og:title" content="Vidoza - Online Video Downloader for 8 Platforms" />
-    <meta property="og:description" content="Vidoza is a free online video downloader for 8 platforms: Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube and Snapchat. Paste a public link, pick the real quality, download video or audio. تنزيل الفيديو والصوت من 8 منصات بجودات حقيقية ومن غير تسجيل دخول." />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:title" content="Vidoza | تنزيل فيديو وصوت من 8 منصات — Online Video Downloader" />
+    <meta property="og:description" content="نزّل فيديو وصور وصوت MP3 من إنستجرام وفيسبوك وإكس وتيك توك ويوتيوب وسناب شات وبينترست وثريدز بجودات حقيقية، مجانًا ومن غير تسجيل دخول. Vidoza: free online video & MP3 downloader for 8 platforms, no sign-in." />
     <meta property="og:url" content="https://vidoza-web.pages.dev/" />
     <meta property="og:image" content="https://vidoza-web.pages.dev/icon.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="Vidoza" />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="Vidoza - Online Video Downloader for 8 Platforms" />
-    <meta name="twitter:description" content="Vidoza is a free online video downloader for 8 platforms: Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube and Snapchat. Paste a public link, pick the real quality, download video or audio. تنزيل الفيديو والصوت من 8 منصات بجودات حقيقية ومن غير تسجيل دخول." />
+    <meta name="twitter:title" content="Vidoza | تنزيل فيديو وصوت من 8 منصات — Online Video Downloader" />
+    <meta name="twitter:description" content="نزّل فيديو وصور وصوت MP3 من إنستجرام وفيسبوك وإكس وتيك توك ويوتيوب وسناب شات وبينترست وثريدز بجودات حقيقية، مجانًا ومن غير تسجيل دخول. Vidoza: free online video & MP3 downloader for 8 platforms, no sign-in." />
     <meta name="twitter:image" content="https://vidoza-web.pages.dev/icon.png" />
-    <title>Vidoza - Online Video Downloader for 8 Platforms</title>
-    <link rel="preload" href="/fonts/tajawal-900-arabic.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/fort-avenue-v.woff2" as="font" type="font/woff2" crossorigin />
+    <meta name="twitter:image:alt" content="Vidoza" />
+    <title>Vidoza | تنزيل فيديو وصوت من 8 منصات — Online Video Downloader</title>
+    <link rel="preload" href="/fonts/tajawal-400-arabic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/tajawal-700-arabic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/tajawal-500-arabic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/tajawal-900-arabic.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high" />
+    <link rel="preload" href="/fonts/tajawal-900-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/fort-avenue-v.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high" />
+    <link rel="preload" href="/icon-88.webp" as="image" type="image/webp" fetchpriority="high" />
       <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@graph": [
     {
       "@type": "WebSite",
+      "@id": "https://vidoza-web.pages.dev/#website",
       "name": "Vidoza",
       "alternateName": "Vidoza Downloader",
       "url": "https://vidoza-web.pages.dev/",
-      "inLanguage": "ar"
+      "inLanguage": ["ar", "en"],
+      "publisher": { "@id": "https://vidoza-web.pages.dev/#organization" }
+    },
+    {
+      "@type": "Organization",
+      "@id": "https://vidoza-web.pages.dev/#organization",
+      "name": "Vidoza",
+      "url": "https://vidoza-web.pages.dev/",
+      "logo": { "@type": "ImageObject", "url": "https://vidoza-web.pages.dev/icon.png", "width": 512, "height": 512 }
     },
     {
       "@type": "WebApplication",
+      "@id": "https://vidoza-web.pages.dev/#app",
       "name": "Vidoza",
       "url": "https://vidoza-web.pages.dev/",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "Web",
-      "inLanguage": "ar",
-      "description": "Vidoza is a free online video downloader for 8 platforms: Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube and Snapchat. Paste a public link, pick the real quality, download video or audio. تنزيل الفيديو والصوت من 8 منصات بجودات حقيقية ومن غير تسجيل دخول.",
+      "inLanguage": ["ar", "en"],
+      "description": "نزّل فيديو وصور وصوت MP3 من إنستجرام وفيسبوك وإكس وتيك توك ويوتيوب وسناب شات وبينترست وثريدز بجودات حقيقية، مجانًا ومن غير تسجيل دخول. Vidoza: free online video & MP3 downloader for 8 platforms, no sign-in.",
       "browserRequirements": "Requires JavaScript",
-      "featureList": ["Automatic platform detection for 8 platforms","Real quality variants with size and codec","Video, audio-only, or both download modes","Carousel multi-item selection and ZIP download","Temporary session-only history, auto-deleted"],
+      "featureList": ["Automatic platform detection for 8 platforms","Real quality variants with size and codec","Video, audio-only, or both download modes","Carousel multi-item selection and ZIP download","Temporary session-only history, auto-deleted","Multi-link batch analysis"],
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
     },
     {
@@ -94,7 +113,7 @@
         {
           "@type": "Question",
           "name": "أقدر أنزّل الصوت بس؟",
-          "acceptedAnswer": { "@type": "Answer", "text": "أيوه، اختر «صوت فقط» وهينزل ملف M4A بجودته الأصلية من غير إعادة ترميز، أو اختر «الاثنان معًا» للفيديو والصوت." }
+          "acceptedAnswer": { "@type": "Answer", "text": "أيوه، اختر «صوت فقط» وهينزل ملف MP3 بيتحوّل في متصفحك، أو اختر «الاثنان معًا» للفيديو والصوت. لو التحويل فشل لأي سبب، هينزل بالصيغة الأصلية M4A مع تنبيه صريح." }
         },
         {
           "@type": "Question",
@@ -118,7 +137,8 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><!-- Static above-the-fold shell: identical header/hero/tool markup to the React first render, so LCP/Speed Index paint before the JS bundle executes. React replaces it on mount; any link typed meanwhile is preserved by App's input initializer. --><div class="relative min-h-screen overflow-hidden bg-ink font-tajawal"><div class="disc" style="width:52vw;height:52vw;top:-22vw;inset-inline-start:-18vw"></div><div class="disc" style="width:20vw;height:20vw;top:16%;inset-inline-end:-9vw"></div><div class="disc" style="width:42vw;height:42vw;bottom:-24vw;inset-inline-start:-16vw"></div><div class="disc" style="width:62vw;height:62vw;bottom:-38vw;inset-inline-end:-24vw"></div><div class="relative mx-auto w-full max-w-6xl px-5"><header class="flex flex-wrap items-center justify-between gap-y-3 py-6"><span class="flex items-center gap-3"><img src="/icon-88.webp" srcset="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt="أيقونة Vidoza" width="88" height="88" fetchpriority="high" decoding="async" class="aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise btn-float float-delay" /><span dir="ltr" class="text-2xl font-black tracking-tight"><span class="v-glitch" data-text="V">V</span>ido<span class="text-brandlight">za</span></span></span><nav class="order-3 flex w-full flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold text-muted md:order-none md:w-auto md:gap-7 md:font-medium" aria-label="أقسام الموقع"><a class="hover:text-white" href="/">الرئيسية</a><a class="hover:text-white" href="#tool">الأداة</a><a class="hover:text-white" href="#platforms">المنصات</a><a class="hover:text-white" href="#features">المميزات</a><a class="hover:text-white" href="#faq">الأسئلة</a><a class="hover:text-white" href="/status">حالة المنصات</a></nav><div class="flex items-center gap-2"><button type="button" aria-label="Switch to English" class="rounded-full border border-line bg-ink2 px-4 py-2.5 text-sm font-bold text-white shadow-raise">English</button><a href="/api/latest-app" class="btn-brand btn-float rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">حمّل التطبيق</a></div></header><main><section id="tool" class="pb-16 pt-10 text-center md:pt-16"><h1 class="hero-title mx-auto max-w-3xl font-black">الصق الرابط، وخلّي <span dir="ltr"><span class="v-glitch" data-text="V">V</span>ido<span class="text-brandlight">za</span></span> يتعرف عليه</h1><p class="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-muted">تحميل فيديو وصور وصوت من 8 منصات، باكتشاف تلقائي للمنصة وجودات حقيقية واختيار فيديو أو صوت أو الاثنين، من غير تسجيل دخول.</p><div class="mx-auto mt-10 max-w-3xl rounded-[28px] border border-line/70 bg-card/90 p-4 shadow-raise backdrop-blur md:p-6"><label for="link" class="mb-3 block text-start text-sm font-bold text-muted">رابط الفيديو أو الصورة</label><div class="flex flex-col gap-3 md:flex-row"><div class="relative flex-1"><textarea id="link" dir="ltr" rows="1" maxlength="16384" autocomplete="off" spellcheck="false" placeholder="https://…" class="w-full resize-none rounded-2xl bg-field px-4 py-4 text-left text-base text-white shadow-sink placeholder:text-faint"></textarea></div><button type="button" class="rounded-2xl border border-line bg-ink2 px-6 py-4 font-bold text-white shadow-raise">الصق الرابط</button><button type="button" class="btn-brand rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">تحليل الرابط</button></div><div class="mt-4 flex flex-wrap items-center gap-3 text-start text-sm"><span class="text-faint">المنصة هتتكتشف تلقائيًا أول ما تلصق الرابط.</span><span class="text-faint">السجل مؤقت ويتم حذفه تلقائيًا توفيرًا للمساحة.</span></div><div class="mt-4 flex flex-wrap items-center gap-3 text-start"><button type="button" class="rounded-full border border-line bg-ink2 px-4 py-2 text-sm font-bold text-white shadow-raise">مشاركة الأداة</button><button type="button" class="rounded-full border border-line bg-ink2 px-4 py-2 text-sm font-bold text-white shadow-raise">مشاركة QR</button></div></div></section></main></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
+      <noscript><nav aria-label="أدلة تنزيل المنصات"><ul><li><a href="/instagram">تنزيل إنستجرام — Instagram downloader guide</a></li><li><a href="/facebook">تنزيل فيسبوك — Facebook downloader guide</a></li><li><a href="/x">تنزيل إكس — X downloader guide</a></li><li><a href="/tiktok">تنزيل تيك توك — TikTok downloader guide</a></li><li><a href="/youtube">تنزيل يوتيوب — YouTube downloader guide</a></li><li><a href="/snapchat">تنزيل سناب شات — Snapchat downloader guide</a></li><li><a href="/pinterest">تنزيل بينترست — Pinterest downloader guide</a></li><li><a href="/threads">تنزيل ثريدز — Threads downloader guide</a></li><li><a href="/status">حالة المنصات</a></li><li><a href="/privacy">سياسة الخصوصية</a></li><li><a href="/terms">شروط الاستخدام</a></li></ul></nav></noscript>
   </body>
 </html>

@@ -13,7 +13,12 @@
 - [تنزيل تيك توك](https://vidoza-web.pages.dev/tiktok): فيديو وسلايدشو بصوت
 - [تنزيل يوتيوب](https://vidoza-web.pages.dev/youtube): فيديو وShorts بكل الجودات
 - [تنزيل سناب شات](https://vidoza-web.pages.dev/snapchat): Spotlight وبروفايلات عامة
+- [حالة المنصات](https://vidoza-web.pages.dev/status): حالة المنصات الثمانية من بيانات مجمعة
 - [سياسة الخصوصية](https://vidoza-web.pages.dev/privacy): السجل مؤقت ولا تخزين دائم
 - [شروط الاستخدام](https://vidoza-web.pages.dev/terms): الاستخدام المسؤول وحدود المحتوى
 - [خريطة الموقع](https://vidoza-web.pages.dev/sitemap.xml): sitemap.xml
 - [robots.txt](https://vidoza-web.pages.dev/robots.txt): تعليمات محركات البحث
+
+## English
+
+Vidoza is a free online video and MP3 downloader for 8 platforms (Instagram, Facebook, X, Pinterest, Threads, TikTok, YouTube, Snapchat). Paste a public link, pick the real quality, download video, audio, or both — no sign-in. Each platform guide above explains supported links, steps, quality, and honest limits in Arabic and English.

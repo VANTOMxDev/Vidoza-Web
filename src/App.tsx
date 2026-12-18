@@ -6,12 +6,14 @@ import SocialIcon, { SOCIAL_META, type SocialId } from './components/SocialIcon'
 import { DEFAULT_CONTENT, fetchContent, type SiteContent } from './lib/content'
 import { EN_HOME, LANG_KEY, PLATFORM_HINT_EN, STRINGS, initialLang, type Lang, type Strings } from './lib/i18n'
 import { registerServiceWorker, useInstallPrompt } from './lib/pwa'
+import { buildAppHandoffHref, shouldOfferAppHandoff } from './lib/handoff'
 // Batch panel + QR share only appear on demand — keep them (and the
 // MP3/ZIP helpers below) out of the initial bundle.
 const BatchPanel = lazy(() => import('./components/BatchPanel'))
 const QrShare = lazy(() => import('./components/QrShare'))
 import Notice, { NoticeClearAll } from './components/Notice'
 import { notice as makeNotice, noticeDedupeKey, type NoticeState } from './lib/notices'
+import { radioGroupKeyDown } from './lib/radioGroup'
 
 const HISTORY_KEY = 'vidoza-session-history'
 const QUALITY_KEY = 'vidoza-last-quality'
@@ -42,10 +44,12 @@ function pushSessionHistory(entry: SessionEntry): SessionEntry[] {
 
 type Mode = 'video' | 'audio' | 'both'
 
+
+
 function Logo({ float = true, alt = 'أيقونة Vidoza' }: { float?: boolean; alt?: string }) {
   return (
     <span className="flex items-center gap-3">
-      <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
+      <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} fetchPriority="high" decoding="async" className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
       <span dir="ltr" className="text-2xl font-black tracking-tight">
         <span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span>
       </span>
@@ -57,7 +61,7 @@ function PlatformMark({ p, active, t, lang, onShortcut }: { p: Platform; active:
   const name = lang === 'en' ? p.nameEn : p.nameAr
   return (
     <div
-      className={`chip flex flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center transition hover:border-brand/60 ${
+      className={`chip flex h-full min-h-[176px] flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center transition hover:border-brand/60 ${
         active ? 'border-brand bg-card shadow-glow' : 'border-line/60 bg-card/70 shadow-raise'
       }`}
     >
@@ -75,10 +79,10 @@ function PlatformMark({ p, active, t, lang, onShortcut }: { p: Platform; active:
         >
           <PlatformIcon id={p.id} className="h-6 w-6" />
         </span>
-        <span className="text-sm font-bold">{name}</span>
-        <span className="text-xs text-faint">{lang === 'en' ? PLATFORM_HINT_EN[p.id] : p.hint}</span>
+        <span className="flex min-h-6 items-center text-sm font-bold leading-6">{name}</span>
+        <span className="flex min-h-5 items-center text-xs leading-5 text-faint">{lang === 'en' ? PLATFORM_HINT_EN[p.id] : p.hint}</span>
       </button>
-      <a href={`/${p.id}`} aria-label={t.guideAria(name)} className="text-xs font-bold text-brandtext hover:underline">
+      <a href={`/${p.id}`} aria-label={t.guideAria(name)} className="flex min-h-6 items-center text-xs font-bold leading-5 text-brandtext hover:underline">
         {t.guideLink}
       </a>
     </div>
@@ -166,6 +170,7 @@ function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; plat
           poster={item.thumbnailUrl}
           src={previewProxyUrl(variant.url, platform, sourceUrl, variant.sig)}
           onError={() => setFailed(true)}
+          aria-label={t.previewOf(item.position + 1, variant.label, separateAudio)}
           className="mx-auto block max-h-[70vh] w-full bg-black object-contain"
           style={ratio ? { aspectRatio: ratio } : undefined}
         />
@@ -191,15 +196,46 @@ function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; plat
 
 type AdSlot = { source: string; publisherId?: string; slotId?: string;
   code?: string; imageUrl?: string; linkUrl?: string; alt?: string }
-function AdSpace({ id, label }: { id: string; label: string }) {
-  const [slot, setSlot] = useState<AdSlot | null>(null)
+/** One shared /api/ads fetch for both slots (was: one per slot).
+ *  Cached for the API's own 60s cache window; the 800ms delay keeps
+ *  it off the critical path exactly as before. */
+let adsCache: { at: number; promise: Promise<Record<string, AdSlot>> } | null = null
+function loadAdsOnce(): Promise<Record<string, AdSlot>> {
+  const now = Date.now()
+  if (adsCache && now - adsCache.at < 60_000) return adsCache.promise
+  const promise = new Promise<Record<string, AdSlot>>((resolve) => {
+    setTimeout(() => {
+      fetch('/api/ads').then((r) => r.json())
+        .then((d) => resolve((d?.slots || {}) as Record<string, AdSlot>))
+        .catch(() => resolve({}))
+    }, 800)
+  })
+  adsCache = { at: now, promise }
+  return promise
+}
+function initialAds(): Record<string, AdSlot> | null {
+  try {
+    const el = document.getElementById('vidoza-ads')
+    if (!el?.textContent) return null
+    const parsed = JSON.parse(el.textContent)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch { return null }
+}
+function AdSpace({ id, label, testLabel }: { id: string; label: string; testLabel: string }) {
+  // The Worker injects the public ad state into the homepage HTML, so
+  // an off slot is known on first render and never reserves-then-
+  // collapses space above #platforms (desktop CLS). undefined only
+  // remains for static/dev serving without that injection.
+  const [slot, setSlot] = useState<AdSlot | null | undefined>(() => {
+    const initial = initialAds()
+    return initial ? (initial[id] || null) : undefined
+  })
   useEffect(() => {
+    if (slot !== undefined) return
     let live = true
-    const load = () => fetch('/api/ads').then((r) => r.json())
-      .then((d) => { if (live) setSlot(d?.slots?.[id] || null) }).catch(() => {})
-    const t = setTimeout(load, 800)
-    return () => { live = false; clearTimeout(t) }
-  }, [id])
+    void loadAdsOnce().then((slots) => { if (live) setSlot(slots[id] || null) })
+    return () => { live = false }
+  }, [id, slot])
   useEffect(() => {
     if (slot?.source !== 'adsense') return
     const src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + slot.publisherId
@@ -210,27 +246,43 @@ function AdSpace({ id, label }: { id: string; label: string }) {
     }
     try { ((window as any).adsbygoogle = (window as any).adsbygoogle || []).push({}) } catch { /* ad blocked */ }
   }, [slot])
-  if (!slot) return null
+  if (slot === null) return null
+  const shownLabel = slot?.source === 'test' ? testLabel : label
   return (
-    <section aria-label={label} className="pb-10">
-      <div className="mx-auto min-h-[280px] max-w-3xl overflow-hidden rounded-[26px] border border-line/60 bg-card/85 p-3 text-center shadow-raise">
-        <p className="mb-2 text-xs text-muted">{label}</p>
+    <section aria-label={shownLabel} className="pb-10">
+      {/* Reserved box: identical outer size before and after /api/ads
+          answers, so the ad never pushes the page down (CLS). The
+          creative area below is height-capped to fit this box. */}
+      <div aria-hidden={slot === undefined || undefined} className="mx-auto min-h-[280px] max-w-3xl overflow-hidden rounded-[26px] border border-line/60 bg-card/85 p-3 text-center shadow-raise">
+        {slot === undefined ? null : (<>
+        <p className="mb-2 text-xs text-muted">{shownLabel}</p>
+        {slot.source === 'test' && (
+          <div aria-hidden="true" className="flex h-[220px] flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl px-6 py-6 text-white"
+            style={{ background: 'linear-gradient(135deg,#E1282E,#C51D24 55%,#951519)' }}>
+            <span className="rounded-full border border-white/50 px-4 py-1 text-sm font-black">إعلان تجريبي</span>
+            <p className="text-3xl font-black leading-snug">مساحتك الإعلانية في Vidoza</p>
+            <p className="max-w-md text-sm leading-relaxed text-white/85">
+              دي مساحة تجريبية لعرض شكل الإعلان ومكانه بس، من غير شبكة إعلانات خارجية أو تتبع.
+            </p>
+          </div>
+        )}
         {slot.source === 'adsense' && (
-          <ins className="adsbygoogle" style={{ display: 'block' }}
+          <ins className="adsbygoogle" style={{ display: 'block', minHeight: 220 }}
             data-ad-client={slot.publisherId} data-ad-slot={slot.slotId}
             data-ad-format="auto" data-full-width-responsive="true" />
         )}
         {slot.source === 'image' && (
           <a href={slot.linkUrl} target="_blank" rel="noopener noreferrer sponsored">
             <img src={slot.imageUrl} alt={slot.alt || label} loading="lazy"
-              className="mx-auto max-h-64 w-auto rounded-2xl object-contain" />
+              className="mx-auto h-[220px] w-auto rounded-2xl object-contain" />
           </a>
         )}
         {slot.source === 'custom' && (
           <iframe title={label} sandbox="allow-scripts allow-popups"
             srcDoc={slot.code} loading="lazy"
-            className="h-64 w-full border-0" />
+            className="h-[220px] w-full border-0" />
         )}
+        </>)}
       </div>
     </section>
   )
@@ -242,13 +294,19 @@ export default function App() {
   const [input, setInput] = useState(() => {
     try {
       const shared = new URLSearchParams(window.location.search).get('url')
-      return shared ? shared.slice(0, 4096) : ''
+      if (shared) return shared.slice(0, 4096)
+      // Preserve a link typed into the static shell before JS mounted.
+      return (document.getElementById('link') as HTMLTextAreaElement | null)?.value ?? ''
     } catch {
       return ''
     }
   })
   const [stage, setStage] = useState(-1)
   const [notice, setNotice] = useState<NoticeState | null>(null)
+  // Phase 04: optional app handoff for confirmed server-side limits
+  // only (see lib/handoff). Stores the exact analysed URL + code so
+  // the CTA preserves the original link and disappears if it changes.
+  const [handoff, setHandoff] = useState<{ url: string; code: string } | null>(null)
   const [result, setResult] = useState<AnalysisResult | null>(null)
   const [mode, setMode] = useState<Mode>('video')
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -310,8 +368,8 @@ export default function App() {
     document.documentElement.dir = lang === 'en' ? 'ltr' : 'rtl'
     document.title =
       lang === 'en'
-        ? 'Vidoza - Online Video Downloader for 8 Platforms'
-        : 'Vidoza - تنزيل الفيديو والصوت بسهولة'
+        ? 'Vidoza | Online Video Downloader for 8 Platforms'
+        : 'Vidoza | تنزيل فيديو وصوت من 8 منصات — Online Video Downloader'
     try { localStorage.setItem(LANG_KEY, lang) } catch { /* ignore */ }
     // Keep an existing ?lang= in sync with the chosen language so a
     // refresh (or a copied link) cannot flip it back.
@@ -335,11 +393,9 @@ export default function App() {
   // first (never a silent APK dump). Non-Android goes straight to the
   // same install prompt with an honest note.
   const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
-  const installUrl = urls[0] ? `/install?url=${encodeURIComponent(urls[0])}` : '/install'
-  const openInAppHref =
-    urls[0] && isAndroid
-      ? `intent://${urls[0].replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.vidoza.app;S.browser_fallback_url=${encodeURIComponent(window.location.origin + installUrl)};end`
-      : installUrl
+  const openInAppHref = urls[0]
+    ? buildAppHandoffHref(urls[0], isAndroid, window.location.origin)
+    : '/install'
 
   async function pasteFromClipboard() {
     try {
@@ -432,6 +488,7 @@ export default function App() {
 
   async function onAnalyse() {
     setNotice(null)
+    setHandoff(null)
     setResult(null)
     if (!urls.length) {
       setNotice(makeNotice('info', t.noticePasteFirst))
@@ -461,6 +518,9 @@ export default function App() {
       setNotice(makeNotice('warning', t.backendRequired(lang === 'en' ? detected.nameEn : detected.nameAr)))
     } else {
       setStage(-1)
+      if (shouldOfferAppHandoff(outcome.diagnostic?.code)) {
+        setHandoff({ url, code: outcome.diagnostic!.code })
+      }
       setNotice(makeNotice('error', t.serverError(formatDiagnostic(outcome.messageAr, outcome.diagnostic))))
     }
   }
@@ -586,6 +646,9 @@ export default function App() {
         </Notice>
       )}
 
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:start-4 focus:top-4 focus:z-[70] focus:rounded-full focus:bg-ink2 focus:px-5 focus:py-2.5 focus:font-bold focus:text-white">
+        {t.skipToContent}
+      </a>
       <div className="relative mx-auto w-full max-w-6xl px-5">
         <header className="flex flex-wrap items-center justify-between gap-y-3 py-6">
           <Logo alt={t.logoAlt} />
@@ -631,8 +694,8 @@ export default function App() {
           </div>
         </header>
 
-        <main>
-          <section id="tool" className="rise pb-16 pt-10 text-center md:pt-16">
+        <main id="main" tabIndex={-1}>
+          <section id="tool" className="pb-16 pt-10 text-center md:pt-16">
             <h1 className="hero-title mx-auto max-w-3xl font-black">
               {lang === 'en' || home.heroTitle === DEFAULT_CONTENT.home.heroTitle ? (
                 <>{t.heroPre}<span dir="ltr"><span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span></span>{t.heroPost}</>
@@ -757,6 +820,7 @@ export default function App() {
                   {t.stages.map((s, i) => (
                     <li
                       key={s}
+                      aria-current={i === stage ? 'step' : undefined}
                       className={`rounded-2xl px-3 py-2.5 text-sm font-bold ${
                         i <= stage ? 'bg-ink2 text-white shadow-sink' : 'bg-field/60 text-faint'
                       }`}
@@ -769,12 +833,23 @@ export default function App() {
               )}
 
               {notice && (
-                <Notice kind={notice.kind} dedupeKey={noticeDedupeKey(notice.kind, notice.text)} onClear={() => setNotice(null)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="mt-5">
+                <Notice kind={notice.kind} dedupeKey={noticeDedupeKey(notice.kind, notice.text)} onClear={() => { setNotice(null); setHandoff(null) }} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="mt-5">
                   <p>{notice.text}</p>
                   {detected && !busy && (
                     <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} className="mt-2 font-black text-brandtext hover:underline">
                       {t.retry}
                     </button>
+                  )}
+                  {handoff && !busy && urls[0] && normaliseUrl(urls[0]) === handoff.url && (
+                    <div className="mt-3">
+                      <a
+                        href={buildAppHandoffHref(handoff.url, isAndroid, window.location.origin)}
+                        className="btn-brand inline-block rounded-full px-5 py-2.5 font-black text-white shadow-glow"
+                      >
+                        {t.continueInApp}
+                      </a>
+                      <p className="mt-2 text-sm text-muted">{t.continueInAppHint}</p>
+                    </div>
                   )}
                 </Notice>
               )}
@@ -848,7 +923,7 @@ export default function App() {
 
                   <div className="rounded-3xl bg-ink2 p-5 shadow-sink">
                     <h2 className="font-black">{t.download}</h2>
-                    <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.downloadType}>
+                    <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.downloadType} onKeyDown={radioGroupKeyDown}>
                       {([['video', t.modeVideo], ['audio', t.modeAudio], ['both', t.modeBoth]] as [Mode, string][]).map(
                         ([m, label]) => (
                           <button
@@ -856,6 +931,7 @@ export default function App() {
                             type="button"
                             role="radio"
                             aria-checked={mode === m}
+                            tabIndex={mode === m ? 0 : -1}
                             onClick={() => setMode(m)}
                             className={`rounded-2xl px-3 py-3 font-bold ${
                               mode === m ? 'btn-brand text-white shadow-glow' : 'bg-field text-muted shadow-sink'
@@ -949,14 +1025,14 @@ export default function App() {
             </div>
           </section>
 
-          <AdSpace id="below-tool" label="إعلان" />
+          <AdSpace id="below-tool" label={t.adLabel} testLabel={t.adTestLabel} />
 
-          <section id="platforms" className="pb-16">
-            <h2 className="text-center text-3xl font-black">{home.platformsTitle}</h2>
-            <p className="mx-auto mt-3 max-w-2xl text-center leading-relaxed text-muted">
+          <section id="platforms" className="pb-16 md:min-h-[560px]">
+            <h2 className="flex min-h-12 items-center justify-center text-center text-3xl font-black leading-[1.4]">{home.platformsTitle}</h2>
+            <p className="mx-auto mt-3 flex min-h-14 max-w-2xl items-start justify-center text-center leading-7 text-muted">
               {home.platformsDesc}
             </p>
-            <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className="mt-8 grid auto-rows-fr grid-cols-2 gap-3 md:grid-cols-4">
               {PLATFORMS.map((p) => (
                 <PlatformMark key={p.id} p={p} active={detected?.id === p.id || shortcut?.id === p.id} t={t} lang={lang} onShortcut={openShortcut} />
               ))}
@@ -990,7 +1066,7 @@ export default function App() {
 
           <section id="app" className="pb-16">
             <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
-              <img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt={t.appIconAlt} width={224} height={224} className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+              <img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt={t.appIconAlt} width={224} height={224} loading="lazy" decoding="async" fetchPriority="low" className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
               <div className="flex-1">
                 <h2 className="text-3xl font-black">{home.appTitle}</h2>
                 <p className="mt-2 leading-relaxed text-muted">
@@ -1011,7 +1087,7 @@ export default function App() {
             </div>
           </section>
 
-          <AdSpace id="between-sections" label="إعلان" />
+          <AdSpace id="between-sections" label={t.adLabel} testLabel={t.adTestLabel} />
 
           <section id="faq" className="pb-20">
             <h2 className="text-center text-3xl font-black">{home.faqTitle}</h2>

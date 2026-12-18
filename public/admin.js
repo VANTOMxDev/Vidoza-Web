@@ -440,6 +440,21 @@ function renderAppAnnState() {
   state.className = 'ann-state' + (appAnn.enabled ? ' on' : '')
 }
 
+function renderPushState(configured) {
+  const el = $('#app-ann-push-state')
+  if (!el) return
+  if (configured === true) {
+    el.textContent = 'الإرسال الفوري (Firebase) مفعّل وجاهز.'
+    el.className = 'ann-state on'
+  } else if (configured === false) {
+    el.textContent = 'الإرسال الفوري (Firebase) مش مفعّل على الخادم؛ الإشعار هيظهر عند فتح التطبيق.'
+    el.className = 'ann-state'
+  } else {
+    el.textContent = 'تعذر تحميل حالة الإرسال الفوري.'
+    el.className = 'ann-state'
+  }
+}
+
 function fillAppAnnForm() {
   $('#app-ann-title').value = appAnn?.title || ''
   $('#app-ann-text').value = appAnn?.text || ''
@@ -453,9 +468,11 @@ async function loadAppAnnouncement() {
   try {
     const data = await api('/api/admin/app-announcement')
     appAnn = data.announcement || null
+    renderPushState(data.pushConfigured === true)
     if (data.csrf) csrf = data.csrf
   } catch {
     appAnn = null
+    renderPushState(null)
     $('#app-ann-state').textContent = 'تعذر تحميل حالة الإشعار. حدّث الصفحة وجرّب تاني.'
   }
   fillAppAnnForm()
@@ -479,7 +496,16 @@ async function postAppAnnouncement(body, okText) {
     const data = await api('/api/admin/app-announcement', { method: 'POST', body })
     appAnn = data.announcement || null
     fillAppAnnForm()
-    annStatus(okText, 'ok')
+    // Instant FCM push result (server reports configured/ok only).
+    if (body.send && data.push?.ok) {
+      annStatus('اترسل الإشعار فورًا على تليفونات المستخدمين.', 'ok')
+    } else if (body.send && data.push && !data.push.configured) {
+      annStatus('اتحفظ الإشعار وهيظهر عند فتح التطبيق. الإرسال الفوري محتاج سر Firebase على الخادم.', 'ok')
+    } else if (body.send && data.push && !data.push.ok) {
+      annStatus('اتحفظ الإشعار، بس الإرسال الفوري فشل. هيظهر عند فتح التطبيق.', 'err')
+    } else {
+      annStatus(okText, 'ok')
+    }
   } catch (e) {
     if (e.status === 401) { show('login-view'); return }
     annStatus(e.message, 'err')
@@ -505,10 +531,10 @@ function initAppAnnouncement() {
       annStatus('اكتب عنوان أو نص للإشعار الأول.', 'err')
       return
     }
-    if (!confirm('إرسال الإشعار ده لمستخدمين التطبيق؟ هيظهر لهم لما يفتحوا التطبيق.')) return
+    if (!confirm('إرسال الإشعار ده لمستخدمين التطبيق؟ هيوصلهم فورًا على التليفون.')) return
     postAppAnnouncement(
       { send: true, enabled: true, announcement: fields },
-      'اترسل الإشعار وهيظهر في التطبيق عند الفتح.')
+      'اترسل الإشعار.')
   }
   $('#app-ann-save').onclick = () => {
     postAppAnnouncement(
@@ -910,8 +936,8 @@ function initSecurity() {
     const next = $('#sec-pass-new').value
     const next2 = $('#sec-pass-new2').value
     if (next !== next2) { error.textContent = 'كلمتين السر الجديدتين مش زي بعض.'; return }
-    if (next.length < 8) {
-      error.textContent = 'كلمة السر الجديدة لازم تكون 8 حروف على الأقل.'
+    if (next.length < 12) {
+      error.textContent = 'كلمة السر الجديدة لازم تكون 12 حرف على الأقل.'
       return
     }
     if (!confirm('تغيير كلمة السر؟ كل الجلسات التانية المفتوحة هتتقفل.')) return
@@ -922,6 +948,7 @@ function initSecurity() {
         method: 'POST',
         body: { currentPassword: current, newPassword: next },
       })
+      if (data.csrf) csrf = data.csrf
       $('#sec-pass-current').value = ''
       $('#sec-pass-new').value = ''
       $('#sec-pass-new2').value = ''
@@ -1219,6 +1246,8 @@ function updateAlertsBadge(data) {
       el('span', 'alerts-chip', `شغالة دلوقتي: ${fmtNum(active)}`),
       el('span', 'alerts-chip', `مقروء: ${fmtNum(data.readCount || 0)}`),
       el('span', 'alerts-chip', `الكل: ${fmtNum(data.totalCount || 0)}`),
+      el('span', 'alerts-chip' + ((data.earlyWarnings || []).length ? ' is-unread' : ''),
+        `إنذار مبكر: ${fmtNum((data.earlyWarnings || []).length)}`),
     )
   }
 }
@@ -1358,9 +1387,38 @@ function filteredAlertItems() {
   })
 }
 
+function renderEarlyWarnings(data) {
+  const box = $('#early-warnings')
+  if (!clearEl(box)) return
+  const warnings = Array.isArray(data && data.earlyWarnings)
+    ? data.earlyWarnings : []
+  if (!warnings.length) return
+  const section = el('section', 'early-warnings')
+  section.append(el('h3', 'stats-subtitle', 'إنذار مبكر لمحركات الاستخراج'))
+  section.append(el('p', 'muted',
+    'إشارات تجميعية من آخر 24 ساعة، من غير روابط أو بيانات زوار.'))
+  for (const warning of warnings) {
+    const row = el('article', 'alert-row early-warning is-' +
+      (warning.level === 'warning' ? 'warning' : 'watch'))
+    const head = el('div', 'stat-row-head')
+    head.append(el('strong', '',
+      `${warning.platformAr || warning.platform || 'منصة'} — ${warning.sourceAr || ''}`))
+    head.append(el('span', 'state-pill ' +
+      (warning.level === 'warning' ? 'state-down' : 'state-degraded'),
+      warning.level === 'warning' ? 'تحذير' : 'مراقبة'))
+    row.append(head)
+    for (const reason of warning.reasonsAr || []) {
+      row.append(el('p', 'status-line', reason))
+    }
+    section.append(row)
+  }
+  box.append(section)
+}
+
 function renderAlerts(data) {
   alertsData = data
   updateAlertsBadge(data)
+  renderEarlyWarnings(data)
   const thresholdEl = $('#alerts-threshold')
   if (thresholdEl) thresholdEl.value = data.threshold || 5
   const box = $('#alerts-list')
@@ -1820,7 +1878,7 @@ function renderAds() {
     enabled.onchange = () => { slot.enabled = enabled.checked }
     const enLabel = el('label', null); enLabel.append(enabled, document.createTextNode(' تفعيل هذا المكان'))
     const source = document.createElement('select')
-    for (const [v, t] of [['adsense', 'Google AdSense'], ['image', 'صورة ورابط'], ['custom', 'كود إعلان مخصص']]) {
+    for (const [v, t] of [['test', 'إعلان تجريبي (داخلي)'], ['adsense', 'Google AdSense'], ['image', 'صورة ورابط'], ['custom', 'كود إعلان مخصص']]) {
       const o = document.createElement('option'); o.value = v; o.textContent = t; source.append(o)
     }
     source.value = slot.source || 'adsense'
@@ -1835,6 +1893,9 @@ function renderAds() {
       field('كود إعلان مخصص (بيشتغل في إطار معزول)', slot.code, (v) => { slot.code = v }, { rows: 4, maxlength: 8000 }))
     const preview = el('div', 'ann-preview')
     preview.append(el('strong', null, 'معاينة: ' + (slot.enabled ? 'مفعّل' : 'مقفول') + ' — ' + source.options[source.selectedIndex].textContent))
+    if (slot.source === 'test') {
+      preview.append(el('p', null, 'إعلان تجريبي داخلي بهوية Vidoza، من غير شبكة خارجية أو تتبع. اقفله من «تفعيل هذا المكان» أو بدّل المصدر بإعلان حقيقي.'))
+    }
     if (slot.source === 'image' && slot.imageUrl) {
       const img = document.createElement('img'); img.src = slot.imageUrl; img.alt = slot.alt || ''
       img.style.maxWidth = '100%'; img.style.maxHeight = '160px'; preview.append(img)
@@ -1994,6 +2055,10 @@ function initAuth() {
     const pass2 = $('#setup-pass2').value
     const error = $('#setup-error')
     if (pass !== pass2) { error.textContent = 'كلمتين السر مش زي بعض.'; return }
+    if (pass.length < 12) {
+      error.textContent = 'كلمة السر لازم تكون 12 حرف على الأقل.'
+      return
+    }
     try {
       const data = await api('/api/admin/setup', { method: 'POST', body: { password: pass } })
       csrf = data.csrf || ''

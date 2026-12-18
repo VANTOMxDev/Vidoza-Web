@@ -141,6 +141,45 @@ test('pbkdf2: target is the OWASP 600k work factor', () => {
   assert.equal(S.PBKDF2_ITERATIONS, 600_000)
 })
 
+test('pbkdf2: no single deriveBits call exceeds the Workers 100k cap', async () => {
+  // Cloudflare Workers throws NotSupportedError above 100,000 iterations
+  // per deriveBits call; Node does not, which is why this passed locally
+  // while the production upgrade silently failed (2026-12-18). Simulate
+  // the cap and prove a 600k hash still derives, in capped chunks.
+  assert.equal(S.PBKDF2_MAX_PER_CALL, 100_000)
+  const subtle = globalThis.crypto.subtle
+  const realDerive = subtle.deriveBits.bind(subtle)
+  const seen = []
+  subtle.deriveBits = (params, key, bits) => {
+    seen.push(params.iterations)
+    if (params.iterations > 100_000) {
+      const e = new Error('Pbkdf2 failed: iteration counts above 100000 are not supported')
+      e.name = 'NotSupportedError'
+      return Promise.reject(e)
+    }
+    return realDerive(params, key, bits)
+  }
+  try {
+    const salt = 'aabbccddeeff00112233445566778899'
+    const hash600 = await S.pbkdf2Hex('owner-password-1', salt, 600_000)
+    assert.deepEqual(seen, [100_000, 100_000, 100_000, 100_000, 100_000, 100_000])
+    // Deterministic: same inputs verify; wrong password does not.
+    assert.equal(await S.pbkdf2Hex('owner-password-1', salt, 600_000), hash600)
+    assert.notEqual(await S.pbkdf2Hex('owner-password-2', salt, 600_000), hash600)
+    // Legacy <=100k hashes are plain single-round PBKDF2, unchanged.
+    seen.length = 0
+    const key = await subtle.importKey(
+      'raw', new TextEncoder().encode('owner-password-1'), 'PBKDF2', false, ['deriveBits'])
+    const direct = Buffer.from(await realDerive(
+      { name: 'PBKDF2', hash: 'SHA-256',
+        salt: Buffer.from(salt, 'hex'), iterations: 100_000 }, key, 256)).toString('hex')
+    assert.equal(await S.pbkdf2Hex('owner-password-1', salt, 100_000), direct)
+    assert.deepEqual(seen, [100_000])
+  } finally {
+    subtle.deriveBits = realDerive
+  }
+})
+
 test('lockout bucket key never contains the raw IP', async () => {
   const key = await S.loginFailKey('203.0.113.7')
   assert.ok(key.startsWith('loginfail:'))
@@ -172,7 +211,19 @@ test('login: 100k hash upgrades to 600k with a rotated salt, password unchanged'
   const db = await freshDb()
   const before = await seedAuth(db, 'owner-password-1', 100_000)
   const env = { CONTENT_DB: db }
-  const res = await handleApi(loginReq('owner-password-1', '198.51.100.1'), env, {})
+  // Run the login under the Workers deriveBits cap: this is the exact
+  // production condition that silently blocked the upgrade.
+  const subtle = globalThis.crypto.subtle
+  const realDerive = subtle.deriveBits.bind(subtle)
+  subtle.deriveBits = (params, key, bits) => params.iterations > 100_000
+    ? Promise.reject(Object.assign(new Error('cap'), { name: 'NotSupportedError' }))
+    : realDerive(params, key, bits)
+  let res
+  try {
+    res = await handleApi(loginReq('owner-password-1', '198.51.100.1'), env, {})
+  } finally {
+    subtle.deriveBits = realDerive
+  }
   assert.equal(res.status, 200)
   const after = JSON.parse(await S.storeGet(db, 'auth'))
   assert.equal(after.iterations, 600_000)
@@ -286,11 +337,12 @@ test('clear temp cache: only temp keys removed, data preserved', async () => {
   assert.equal((await S.clearTempCache(db)).length, 0)
 })
 
-test('ads: defaults off, validation, readiness', async () => {
+test('ads: test creative on by default, validation, readiness', async () => {
   const db = await freshDb()
   const ads = await S.readAds(db)
-  assert.equal(ads['below-tool'].enabled, false)
-  assert.equal(S.adSlotReady(ads['below-tool']), false)
+  assert.equal(ads['below-tool'].enabled, true)
+  assert.equal(ads['below-tool'].source, 'test')
+  assert.equal(S.adSlotReady(ads['below-tool']), true)
   const good = S.validateAds({ 'below-tool': { enabled: true, source: 'adsense',
     publisherId: 'ca-pub-1234567890123456', slotId: '1234567890' } })
   assert.equal(S.adSlotReady(good['below-tool']), true)

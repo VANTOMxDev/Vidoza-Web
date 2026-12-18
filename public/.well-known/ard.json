@@ -5,116 +5,168 @@
   "language": "ar",
   "entries": [
     {
-      "identifier": "vidoza-home",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:home",
       "displayName": "Vidoza - Online Video Downloader for 8 Platforms",
       "url": "https://vidoza-web.pages.dev/",
       "type": "text/html",
       "description": "الصفحة الرئيسية: الصق الرابط، اكتشف المنصة تلقائيًا، اختر الجودة ونوع التنزيل (فيديو أو صوت أو الاثنان).",
-      "representativeQueries": ["online video downloader", "download video from link", "تنزيل فيديو من رابط", "تنزيل صوت من فيديو"]
+      "representativeQueries": [
+        "online video downloader",
+        "download video from link",
+        "تنزيل فيديو من رابط",
+        "تنزيل صوت من فيديو"
+      ]
     },
     {
-      "identifier": "vidoza-instagram",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:instagram",
       "displayName": "تنزيل إنستجرام - Vidoza Instagram Downloader",
       "url": "https://vidoza-web.pages.dev/instagram",
       "type": "text/html",
       "description": "دليل تنزيل ريلز ومنشورات وصور وكاروسيل إنستجرام العامة بجودات حقيقية.",
-      "representativeQueries": ["instagram reel downloader", "download instagram video", "تنزيل ريلز إنستجرام"]
+      "representativeQueries": [
+        "instagram reel downloader",
+        "download instagram video",
+        "تنزيل ريلز إنستجرام"
+      ]
     },
     {
-      "identifier": "vidoza-facebook",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:facebook",
       "displayName": "تنزيل فيسبوك - Vidoza Facebook Downloader",
       "url": "https://vidoza-web.pages.dev/facebook",
       "type": "text/html",
       "description": "دليل تنزيل فيديو وريلز فيسبوك وروابط المشاركة والألبومات العامة.",
-      "representativeQueries": ["facebook video downloader", "download facebook reel", "تنزيل فيديو فيسبوك"]
+      "representativeQueries": [
+        "facebook video downloader",
+        "download facebook reel",
+        "تنزيل فيديو فيسبوك"
+      ]
     },
     {
-      "identifier": "vidoza-x",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:x",
       "displayName": "تنزيل إكس - Vidoza X Downloader",
       "url": "https://vidoza-web.pages.dev/x",
       "type": "text/html",
       "description": "دليل تنزيل فيديو وصور منشورات إكس (تويتر) العامة بكل الجودات.",
-      "representativeQueries": ["x video downloader", "twitter video download", "تنزيل فيديو إكس"]
+      "representativeQueries": [
+        "x video downloader",
+        "twitter video download",
+        "تنزيل فيديو إكس"
+      ]
     },
     {
-      "identifier": "vidoza-pinterest",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:pinterest",
       "displayName": "تنزيل بينترست - Vidoza Pinterest Downloader",
       "url": "https://vidoza-web.pages.dev/pinterest",
       "type": "text/html",
       "description": "دليل تنزيل صور بينترست الأصلية وفيديوهات البنز العامة.",
-      "representativeQueries": ["pinterest image downloader", "download pinterest pin", "تنزيل صور بينترست"]
+      "representativeQueries": [
+        "pinterest image downloader",
+        "download pinterest pin",
+        "تنزيل صور بينترست"
+      ]
     },
     {
-      "identifier": "vidoza-threads",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:threads",
       "displayName": "تنزيل ثريدز - Vidoza Threads Downloader",
       "url": "https://vidoza-web.pages.dev/threads",
       "type": "text/html",
       "description": "دليل تنزيل فيديو وصور منشورات ثريدز العامة وروابط المشاركة.",
-      "representativeQueries": ["threads video downloader", "download threads post media", "تنزيل فيديو ثريدز"]
+      "representativeQueries": [
+        "threads video downloader",
+        "download threads post media",
+        "تنزيل فيديو ثريدز"
+      ]
     },
     {
-      "identifier": "vidoza-tiktok",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:tiktok",
       "displayName": "تنزيل تيك توك - Vidoza TikTok Downloader",
       "url": "https://vidoza-web.pages.dev/tiktok",
       "type": "text/html",
       "description": "دليل تنزيل فيديو تيك توك العام والسلايدشو بصوته.",
-      "representativeQueries": ["tiktok video downloader", "download tiktok with sound", "تنزيل فيديو تيك توك"]
+      "representativeQueries": [
+        "tiktok video downloader",
+        "download tiktok with sound",
+        "تنزيل فيديو تيك توك"
+      ]
     },
     {
-      "identifier": "vidoza-youtube",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:youtube",
       "displayName": "تنزيل يوتيوب - Vidoza YouTube Downloader",
       "url": "https://vidoza-web.pages.dev/youtube",
       "type": "text/html",
       "description": "دليل تنزيل فيديو وShorts يوتيوب العام بكل الجودات، فيديو أو صوت.",
-      "representativeQueries": ["youtube video downloader", "download youtube shorts", "تنزيل فيديو يوتيوب"]
+      "representativeQueries": [
+        "youtube video downloader",
+        "download youtube shorts",
+        "تنزيل فيديو يوتيوب"
+      ]
     },
     {
-      "identifier": "vidoza-snapchat",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:snapchat",
       "displayName": "تنزيل سناب شات - Vidoza Snapchat Downloader",
       "url": "https://vidoza-web.pages.dev/snapchat",
       "type": "text/html",
       "description": "دليل تنزيل Spotlight والبروفايلات العامة في سناب شات.",
-      "representativeQueries": ["snapchat spotlight downloader", "download snapchat public video", "تنزيل سبوت لايت سناب شات"]
+      "representativeQueries": [
+        "snapchat spotlight downloader",
+        "download snapchat public video",
+        "تنزيل سبوت لايت سناب شات"
+      ]
     },
     {
-      "identifier": "vidoza-privacy",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:privacy",
       "displayName": "سياسة الخصوصية - Vidoza Privacy Policy",
       "url": "https://vidoza-web.pages.dev/privacy",
       "type": "text/html",
       "description": "سجل الروابط مؤقت في جلسة المتصفح فقط ويتم حذفه تلقائيًا، ولا يوجد تخزين دائم.",
-      "representativeQueries": ["vidoza privacy policy", "سياسة خصوصية Vidoza"]
+      "representativeQueries": [
+        "vidoza privacy policy",
+        "سياسة خصوصية Vidoza"
+      ]
     },
     {
-      "identifier": "vidoza-terms",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:terms",
       "displayName": "شروط الاستخدام - Vidoza Terms of Use",
       "url": "https://vidoza-web.pages.dev/terms",
       "type": "text/html",
       "description": "شروط الاستخدام المسؤول وحدود المحتوى المقيد وحقوق النشر.",
-      "representativeQueries": ["vidoza terms of use", "شروط استخدام Vidoza"]
+      "representativeQueries": [
+        "vidoza terms of use",
+        "شروط استخدام Vidoza"
+      ]
     },
     {
-      "identifier": "vidoza-sitemap",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:sitemap",
       "displayName": "خريطة موقع Vidoza - Sitemap",
       "url": "https://vidoza-web.pages.dev/sitemap.xml",
       "type": "application/xml",
       "description": "خريطة XML بكل صفحات الموقع: الرئيسية وصفحات المنصات الثمانية والخصوصية والشروط.",
-      "representativeQueries": ["vidoza sitemap", "خريطة موقع Vidoza"]
+      "representativeQueries": [
+        "vidoza sitemap",
+        "خريطة موقع Vidoza"
+      ]
     },
     {
-      "identifier": "vidoza-llms",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:llms",
       "displayName": "Vidoza llms.txt",
       "url": "https://vidoza-web.pages.dev/llms.txt",
       "type": "text/plain",
       "description": "ملخص الموقع وروابطه الأساسية لوكلاء الذكاء الاصطناعي.",
-      "representativeQueries": ["vidoza llms.txt", "vidoza for ai agents"]
+      "representativeQueries": [
+        "vidoza llms.txt",
+        "vidoza for ai agents"
+      ]
     },
     {
-      "identifier": "vidoza-robots",
+      "identifier": "urn:air:vidoza-web.pages.dev:pages:robots",
       "displayName": "Vidoza robots.txt",
       "url": "https://vidoza-web.pages.dev/robots.txt",
       "type": "text/plain",
       "description": "تعليمات محركات البحث ورابط خريطة الموقع.",
-      "representativeQueries": ["vidoza robots.txt"]
+      "representativeQueries": [
+        "vidoza robots.txt",
+        "Vidoza robots.txt"
+      ]
     }
   ]
 }

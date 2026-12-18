@@ -1,7 +1,10 @@
+@font-face{font-family:'Tajawal Fallback';src:local('Arial'),local('Segoe UI'),local('Roboto');size-adjust:104%;ascent-override:92%;descent-override:28%;line-gap-override:0%}
 *{box-sizing:border-box}
-html,body{margin:0;overflow-x:clip;background:#191B1F;color:#fff;font-family:Tajawal,system-ui,sans-serif}
+html,body{margin:0;overflow-x:clip;background:#191B1F;color:#fff;font-family:Tajawal,'Tajawal Fallback',system-ui,sans-serif}
 ::selection{background:#C51D24;color:#fff}
 :focus-visible{outline:2px solid #E52A30;outline-offset:2px}
+.skip-link{position:absolute;inset-inline-start:1rem;top:-4rem;z-index:70;border-radius:9999px;background:#1E1F23;color:#fff;padding:.625rem 1.25rem;font-weight:700;transition:top .15s ease}
+.skip-link:focus-visible{top:1rem}
 a{text-decoration:none}
 .page{position:relative;min-height:100vh;overflow:hidden;background:#191B1F}
 .disc{position:absolute;border-radius:9999px;background:radial-gradient(circle at 32% 28%,#23242a 0%,#1e1f23 62%,#1b1c20 100%);box-shadow:18px 22px 44px rgba(0,0,0,.5),inset 1px 1px 0 rgba(255,255,255,.05);pointer-events:none}
@@ -14,7 +17,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
 .logo .word span{color:#E52A30}
 nav.main{display:flex;order:3;width:100%;flex-wrap:wrap;justify-content:center;align-items:center;gap:.9rem 1.25rem;padding-top:.9rem;font-size:.9rem;font-weight:700}
 nav.main a{color:#A5A5AA}nav.main a:hover{color:#fff}
-.btn-brand{background:linear-gradient(135deg,#E52A30,#C51D24 55%,#951519);transition:transform .15s ease,box-shadow .15s ease,filter .15s ease}
+.btn-brand{background:linear-gradient(135deg,#E1282E,#C51D24 55%,#951519);transition:transform .15s ease,box-shadow .15s ease,filter .15s ease}
 .btn-brand:hover{filter:brightness(1.08);transform:translateY(-1px)}
 .btn-brand:active{transform:translateY(1px)}
 .cta{border-radius:9999px;padding:.625rem 1.25rem;font-size:.875rem;font-weight:700;color:#fff;box-shadow:0 10px 34px rgba(197,29,36,.38)}

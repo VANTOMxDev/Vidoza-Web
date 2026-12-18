@@ -169,6 +169,8 @@ test('W01+W02 integration: signed valid + Range passthrough + filename', async (
   }, () => handleApi(new Request(downloadReq(sig).url, {
     headers: { 'cf-connecting-ip': '203.0.113.51', range: 'bytes=0-99' } }), { ...env }, {}))
   assert.equal(res.status, 206)
+  // Phase 5D Stage 1: download success stream carries X-Request-Id.
+  assert.ok(res.headers.get('x-request-id'))
   assert.equal(seenRange, 'bytes=0-99')
   assert.match(res.headers.get('content-disposition'), /v\.mp4/)
   assert.equal(await drain(res.body), 100)

@@ -18,13 +18,33 @@ export default function QrShare({ url, t, onClose }: {
   onClose: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const closeRef = useRef<HTMLButtonElement | null>(null)
   const [notice, setNotice] = useState<NoticeState | null>(null)
   const [failed, setFailed] = useState(false)
 
+  // Modal focus management (Phase 10): move focus into the dialog on
+  // open, trap Tab inside it, and restore focus to the opener on close.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const opener = document.activeElement as HTMLElement | null
+    closeRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { onClose(); return }
+      if (e.key !== 'Tab' || !dialogRef.current) return
+      const focusables = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'),
+      )
+      if (focusables.length === 0) return
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      opener?.focus?.({ preventScroll: true })
+    }
   }, [onClose])
 
   useEffect(() => {
@@ -111,12 +131,14 @@ export default function QrShare({ url, t, onClose }: {
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-sm rounded-[28px] border border-line/70 bg-card p-6 text-center shadow-raise"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-black">{t.qrTitle}</h2>
           <button
+            ref={closeRef}
             type="button"
             aria-label={t.qrClose}
             onClick={onClose}

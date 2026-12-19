@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /admin
+Disallow: /api/
 Disallow: /api/admin/
 
 Sitemap: https://vidoza-web.pages.dev/sitemap.xml

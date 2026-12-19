@@ -45,3 +45,12 @@ npm run build: success. CI run: see PR #4 checks after push.
 ## Production impact
 No merge, no deploy, no Production D1 writes, no Cloudflare secret
 changes, no vc58 changes.
+
+## CI push blocker (verified 2026-12-19)
+Commit 2bc38cfd3431270472cc1ed9e94ecaa63572d140 pushed to the branch.
+Pushing `.github/workflows/ci.yml` was refused by GitHub:
+403 "Resource not accessible by integration" (GitHub App lacks
+workflows permission). Workflow file is ready locally at
+.github/workflows/ci.yml; owner must grant workflows permission to the
+Muse GitHub App or add the file himself, then CI will run on PR/push.
+No CI run exists yet — not claimed.

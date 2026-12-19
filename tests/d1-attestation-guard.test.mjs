@@ -14,21 +14,24 @@ import { DatabaseSync } from 'node:sqlite'
 import {
   handleApi, __adminSecurityTest as S, __reliabilityTest as R,
 } from '../worker-api.js'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 
 const PREVIEW_ID = '11111111-1111-4111-8111-111111111111'
 const PRODUCTION_ID = '22222222-2222-4222-8222-222222222222'
 const OTHER_ID = '33333333-3333-4333-8333-333333333333'
-const ATTEST_SECRET = 'local-attestation-secret-local-0123456789'
+const ATTEST_SECRET = 'test-attestation-secret-0123456789abcdef'
 
 const PREVIEW_CLAIMS = {
   VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
   VIDOZA_D1_DATABASE_ID: PREVIEW_ID,
   VIDOZA_PRODUCTION_D1_DATABASE_ID: PRODUCTION_ID,
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef',
 }
 const PRODUCTION_CLAIMS = {
   VIDOZA_ENVIRONMENT: 'production', CF_PAGES_BRANCH: 'main',
   VIDOZA_D1_DATABASE_ID: PRODUCTION_ID,
   VIDOZA_PRODUCTION_D1_DATABASE_ID: PRODUCTION_ID,
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef',
 }
 
 function fakeD1() {
@@ -56,12 +59,7 @@ function seedAttestation(db, value) {
     'ON CONFLICT(k) DO UPDATE SET v = excluded.v')
     .run(typeof value === 'string' ? value : JSON.stringify(value))
 }
-const att = (environment, databaseId, extra = {}) =>
-  ({ v: 1, environment, databaseId, ...extra })
-const sign = (environment, databaseId, secret = ATTEST_SECRET) =>
-  crypto.createHmac('sha256', secret)
-    .update(`vidoza-d1-attestation-v1\n${environment}\n` +
-      databaseId.toLowerCase()).digest('hex')
+const att = makeAttestation
 
 function freshEnv(claims, attestation) {
   R.resetSchemaCache()
@@ -161,8 +159,7 @@ test('invalid attestation rows fail closed', async () => {
 })
 
 test('signed attestation: verify, tamper, and no-downgrade rules', async () => {
-  const signed = att('preview', PREVIEW_ID,
-    { sig: sign('preview', PREVIEW_ID) })
+  const signed = att('preview', PREVIEW_ID)
   const okEnv = freshEnv(
     { ...PREVIEW_CLAIMS, VIDOZA_D1_ATTESTATION_SECRET: ATTEST_SECRET },
     signed)
@@ -173,24 +170,26 @@ test('signed attestation: verify, tamper, and no-downgrade rules', async () => {
   // Tampered signature.
   const tampered = freshEnv(
     { ...PREVIEW_CLAIMS, VIDOZA_D1_ATTESTATION_SECRET: ATTEST_SECRET },
-    att('preview', PREVIEW_ID, { sig: sign('production', PRODUCTION_ID) }))
+    att('preview', PREVIEW_ID, { sig: '0'.repeat(64) }))
   assert.equal((await R.verifyEnvironmentAttestation(tampered.env)).state,
     'attestation-signature-invalid')
-  // Secret configured, row unsigned -> required.
-  const unsigned = freshEnv(
-    { ...PREVIEW_CLAIMS, VIDOZA_D1_ATTESTATION_SECRET: ATTEST_SECRET },
-    att('preview', PREVIEW_ID))
+  const unsigned = freshEnv(PREVIEW_CLAIMS,
+    { v: 1, environment: 'preview', databaseId: PREVIEW_ID })
   assert.equal((await R.verifyEnvironmentAttestation(unsigned.env)).state,
-    'attestation-signature-required')
-  // Signed row, no secret here -> unverifiable, never downgraded.
-  const noSecret = freshEnv(PREVIEW_CLAIMS, signed)
+    'attestation-invalid')
+  const noSecret = freshEnv(
+    { ...PREVIEW_CLAIMS, VIDOZA_D1_ATTESTATION_SECRET: undefined }, signed)
   assert.equal((await R.verifyEnvironmentAttestation(noSecret.env)).state,
-    'attestation-unverifiable')
+    'attestation-secret-required')
+  const expired = freshEnv(PREVIEW_CLAIMS, att('preview', PREVIEW_ID,
+    { issuedAt: Date.now()-40*24*3600_000, expiresAt: Date.now()-1000 }))
+  assert.equal((await R.verifyEnvironmentAttestation(expired.env)).state,
+    'attestation-expired')
   // Short secret is a configuration error, value never leaked.
   const short = freshEnv(
     { ...PREVIEW_CLAIMS, VIDOZA_D1_ATTESTATION_SECRET: 'short' }, signed)
   const sv = await R.verifyEnvironmentAttestation(short.env)
-  assert.equal(sv.state, 'attestation-secret-invalid')
+  assert.equal(sv.state, 'attestation-secret-required')
   assert.deepEqual(sv.invalid, ['VIDOZA_D1_ATTESTATION_SECRET'])
   assert.ok(!JSON.stringify(sv).includes('short'))
 })
@@ -287,4 +286,30 @@ test('attested production login passes; error text leaks no IDs', async () => {
       !e.message.includes(PREVIEW_ID) &&
       !e.message.includes(PRODUCTION_ID) &&
       e.message.includes('attestation-environment-mismatch'))
+})
+
+test('ZERO-WRITE: recorder proves no mutation before proof', async () => {
+  // Instrumented binding recording every SQL statement; rejection
+  // paths (admin mutation, crash report, public GET schema DDL)
+  // must issue zero INSERT/UPDATE/DELETE/CREATE/ALTER/DROP.
+  const writes = []
+  const { db, env } = freshEnv(PREVIEW_CLAIMS,
+    att('production', PRODUCTION_ID)) // cloned/misbound production
+  const orig = db.prepare.bind(db)
+  db.prepare = (sql) => {
+    if (/^\s*(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|REPLACE)/i.test(sql)) writes.push(sql)
+    return orig(sql)
+  }
+  env.CONTENT_DB = db
+  for (const [path, opts] of [
+    ['/api/admin/setup', { method: 'POST', body: { password: 'test-passphrase-123' } }],
+    ['/api/admin/login', { method: 'POST', body: { password: 'x'.repeat(12) } }],
+    ['/api/content', {}],
+    ['/api/app-announcement', {}],
+    ['/api/platform-status', {}],
+  ]) {
+    const res = await handleApi(req(path, opts), env, {})
+    assert.ok([200, 503].includes(res.status), path + ' ' + res.status)
+  }
+  assert.deepEqual(writes, [], 'no D1 mutation before identity proof')
 })

@@ -1,6 +1,7 @@
 // Phase 2.1 local security tests: SEC-W01/W02/W03. No network, no
 // production: upstream fetch and D1 are local fixtures/mocks.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import { handleApi, __securityTest as T } from '../worker-api.js'
 
@@ -11,7 +12,8 @@ const env = { DOWNLOAD_SIGNING_SECRET: SECRET,
   VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
   VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
   VIDOZA_PRODUCTION_D1_DATABASE_ID:
-    '22222222-2222-4222-8222-222222222222' }
+    '22222222-2222-4222-8222-222222222222',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef' }
 const MEDIA = 'https://video.xx.fbcdn.net/v/test.mp4?oh=abc'
 
 // ---- SEC-W01 signing
@@ -100,10 +102,7 @@ function fakeDb() {
             async run() { return {} },
             async first() {
               if (sql.includes('schema_meta')) {
-                return { v: JSON.stringify({ v: 1,
-                  environment: 'preview',
-                  databaseId:
-                    '11111111-1111-4111-8111-111111111111' }) }
+                return { v: JSON.stringify(makeAttestation('preview', '11111111-1111-4111-8111-111111111111')) }
               }
               if (sql.includes('rate_limits') && sql.includes('INSERT')) {
                 const [bucket, windowStart] = args

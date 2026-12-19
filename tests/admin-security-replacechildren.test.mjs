@@ -5,6 +5,7 @@
 // Local fake D1 + DOM stub only — no network, no production, and the
 // owner's real password is never used.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
@@ -20,6 +21,7 @@ const VALID_PREVIEW_ENV = {
   VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
   VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
   VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef',
 }
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
@@ -32,8 +34,7 @@ function fakeD1() {
     '(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
   sqlite.prepare('INSERT INTO schema_meta (k, v, updated_at) ' +
     "VALUES ('d1_identity_attestation', ?, 0)").run(JSON.stringify(
-    { v: 1, environment: 'preview',
-      databaseId: '11111111-1111-4111-8111-111111111111' }))
+    makeAttestation('preview', '11111111-1111-4111-8111-111111111111')))
   const wrap = (sql, args) => ({
     async run() { sqlite.prepare(sql).run(...args); return {} },
     async first() { return sqlite.prepare(sql).get(...args) ?? null },
@@ -50,7 +51,7 @@ function fakeD1() {
 async function freshDb() {
   S.resetSchemaCache()
   const db = fakeD1()
-  await S.ensureSchema(db)
+  await S.verifyEnvironmentAttestation({ CONTENT_DB: db, ...VALID_PREVIEW_ENV }); await S.ensureSchema(db)
   return db
 }
 

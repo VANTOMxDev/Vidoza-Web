@@ -2,6 +2,7 @@
 // warning) local tests. Synthetic data only: no network, no
 // production D1, no real URLs beyond clearly-fake examples.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -179,6 +180,14 @@ function fakeD1() {
 test('early warning integration: aggregates only, additive in alerts payload', async () => {
   A.resetSchemaCache()
   const db = fakeD1()
+  db.sqlite.exec('CREATE TABLE schema_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
+  db.sqlite.prepare("INSERT INTO schema_meta VALUES ('d1_identity_attestation', ?, 0)")
+    .run(JSON.stringify(makeAttestation('preview','11111111-1111-4111-8111-111111111111')))
+  await A.verifyEnvironmentAttestation({ CONTENT_DB: db,
+    VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+    VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
+    VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
+    VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef' })
   await A.ensureSchema(db)
   const now = Date.now()
   // TikTok web: sustained fault streak + repeated timeouts (synthetic).

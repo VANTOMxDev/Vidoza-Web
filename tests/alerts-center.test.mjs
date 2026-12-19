@@ -4,6 +4,7 @@
 // not reopening after clear, and unauthenticated route rejection.
 // Local fake D1 only — no network, no production, no password.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,6 +15,7 @@ const VALID_PREVIEW_ENV = {
   VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
   VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
   VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef',
 }
 
 function fakeD1() {
@@ -24,8 +26,7 @@ function fakeD1() {
     '(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
   sqlite.prepare('INSERT INTO schema_meta (k, v, updated_at) ' +
     "VALUES ('d1_identity_attestation', ?, 0)").run(JSON.stringify(
-    { v: 1, environment: 'preview',
-      databaseId: '11111111-1111-4111-8111-111111111111' }))
+    makeAttestation('preview', '11111111-1111-4111-8111-111111111111')))
   const wrap = (sql, args) => ({
     async run() { sqlite.prepare(sql).run(...args); return {} },
     async first() { return sqlite.prepare(sql).get(...args) ?? null },
@@ -42,7 +43,7 @@ function fakeD1() {
 async function freshDb() {
   A.resetSchemaCache()
   const db = fakeD1()
-  await A.ensureSchema(db)
+  await A.verifyEnvironmentAttestation({ CONTENT_DB: db, ...VALID_PREVIEW_ENV }); await A.ensureSchema(db)
   return db
 }
 

@@ -6,6 +6,7 @@
 // production access. Lighthouse-100 surfaces (homepage HTML/CSS/JS)
 // are deliberately untouched by this batch.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -52,11 +53,13 @@ const VALID_PREVIEW = {
   VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
   VIDOZA_D1_DATABASE_ID: PREVIEW_D1_ID,
   VIDOZA_PRODUCTION_D1_DATABASE_ID: PRODUCTION_D1_ID,
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef',
 }
 const VALID_PRODUCTION = {
   VIDOZA_ENVIRONMENT: 'production', CF_PAGES_BRANCH: 'main',
   VIDOZA_D1_DATABASE_ID: PRODUCTION_D1_ID,
   VIDOZA_PRODUCTION_D1_DATABASE_ID: PRODUCTION_D1_ID,
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef',
 }
 function freshEnv(extra = {}) {
   R.resetSchemaCache()
@@ -75,7 +78,7 @@ function freshEnv(extra = {}) {
     '(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
   db.sqlite.prepare('INSERT INTO schema_meta (k, v, updated_at) ' +
     "VALUES ('d1_identity_attestation', ?, 0)")
-    .run(JSON.stringify({ v: 1, environment: declared, databaseId }))
+    .run(JSON.stringify(makeAttestation(declared, databaseId)))
   return { db, env }
 }
 let ipSeq = 0
@@ -90,7 +93,7 @@ function req(pathname, { method = 'GET', body, cookie, csrf, ip } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
 }
-async function seedAuth(db, password, iterations = 1000) {
+async function seedAuth(db, password, iterations = 1000, env = null) {
   const salt = 'aabbccddeeff00112233445566778899'
   const auth = {
     salt,
@@ -99,16 +102,23 @@ async function seedAuth(db, password, iterations = 1000) {
     sessionSecret: 'f'.repeat(64),
     createdAt: new Date().toISOString(),
   }
-  await S.storePut(db, 'auth', JSON.stringify(auth))
+  const v = await S.verifyEnvironmentAttestation(
+    env || { CONTENT_DB: db, ...VALID_PREVIEW })
+  if (v.ok) await S.storePut(db, 'auth', JSON.stringify(auth))
+  else { // blocked-claim fixture: direct sqlite seed only
+    db.sqlite.exec('CREATE TABLE IF NOT EXISTS db (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)')
+    db.sqlite.prepare("INSERT OR REPLACE INTO db VALUES ('auth', ?, NULL)")
+      .run(JSON.stringify(auth))
+  }
   return auth
 }
 const cookiePair = (res) =>
   (res.headers.get('set-cookie') || '').split(';')[0]
 
 // --------------------------------------------------------------- WS3
-test('WS3 schema: version recorded; cold-isolate fast path is 1 read', async () => {
+test('WS3 schema: version recorded; cold-isolate fast path is 2 reads', async () => {
   const { db } = freshEnv()
-  await S.ensureSchema(db)
+  await S.verifyEnvironmentAttestation({ CONTENT_DB: db, ...VALID_PREVIEW }); await S.ensureSchema(db)
   const row = db.sqlite.prepare(
     "SELECT v FROM schema_meta WHERE k='schema_version'").get()
   assert.equal(Number(row.v), R.SCHEMA_VERSION)
@@ -122,13 +132,13 @@ test('WS3 schema: version recorded; cold-isolate fast path is 1 read', async () 
   // Second isolate: version check only, no DDL storm.
   R.resetSchemaCache()
   const before = db.prepares
-  await S.ensureSchema(db)
-  assert.equal(db.prepares - before, 1)
+  await S.verifyEnvironmentAttestation({ CONTENT_DB: db, ...VALID_PREVIEW }); await S.ensureSchema(db)
+  assert.equal(db.prepares - before, 2) // attestation probe + version read
 })
 
 test('WS3 schema: database newer than code fails closed 503', async () => {
   const { db } = freshEnv()
-  await S.ensureSchema(db)
+  await S.verifyEnvironmentAttestation({ CONTENT_DB: db, ...VALID_PREVIEW }); await S.ensureSchema(db)
   db.sqlite.prepare(
     "UPDATE schema_meta SET v=? WHERE k='schema_version'")
     .run(String(R.SCHEMA_VERSION + 1))
@@ -228,7 +238,7 @@ test('WS3 env guard: claims never prove identity, attestation does', async () =>
     const f = extra === null
       ? freshEnv({ VIDOZA_ENVIRONMENT: undefined })
       : freshEnv(extra)
-    await seedAuth(f.db, 'owner-password-1')
+    await seedAuth(f.db, 'owner-password-1', 1000, f.env)
     const res = await handleApi(req('/api/admin/login', {
       method: extra === null ? 'PUT' : 'POST',
       body: { password: 'owner-password-1' },
@@ -247,7 +257,7 @@ test('WS3 env guard: claims never prove identity, attestation does', async () =>
   for (const extra of [{}, VALID_PRODUCTION,
     { CF_PAGES_BRANCH: undefined }]) {
     const f = freshEnv(extra)
-    await seedAuth(f.db, 'owner-password-1')
+    await seedAuth(f.db, 'owner-password-1', 1000, f.env)
     const res = await handleApi(req('/api/admin/login', {
       method: 'POST', body: { password: 'owner-password-1' },
     }), f.env, {})

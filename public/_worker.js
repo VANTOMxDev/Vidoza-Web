@@ -2615,12 +2615,12 @@ function dbOf(env) {
 //                               database (required claim, identical
 //                               in both environments)
 //   VIDOZA_D1_ATTESTATION_SECRET
-//                               optional secret (>= 32 chars). When
-//                               set, the attestation row must carry
-//                               a valid HMAC-SHA256 signature; when
-//                               a row is signed but no secret is
-//                               configured here, verification fails
-//                               closed (no silent downgrade).
+//                               REQUIRED secret (>= 32 chars, per-
+//                               environment, never in the database).
+//                               Attestation v2 must carry a valid
+//                               HMAC-SHA256 signature + attestationId
+//                               + issuedAt/expiresAt (<=90 days);
+//                               missing/expired/unsigned fails closed.
 //
 // PROOF is a deployment-time attestation stored INSIDE the physical
 // database itself, seeded out-of-band at provisioning/deploy time
@@ -2676,6 +2676,10 @@ const D1_UUID_RE =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 const D1_ATTESTATION_KEY = 'd1_identity_attestation'
+// DB objects whose identity verified this isolate; schema DDL may
+// only write to these (zero-write before proof).
+const attestedDbs = new WeakSet()
+const ATTESTATION_MAX_LIFETIME_MS = 90*24*3600_000
 
 function environmentClaims(env) {
   return {
@@ -2742,9 +2746,10 @@ function environmentGuard(env) {
     claimsOk: true, isProductionDeployment }
 }
 
-function attestationMessage(environment, databaseId) {
-  return `vidoza-d1-attestation-v1\n${environment}\n` +
-    String(databaseId).toLowerCase()
+function attestationMessage(a) {
+  return ['vidoza-d1-attestation-v2', a.environment,
+    String(a.databaseId).toLowerCase(), a.attestationId,
+    a.issuedAt, a.expiresAt].join('\n')
 }
 
 /** Full guard: claims + attestation read from the actually-bound
@@ -2774,35 +2779,35 @@ async function verifyEnvironmentAttestation(env) {
   let att
   try { att = JSON.parse(row.v) } catch { att = null }
   if (!att || typeof att !== 'object' || Array.isArray(att) ||
-      att.v !== 1 ||
+      att.v !== 2 ||
       (att.environment !== 'production' &&
         att.environment !== 'preview') ||
       typeof att.databaseId !== 'string' ||
       !D1_UUID_RE.test(att.databaseId) ||
-      (att.sig !== undefined &&
-        (typeof att.sig !== 'string' || !/^[0-9a-f]{64}$/.test(att.sig)))) {
+      typeof att.attestationId !== 'string' ||
+      !D1_UUID_RE.test(att.attestationId) ||
+      !Number.isSafeInteger(att.issuedAt) ||
+      !Number.isSafeInteger(att.expiresAt) ||
+      typeof att.sig !== 'string' || !/^[0-9a-f]{64}$/.test(att.sig)) {
     return { ...claims, state: 'attestation-invalid' }
   }
   const secret = env && env.VIDOZA_D1_ATTESTATION_SECRET
-  const hasSecret = typeof secret === 'string' && secret.length > 0
-  if (hasSecret && secret.length < 32) {
-    return { ...claims, state: 'attestation-secret-invalid',
+  if (typeof secret !== 'string' || secret.length < 32) {
+    return { ...claims, state: 'attestation-secret-required',
       invalid: ['VIDOZA_D1_ATTESTATION_SECRET'] }
   }
-  if (hasSecret && !att.sig) {
-    return { ...claims, state: 'attestation-signature-required' }
+  const nowMs = Date.now()
+  if (att.issuedAt > nowMs + 300_000 ||
+      att.expiresAt <= att.issuedAt ||
+      att.expiresAt - att.issuedAt > ATTESTATION_MAX_LIFETIME_MS) {
+    return { ...claims, state: 'attestation-invalid' }
   }
-  if (!hasSecret && att.sig) {
-    // Signed row, no way to verify here: fail closed instead of
-    // silently downgrading to an unsigned check.
-    return { ...claims, state: 'attestation-unverifiable' }
+  if (att.expiresAt <= nowMs) {
+    return { ...claims, state: 'attestation-expired' }
   }
-  if (hasSecret) {
-    const expected = await hmacTextHex(secret,
-      attestationMessage(att.environment, att.databaseId))
-    if (!timingSafeEqual(expected, att.sig)) {
-      return { ...claims, state: 'attestation-signature-invalid' }
-    }
+  const expected = await hmacTextHex(secret, attestationMessage(att))
+  if (!timingSafeEqual(expected, att.sig)) {
+    return { ...claims, state: 'attestation-signature-invalid' }
   }
   if (att.environment !== declared) {
     // The classic misbind: env claims preview, the bound database
@@ -2812,8 +2817,9 @@ async function verifyEnvironmentAttestation(env) {
   if (att.databaseId.toLowerCase() !== boundId.toLowerCase()) {
     return { ...claims, state: 'attestation-database-mismatch' }
   }
+  attestedDbs.add(db)
   return { ...claims, state: 'ok', ok: true, attested: true,
-    signed: !!att.sig }
+    signed: true }
 }
 
 async function assertEnvironmentGuard(env) {
@@ -2989,6 +2995,13 @@ function ensureSchema(db) {
         }
         if (recordedVersion === SCHEMA_VERSION) return
       }
+      if (!attestedDbs.has(db)) {
+        // Zero-write before identity proof: schema DDL/migration is
+        // a mutation, so an unattested (possibly misbound/cloned)
+        // database is never written by read paths either.
+        throw err(503, 'هوية قاعدة البيانات غير مثبتة.', null,
+          'configuration_error', false)
+      }
       await db.prepare(
         'CREATE TABLE IF NOT EXISTS db (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)').run()
       // Aggregate-only statistics: daily counters per platform and the
@@ -3086,7 +3099,7 @@ async function storeGet(db, key) {
   const row = await db.prepare('SELECT v, exp FROM db WHERE k = ?').bind(key).first()
   if (!row) return null
   if (row.exp && row.exp < Date.now()) {
-    await storeDelete(db, key)
+    if (attestedDbs.has(db)) await storeDelete(db, key)
     return null
   }
   return row.v
@@ -6661,6 +6674,10 @@ export async function handleApi(request, env, ctx) {
       return new Response(null, { status: 204, headers })
     }
     const ip = clientIp(request)
+    // Identity proof (read-only, cached 60s) before any route can
+    // touch D1: marks the bound DB attested so schema DDL may write;
+    // unattested => zero D1 writes, public reads still serve.
+    if (dbOf(env)) await d1WritesAllowed(env)
     if (pathname === '/api/content' || pathname === '/api/app-announcement' ||
         pathname === '/api/app-stats' || pathname === '/api/crash-report' ||
         pathname === '/api/platform-status' || pathname === '/api/ads' || pathname === '/ads.txt' ||
@@ -6817,6 +6834,7 @@ export const __securityTest = {
 export const __alertsTest = {
   ALERT_SEVERITIES, platformAlertSeverity, crashAlertSeverity,
   validateAlertAction, readAlertCenter, applyAlertAction, ensureSchema,
+  verifyEnvironmentAttestation,
   resetSchemaCache() { schemaReady = null },
 }
 

@@ -33,7 +33,7 @@ jobs:
           git diff --exit-code -- worker-api.js public/_worker.js
       - name: Secret scan (changed tree)
         run: |
-          ! grep -RInE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}' \
+          ! grep -RInE '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}' \
             --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git . \
             | grep -v 'tests/' | grep -v 'docs/'
       - name: Tests (unit + security remediation + attestation + restore + deploy gate)

@@ -23,7 +23,7 @@ let encoderPromise: Promise<Mp3EncoderCtor> | null = null
  *  so it never weighs down the main bundle. */
 function loadEncoder(): Promise<Mp3EncoderCtor> {
   if (!encoderPromise) {
-    encoderPromise = new Promise((resolve, reject) => {
+    encoderPromise = new Promise<Mp3EncoderCtor>((resolve, reject) => {
       const w = window as unknown as { lamejs?: { Mp3Encoder?: Mp3EncoderCtor } }
       if (w.lamejs?.Mp3Encoder) return resolve(w.lamejs.Mp3Encoder)
       const script = document.createElement('script')
@@ -32,9 +32,9 @@ function loadEncoder(): Promise<Mp3EncoderCtor> {
         w.lamejs?.Mp3Encoder ? resolve(w.lamejs.Mp3Encoder) : reject(new Error('MP3 encoder unavailable'))
       script.onerror = () => reject(new Error('MP3 encoder failed to load'))
       document.head.appendChild(script)
-    })
+    }).catch((e) => { encoderPromise = null; throw e })
   }
-  return encoderPromise
+  return encoderPromise!
 }
 
 function floatTo16Bit(input: Float32Array): Int16Array {

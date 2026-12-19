@@ -1232,7 +1232,8 @@ async function extractPinterest(url, ctx) {
     page = await safeFetch(url, {
       headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.pinterest, ctx, soft: true })
     if (page) {
-      const final = decodeURIComponent(page.finalUrl || '')
+      let final = page.finalUrl || ''
+      try { final = decodeURIComponent(final) } catch { /* malformed % escape: use raw URL */ }
       pinId = final.match(/\/pin\/(\d+)/)?.[1]
     }
   }
@@ -1759,6 +1760,18 @@ async function handleDownload(request, env, ctx, countDownload) {
   // session on that page and also try its freshly issued candidate URLs
   // (the app's chain). Without src we still try a homepage session.
   const candidates = [url]
+  // Pinterest: some pins have no servable /originals/ image (Akamai
+  // 403, proven 2026-12-20 on pin.it/2cQTvzoc0) while the same image
+  // serves fine at /1200x/ and /736x/. Fall back down the size ladder
+  // for the exact signed image only.
+  if (platform === 'pinterest' && url.hostname === 'i.pinimg.com' &&
+      url.pathname.startsWith('/originals/')) {
+    for (const size of ['1200x', '736x']) {
+      const fallback = new URL(url)
+      fallback.pathname = url.pathname.replace('/originals/', `/${size}/`)
+      candidates.push(fallback)
+    }
+  }
   if (platform === 'tiktok') {
     const src = params.get('src')
     if (src) {
@@ -1782,16 +1795,19 @@ async function handleDownload(request, env, ctx, countDownload) {
     }
   }
 
-  const streamController = new AbortController()
   let response = null
+  let streamController = null
   for (const candidate of candidates) {
     url = candidate
-    response = await fetchCandidate()
+    // Fresh controller per candidate: a header timeout on one candidate
+    // must not abort the fallback candidates that follow it.
+    streamController = new AbortController()
+    response = await fetchCandidate(streamController)
     if (response && (response.status === 200 || response.status === 206)) break
     try { await response?.body?.cancel() } catch { /* ignore */ }
   }
 
-  async function fetchCandidate() {
+  async function fetchCandidate(streamController) {
   let response = null
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const controller = streamController

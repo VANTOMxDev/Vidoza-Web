@@ -305,16 +305,16 @@ function clientIp(request) {
 // cheap first layer). Buckets are keyed by a truncated SHA-256 of the
 // IP — raw IPs are never stored. If D1 is absent or errors, limiting
 // degrades to the in-memory layer only (documented residual risk).
-let rateSchemaReady = null
+let rateSchemaReady = new WeakMap()
 function ensureRateSchema(db) {
-  if (!rateSchemaReady) {
-    rateSchemaReady = db.prepare(
+  if (!rateSchemaReady.has(db)) {
+    rateSchemaReady.set(db, db.prepare(
       'CREATE TABLE IF NOT EXISTS rate_limits (' +
       'bucket TEXT PRIMARY KEY, window_start INTEGER NOT NULL, ' +
       'count INTEGER NOT NULL DEFAULT 0)').run()
-      .catch((e) => { rateSchemaReady = null; throw e })
+      .catch((e) => { rateSchemaReady.delete(db); throw e }))
   }
-  return rateSchemaReady
+  return rateSchemaReady.get(db)
 }
 async function ipBucketKey(ip) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip))
@@ -331,6 +331,10 @@ async function durableRateLimit(env, ip, kind) {
   rateLimit(ip, kind, limit) // in-memory first layer (also 429s)
   const db = dbOf(env)
   if (!db) return
+  // Preview/Production isolation: never write counters into a
+  // database whose attestation does not prove it is this
+  // deployment's; degrade to the in-memory layer only.
+  if (!(await d1WritesAllowed(env))) return
   const now = Date.now()
   const windowStart = Math.floor(now / 60_000) * 60_000
   try {
@@ -1925,7 +1929,9 @@ async function latestAppUrl(env) {
         // Persist last-known-good so a later GitHub API failure (rate
         // limit) never sends visitors to a stale release.
         const db = dbOf(env)
-        if (db) { try { await storePut(db, 'latestApp', url) } catch { /* best effort */ } }
+        if (db && await d1WritesAllowed(env)) {
+          try { await storePut(db, 'latestApp', url) } catch { /* best effort */ }
+        }
       }
     }
   } catch { /* fall through to last-known-good */ }
@@ -2001,7 +2007,8 @@ async function handleLatestApp(env) {
 // enabled flag, so no client clock or cron is involved. SEO overrides
 // (per-page title/description) live under their own D1 key and are applied
 // server-side to the served HTML; unedited pages are served byte-identical.
-// Password is stored only as a salted PBKDF2-SHA256 hash in D1. Sessions
+// Password is stored only as a salted, versioned PBKDF2 hash record
+// in D1 (v2 chained format; see parsePasswordKdf). Sessions
 // are random ids in D1 with an HMAC-signed cookie (HttpOnly, Secure,
 // SameSite=Strict, 12h). Editable texts are plain text only; the site
 // renders them escaped (React / worker escaping), links are https-only.
@@ -2544,16 +2551,26 @@ const PASSWORD_MAX_LENGTH = 200
 // as NEWER than this code understands fails closed (rollback guard)
 // instead of being written by older code.
 const SCHEMA_VERSION = 1
-// OWASP-recommended PBKDF2-HMAC-SHA256 work factor. Existing hashes made
-// with fewer iterations are transparently upgraded on next good login.
+// Password KDF (Phase 02, versioned format — see parsePasswordKdf):
 // Cloudflare Workers rejects a single deriveBits call above 100,000
-// iterations (NotSupportedError) — that silently broke this upgrade in
-// production while Node tests passed (owner logout/login 2026-12-18 did
-// not upgrade). pbkdf2Hex therefore chains rounds of at most
-// PBKDF2_MAX_PER_CALL iterations, feeding each round's output into the
-// next, for the same total work factor.
+// iterations (NotSupportedError) — that silently broke the earlier
+// upgrade in production while Node tests passed (owner logout/login
+// 2026-12-18 did not upgrade). pbkdf2Hex therefore chains rounds of at
+// most PBKDF2_MAX_PER_CALL iterations, feeding each round's output
+// into the next. A 600,000 total is 6 chained 100,000 rounds: it is
+// NOT standard single-call PBKDF2-HMAC-SHA256 at 600,000 iterations
+// and must never be reported as such. At <=100,000 total the first
+// (only) round IS plain standard PBKDF2-HMAC-SHA256, so legacy hashes
+// in that range verify unchanged.
 const PBKDF2_ITERATIONS = 600_000
 const PBKDF2_MAX_PER_CALL = 100_000
+// Hard ceiling for a stored iteration count: anything above this is a
+// malformed/corrupt auth record and is rejected BEFORE deriving, so a
+// tampered record cannot turn login into a CPU denial of service.
+const PBKDF2_MAX_ITERATIONS = 2_000_000
+const PBKDF2_KDF_ALGORITHM = 'PBKDF2-HMAC-SHA256-CHAINED'
+const PBKDF2_STANDARD_ALGORITHM = 'PBKDF2-HMAC-SHA256'
+const PBKDF2_KDF_VERSION = 2
 const MAX_BACKUPS = 10
 
 function dbOf(env) {
@@ -2561,50 +2578,307 @@ function dbOf(env) {
 }
 
 // ------------------------------------------ Preview/Production isolation
-// Preview and Production must never share a D1 database or signing
-// secret (audit WS3: they once did; the bindings were separated by
-// the owner). Code cannot see which physical database a binding
-// points at, so this guard checks the declared environment against
-// the Pages deployment signal and fails closed on a CONFLICT:
-//   VIDOZA_ENVIRONMENT=production on a non-main (preview) deployment
-//   VIDOZA_ENVIRONMENT=preview    on the main (production) deployment
-// Unset/empty (current production) keeps legacy behaviour so nothing
-// breaks before the owner sets the variable per environment. But once
-// a value IS declared the guard fails closed: an unrecognised value
-// (typo such as 'prod') or a declared value with no branch signal to
-// check it against both refuse admin writes instead of silently
-// passing unprotected. Values are trimmed before comparison, so
-// ' production ' cannot slip past as "unset". Guarded surface: admin
-// writes + login/setup (the paths that mutate content/sessions),
-// never public reads; logout stays exempt at the call site.
-function environmentGuard(env) {
-  const declared = String((env && env.VIDOZA_ENVIRONMENT) || '')
-    .trim().toLowerCase()
-  const branch = String((env && env.CF_PAGES_BRANCH) || '').trim()
-  if (!declared) {
-    return { state: 'unset', declared: null, branch: branch || null }
-  }
-  if (declared !== 'production' && declared !== 'preview') {
-    return { state: 'invalid', declared, branch: branch || null }
-  }
-  if (!branch) return { state: 'declared-no-branch-signal', declared, branch: null }
-  const isProductionDeployment = branch === 'main'
-  const conflict = (declared === 'production') !== isProductionDeployment
+// Preview and Production must never share a D1 database (audit WS3).
+//
+// HARD LIMIT, verified against Cloudflare's docs (2026-12-19): the
+// runtime D1 binding exposes NO trustworthy identity. The documented
+// D1Database surface is methods only — prepare/batch/exec/dump/
+// withSession (https://developers.cloudflare.com/d1/worker-api/
+// d1-database/) — with no database id/name property, and nothing in
+// a query result (meta.served_by etc.) identifies the database.
+// CF_PAGES_BRANCH is likewise not runtime proof: Cloudflare
+// documents it as a BUILD-time system variable that can be
+// overridden (https://developers.cloudflare.com/pages/
+// configuration/build-configuration); a direct-upload deployment may
+// not have it at runtime at all, and a manually set runtime copy is
+// just another operator-typed string.
+//
+// Therefore every env value below is a CLAIM / expectation, never
+// proof — in particular the UUIDs. The previous guard treated
+// consistent claims as identity, so a preview deployment whose
+// CONTENT_DB binding actually pointed at the production database
+// still passed as long as its env vars *said* "preview" with a
+// non-production UUID. That is the hole this design closes:
+//
+//   VIDOZA_ENVIRONMENT          expected role: 'production' |
+//                               'preview' (required claim)
+//   CF_PAGES_BRANCH             optional claim; when present it
+//                               must be valid and consistent with
+//                               the role ('main' = production).
+//                               Absent is fine — it proves nothing
+//                               either way, so requiring it only
+//                               broke direct-upload deploys.
+//   VIDOZA_D1_DATABASE_ID       expected UUID of the database bound
+//                               to THIS deployment (required claim)
+//   VIDOZA_PRODUCTION_D1_DATABASE_ID
+//                               expected UUID of the production
+//                               database (required claim, identical
+//                               in both environments)
+//   VIDOZA_D1_ATTESTATION_SECRET
+//                               REQUIRED secret (>= 32 chars, per-
+//                               environment, never in the database).
+//                               Attestation v2 must carry a valid
+//                               HMAC-SHA256 signature + attestationId
+//                               + issuedAt/expiresAt (<=90 days);
+//                               missing/expired/unsigned fails closed.
+//
+// PROOF is a deployment-time attestation stored INSIDE the physical
+// database itself, seeded out-of-band at provisioning/deploy time
+// against that specific database (never by this Worker — code that
+// could mint its own attestation could attest a misbound database):
+//
+//   wrangler d1 execute <db-name> --remote --command \
+//     "CREATE TABLE IF NOT EXISTS schema_meta \
+//        (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER); \
+//      INSERT INTO schema_meta (k, v, updated_at) VALUES \
+//        ('d1_identity_attestation', \
+//         '{\"v\":1,\"environment\":\"preview\",\"databaseId\":\"<uuid>\"}', \
+//         unixepoch()*1000) \
+//      ON CONFLICT(k) DO UPDATE SET v=excluded.v, \
+//        updated_at=excluded.updated_at"
+//
+// (environment/databaseId = that database's own role/UUID; add
+// "sig":"<hex hmac-sha256>" over the canonical string
+// "vidoza-d1-attestation-v1\n<environment>\n<databaseId-lowercase>"
+// when the secret is configured.) The guard reads that row from the
+// actually-bound CONTENT_DB with a read-only probe — deliberately
+// NOT via ensureSchema/storeGet, so verification itself performs no
+// write to a possibly-wrong database — and requires it to match the
+// claims. A preview bound to production now reads production's
+// attestation and is refused, whatever its env vars claim.
+//
+// FAIL CLOSED: missing/invalid/conflicting claims, missing binding,
+// or missing/invalid/mismatched/unverifiable attestation all refuse
+// admin mutations (503 configuration_error) and pause best-effort
+// public D1 writes (stats, durable rate-limit counters, latest-app
+// cache, crash reports). Public reads and logout are never guarded.
+// MIGRATION ORDER: seed the attestation row in BOTH databases
+// BEFORE deploying this code; until then the above writes pause
+// (public site + logout keep working), which is the intended
+// fail-closed behaviour, not a legacy "unset passes" path.
+//
+// RESIDUAL LIMITS (explicit): (1) anyone with direct write access
+// to a database can forge/replace its attestation — that is
+// operator-level trust, the same level that can rebind CONTENT_DB;
+// the optional HMAC only helps if the secret is kept out of the
+// hands of whoever can write the row. (2) Clone/restore/backup-copy
+// carries the attestation with the data: restoring production into
+// a preview database keeps it blocked (correct) until the owner
+// re-attests it as preview out-of-band. (3) Logout stays exempt and
+// deletes its own session row even under a bad identity — closing a
+// session must always work; that single-row delete is the accepted
+// exemption. (4) Read paths may still run ensureSchema DDL on a
+// database that has not recorded the current schema version; on an
+// already-migrated database (production) that path is one read.
+// Results/errors carry state + variable NAMES only — ID values and
+// the secret are never returned, logged or put in error text.
+const D1_UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+const D1_ATTESTATION_KEY = 'd1_identity_attestation'
+// DB objects whose identity verified this isolate; schema DDL may
+// only write to these (zero-write before proof).
+const attestedDbs = new WeakSet()
+const ATTESTATION_MAX_LIFETIME_MS = 90*24*3600_000
+
+function environmentClaims(env) {
   return {
-    state: conflict ? 'conflict' : 'ok', declared, branch,
-    isProductionDeployment,
-  }
-}
-function assertEnvironmentGuard(env) {
-  const { state } = environmentGuard(env)
-  if (state !== 'ok' && state !== 'unset') {
-    throw err(503,
-      'إعدادات البيئة متعارضة أو غير مكتملة (Preview/Production). اترفضت الكتابة حمايةً لبيانات الإنتاج. راجع قيمة VIDOZA_ENVIRONMENT وإشارة الفرع وربط قاعدة البيانات.',
-      null, 'configuration_error', false)
+    declared: String((env && env.VIDOZA_ENVIRONMENT) || '')
+      .trim().toLowerCase(),
+    branch: String((env && env.CF_PAGES_BRANCH) || '').trim(),
+    boundId: String((env && env.VIDOZA_D1_DATABASE_ID) || '').trim(),
+    productionId:
+      String((env && env.VIDOZA_PRODUCTION_D1_DATABASE_ID) || '').trim(),
   }
 }
 
-let schemaReady = null
+/** Synchronous claim-consistency check ONLY. A consistent claim set
+ *  returns claimsOk:true but ok:false / attested:false — claims are
+ *  operator-typed strings and never prove which database is bound.
+ *  Only verifyEnvironmentAttestation() can return ok:true. */
+function environmentGuard(env) {
+  const { declared, branch, boundId, productionId } =
+    environmentClaims(env)
+  const base = { declared: declared || null, branch: branch || null,
+    ok: false, claimsOk: false, attested: false }
+  if (!declared) return { ...base, state: 'unset' }
+  if (declared !== 'production' && declared !== 'preview') {
+    return { ...base, state: 'invalid' }
+  }
+  const isProductionDeployment = declared === 'production'
+  if (branch) {
+    if (!BRANCH_RE.test(branch) || branch.includes('..') ||
+        branch.includes('//') || branch.endsWith('/') ||
+        branch.endsWith('.')) {
+      return { ...base, state: 'invalid-branch', isProductionDeployment }
+    }
+    if ((branch === 'main') !== isProductionDeployment) {
+      return { ...base, state: 'conflict', isProductionDeployment }
+    }
+  }
+  const missing = []
+  if (!boundId) missing.push('VIDOZA_D1_DATABASE_ID')
+  if (!productionId) missing.push('VIDOZA_PRODUCTION_D1_DATABASE_ID')
+  if (missing.length) {
+    return { ...base, state: 'd1-identity-missing',
+      isProductionDeployment, missing }
+  }
+  const invalid = []
+  if (!D1_UUID_RE.test(boundId)) invalid.push('VIDOZA_D1_DATABASE_ID')
+  if (!D1_UUID_RE.test(productionId)) {
+    invalid.push('VIDOZA_PRODUCTION_D1_DATABASE_ID')
+  }
+  if (invalid.length) {
+    return { ...base, state: 'd1-identity-invalid',
+      isProductionDeployment, invalid }
+  }
+  const boundIsProduction =
+    boundId.toLowerCase() === productionId.toLowerCase()
+  if (declared === 'preview' && boundIsProduction) {
+    return { ...base, state: 'preview-bound-to-production-d1',
+      isProductionDeployment }
+  }
+  if (declared === 'production' && !boundIsProduction) {
+    return { ...base, state: 'production-d1-mismatch',
+      isProductionDeployment }
+  }
+  return { ...base, state: 'claims-consistent-unattested',
+    claimsOk: true, isProductionDeployment }
+}
+
+function attestationMessage(a) {
+  // Canonical serialization: fixed field order, newline-joined.
+  return ['vidoza-d1-attestation-v2', 'vidoza', a.environment,
+    String(a.databaseId).toLowerCase(), a.attestationId, a.nonce,
+    a.kid, a.issuedAt, a.expiresAt].join('\n')
+}
+
+/** Full guard: claims + attestation read from the actually-bound
+ *  database. This is the only path that can return ok:true. */
+async function verifyEnvironmentAttestation(env) {
+  const claims = environmentGuard(env)
+  if (!claims.claimsOk) return claims
+  const { declared, boundId } = environmentClaims(env)
+  const db = dbOf(env)
+  if (!db || typeof db.prepare !== 'function') {
+    return { ...claims, state: 'd1-binding-missing' }
+  }
+  let row
+  try {
+    // Read-only probe on purpose: no ensureSchema (DDL writes)
+    // before identity is proven.
+    const probe = await db.prepare('SELECT v FROM schema_meta WHERE k = ?')
+      .bind(D1_ATTESTATION_KEY).all()
+    const rows = (probe && probe.results) || []
+    if (rows.length > 1) {
+      return { ...claims, state: 'attestation-conflicting' }
+    }
+    row = rows[0] || null
+  } catch (e) {
+    const msg = String((e && e.message) || e)
+    return { ...claims, state: /no such table/i.test(msg)
+      ? 'attestation-missing' : 'attestation-unreadable' }
+  }
+  if (!row || typeof row.v !== 'string' || !row.v) {
+    return { ...claims, state: 'attestation-missing' }
+  }
+  let att
+  try { att = JSON.parse(row.v) } catch { att = null }
+  if (!att || typeof att !== 'object' || Array.isArray(att) ||
+      att.v !== 2 ||
+      (att.environment !== 'production' &&
+        att.environment !== 'preview') ||
+      typeof att.databaseId !== 'string' ||
+      !D1_UUID_RE.test(att.databaseId) ||
+      typeof att.attestationId !== 'string' ||
+      !D1_UUID_RE.test(att.attestationId) ||
+      typeof att.nonce !== 'string' || !D1_UUID_RE.test(att.nonce) ||
+      typeof att.kid !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(att.kid) ||
+      !Number.isSafeInteger(att.issuedAt) ||
+      !Number.isSafeInteger(att.expiresAt) ||
+      typeof att.sig !== 'string' || !/^[0-9a-f]{64}$/.test(att.sig)) {
+    return { ...claims, state: 'attestation-invalid' }
+  }
+  const expectedKid = env && env.VIDOZA_D1_ATTESTATION_KEY_ID
+  if (typeof expectedKid !== 'string' || !expectedKid ||
+      att.kid !== expectedKid) {
+    return { ...claims, state: 'attestation-key-unknown',
+      invalid: ['VIDOZA_D1_ATTESTATION_KEY_ID'] }
+  }
+  const secret = env && env.VIDOZA_D1_ATTESTATION_SECRET
+  if (typeof secret !== 'string' || secret.length < 32) {
+    return { ...claims, state: 'attestation-secret-required',
+      invalid: ['VIDOZA_D1_ATTESTATION_SECRET'] }
+  }
+  const nowMs = Date.now()
+  if (att.issuedAt > nowMs + 300_000 ||
+      att.expiresAt <= att.issuedAt ||
+      att.expiresAt - att.issuedAt > ATTESTATION_MAX_LIFETIME_MS) {
+    return { ...claims, state: 'attestation-invalid' }
+  }
+  if (att.expiresAt <= nowMs) {
+    return { ...claims, state: 'attestation-expired' }
+  }
+  const expected = await hmacTextHex(secret, attestationMessage(att))
+  if (!timingSafeEqual(expected, att.sig)) {
+    return { ...claims, state: 'attestation-signature-invalid' }
+  }
+  if (att.environment !== declared) {
+    // The classic misbind: env claims preview, the bound database
+    // attests production (or vice versa). Refuse either way.
+    return { ...claims, state: 'attestation-environment-mismatch' }
+  }
+  if (att.databaseId.toLowerCase() !== boundId.toLowerCase()) {
+    return { ...claims, state: 'attestation-database-mismatch' }
+  }
+  attestedDbs.add(db)
+  return { ...claims, state: 'ok', ok: true, attested: true,
+    signed: true }
+}
+
+async function assertEnvironmentGuard(env) {
+  const guard = await verifyEnvironmentAttestation(env)
+  if (!guard.ok) {
+    // State name + variable names only; never an ID/secret value.
+    const names = [...(guard.missing || []), ...(guard.invalid || [])]
+    throw err(503,
+      'إعدادات البيئة متعارضة أو غير مكتملة (Preview/Production). اترفضت الكتابة حمايةً لبيانات الإنتاج. راجع VIDOZA_ENVIRONMENT وVIDOZA_D1_DATABASE_ID وVIDOZA_PRODUCTION_D1_DATABASE_ID وربط قاعدة البيانات وصف إثبات الهوية d1_identity_attestation المزروع وقت التهيئة جوه قاعدة البيانات نفسها.' +
+        ` (${guard.state}${names.length ? ': ' + names.join(', ') : ''})`,
+      null, 'configuration_error', false)
+  }
+  return guard
+}
+
+// Best-effort public writes (stats / durable rate limits / caches)
+// check this instead of asserting: unattested => skip the write,
+// keep serving. Cached per bound-db object for 60s so public
+// traffic does not add a D1 read per request; admin mutations
+// always verify fresh via assertEnvironmentGuard above.
+let attestationCache = new WeakMap()
+async function d1WritesAllowed(env) {
+  const db = dbOf(env)
+  if (!db || typeof db.prepare !== 'function') return false
+  if (!environmentGuard(env).claimsOk) return false
+  const { declared, branch, boundId, productionId } =
+    environmentClaims(env)
+  const secret = env && env.VIDOZA_D1_ATTESTATION_SECRET
+  // In-memory cache key only; never logged or returned.
+  const fingerprint = [declared, branch, boundId.toLowerCase(),
+    productionId.toLowerCase(),
+    typeof secret === 'string' ? secret : '',
+    String((env && env.VIDOZA_D1_ATTESTATION_KEY_ID) || '')].join('|')
+  const now = Date.now()
+  const hit = attestationCache.get(db)
+  if (hit && hit.fingerprint === fingerprint && hit.expiresAt > now) {
+    return hit.ok
+  }
+  let ok = false
+  try { ok = (await verifyEnvironmentAttestation(env)).ok } catch { ok = false }
+  attestationCache.set(db, { fingerprint, expiresAt: now + 60_000, ok })
+  return ok
+}
+
+let schemaReadyByDb = new WeakMap()
 
 /** One-time migration for databases created before the web/app split:
  *  recreate stats_daily/platform_status with `source` in the primary
@@ -2714,8 +2988,8 @@ async function migrateAlertCenterColumns(db) {
 }
 
 function ensureSchema(db) {
-  if (!schemaReady) {
-    schemaReady = (async () => {
+  if (!schemaReadyByDb.has(db)) {
+    schemaReadyByDb.set(db, (async () => {
       // Schema versioning + cold-isolate fast path: once migrations
       // have recorded the current version, one read replaces ~15 DDL
       // statements and PRAGMA probes on every cold isolate (fewer D1
@@ -2735,6 +3009,13 @@ function ensureSchema(db) {
             'قاعدة البيانات بإصدار أحدث من الكود الحالي. اترفض التشغيل حمايةً للبيانات.')
         }
         if (recordedVersion === SCHEMA_VERSION) return
+      }
+      if (!attestedDbs.has(db)) {
+        // Zero-write before identity proof: schema DDL/migration is
+        // a mutation, so an unattested (possibly misbound/cloned)
+        // database is never written by read paths either.
+        throw err(503, 'هوية قاعدة البيانات غير مثبتة.', null,
+          'configuration_error', false)
       }
       await db.prepare(
         'CREATE TABLE IF NOT EXISTS db (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)').run()
@@ -2824,16 +3105,16 @@ function ensureSchema(db) {
         'ON CONFLICT(k) DO UPDATE SET v = excluded.v, ' +
         'updated_at = excluded.updated_at')
         .bind('schema_version', String(SCHEMA_VERSION), Date.now()).run()
-    })().catch((e) => { schemaReady = null; throw e })
+    })().catch((e) => { schemaReadyByDb.delete(db); throw e }))
   }
-  return schemaReady
+  return schemaReadyByDb.get(db)
 }
 async function storeGet(db, key) {
   await ensureSchema(db)
   const row = await db.prepare('SELECT v, exp FROM db WHERE k = ?').bind(key).first()
   if (!row) return null
   if (row.exp && row.exp < Date.now()) {
-    await storeDelete(db, key)
+    if (attestedDbs.has(db)) await storeDelete(db, key)
     return null
   }
   return row.v
@@ -2898,6 +3179,110 @@ async function pbkdf2Hex(password, saltHex, iterations) {
     remaining -= chunk
   }
   return bytesToHex(material)
+}
+
+// ------------------------------------------ password KDF record format
+// Current (v2, written by setup / change-password / login upgrade):
+//   auth.kdf = { algorithm: 'PBKDF2-HMAC-SHA256-CHAINED', version: 2,
+//                iterations: 600000, salt: <hex >=16 bytes>,
+//                hash: <64 hex chars = 32 bytes> }
+//   auth.salt / auth.hash / auth.iterations mirror kdf exactly, so a
+//   rollback to pre-v2 code (which reads only the top-level fields
+//   and derives the same chained rounds) still verifies the password.
+// Legacy implicit (v1, no auth.kdf): top-level salt/hash/iterations
+// only. iterations <= 100,000 is plain standard PBKDF2-HMAC-SHA256;
+// iterations > 100,000 is the same chained construction as v2, just
+// unlabelled. Verification accepts both, rejects anything malformed
+// (unknown algorithm/version, non-integer or >2,000,000 iterations,
+// salt under 16 bytes or non-hex, hash not 32-byte hex, top-level
+// fields disagreeing with kdf) BEFORE deriving, and compares in
+// constant time. A successful login against legacy or <600,000
+// records rewrites the record as v2 (fresh salt) in the same auth
+// storePut that records lastLoginAt; sessions are untouched.
+function validKdfFields(salt, hash, iterations) {
+  return typeof salt === 'string' && salt.length >= 32 &&
+    salt.length <= 256 && salt.length % 2 === 0 &&
+    /^[0-9a-fA-F]+$/.test(salt) &&
+    typeof hash === 'string' && /^[0-9a-fA-F]{64}$/.test(hash) &&
+    Number.isInteger(iterations) && iterations >= 1 &&
+    iterations <= PBKDF2_MAX_ITERATIONS
+}
+function parsePasswordKdf(auth) {
+  if (!auth || typeof auth !== 'object' || Array.isArray(auth)) return null
+  if (auth.kdf !== undefined) {
+    const kdf = auth.kdf
+    if (!kdf || typeof kdf !== 'object' || Array.isArray(kdf)) return null
+    if (kdf.algorithm !== PBKDF2_KDF_ALGORITHM ||
+        kdf.version !== PBKDF2_KDF_VERSION ||
+        !validKdfFields(kdf.salt, kdf.hash, kdf.iterations)) return null
+    // Rollback-compat mirror, when present, must agree with kdf; a
+    // disagreement means a corrupt/tampered record, not a choice of
+    // two hashes to try.
+    if (auth.salt !== undefined &&
+        String(auth.salt).toLowerCase() !== kdf.salt.toLowerCase()) return null
+    if (auth.hash !== undefined &&
+        String(auth.hash).toLowerCase() !== kdf.hash.toLowerCase()) return null
+    if (auth.iterations !== undefined &&
+        auth.iterations !== kdf.iterations) return null
+    return { algorithm: PBKDF2_KDF_ALGORITHM, version: PBKDF2_KDF_VERSION,
+      iterations: kdf.iterations, salt: kdf.salt.toLowerCase(),
+      hash: kdf.hash.toLowerCase(), explicit: true }
+  }
+  if (!validKdfFields(auth.salt, auth.hash, auth.iterations)) return null
+  return {
+    algorithm: auth.iterations <= PBKDF2_MAX_PER_CALL
+      ? PBKDF2_STANDARD_ALGORITHM : PBKDF2_KDF_ALGORITHM,
+    version: 1, iterations: auth.iterations,
+    salt: auth.salt.toLowerCase(), hash: auth.hash.toLowerCase(),
+    explicit: false,
+  }
+}
+function passwordKdfNeedsUpgrade(kdf) {
+  return !!kdf && (kdf.version !== PBKDF2_KDF_VERSION ||
+    kdf.iterations < PBKDF2_ITERATIONS)
+}
+/** Honest, secret-free description for the security endpoint /
+ *  diagnostics: algorithm + version + iterations, never salt/hash. */
+function passwordKdfInfo(auth) {
+  const kdf = parsePasswordKdf(auth)
+  if (!kdf) {
+    return { algorithm: 'unknown', version: null, iterations: 0,
+      targetIterations: PBKDF2_ITERATIONS, upgradePending: true,
+      malformed: true }
+  }
+  return { algorithm: kdf.algorithm, version: kdf.version,
+    iterations: kdf.iterations, targetIterations: PBKDF2_ITERATIONS,
+    upgradePending: passwordKdfNeedsUpgrade(kdf), malformed: false }
+}
+async function verifyPassword(password, auth) {
+  const kdf = parsePasswordKdf(auth)
+  if (!kdf) return { ok: false, malformed: true, kdf: null, needsUpgrade: false }
+  if (typeof password !== 'string') {
+    return { ok: false, malformed: false, kdf, needsUpgrade: false }
+  }
+  const computed = await pbkdf2Hex(password, kdf.salt, kdf.iterations)
+  const ok = timingSafeEqual(computed, kdf.hash)
+  return { ok, malformed: false, kdf,
+    needsUpgrade: ok && passwordKdfNeedsUpgrade(kdf) }
+}
+/** Hash `password` as a fresh v2 record (unique random salt) and
+ *  write it into `auth`, keeping the legacy top-level mirror synced.
+ *  Fields are assigned only after derivation succeeds, so a failure
+ *  leaves the previous record intact. */
+async function applyPasswordKdf(auth, password) {
+  const salt = randomHex(16)
+  const hash = await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS)
+  auth.kdf = { algorithm: PBKDF2_KDF_ALGORITHM,
+    version: PBKDF2_KDF_VERSION, iterations: PBKDF2_ITERATIONS, salt, hash }
+  auth.salt = salt
+  auth.hash = hash
+  auth.iterations = PBKDF2_ITERATIONS
+  return auth.kdf
+}
+function malformedAuthError() {
+  return err(503,
+    'إعدادات كلمة سر الأدمن المخزنة مش سليمة، فاترفض تسجيل الدخول حمايةً للحساب. راجع سجل الأمان قبل أي محاولة تانية.',
+    null, 'configuration_error', false)
 }
 
 async function hmacHex(secretHex, message) {
@@ -4043,6 +4428,9 @@ function recordStat(env, ctx, platform, kind, ok, category, source = 'web', opts
     ? Math.min(600000, Math.max(0, Math.round(opts.latencyMs))) : null
   const p = (async () => {
     try {
+      // Preview/Production isolation: unattested/misbound database
+      // gets no stats/health writes (public response unaffected).
+      if (!(await d1WritesAllowed(env))) return
       await ensureSchema(db)
       if (opts.countDaily !== false) {
         const v = {
@@ -5224,11 +5612,14 @@ async function runDiagnostics(request, env, db) {
     const sessions = await listSessions(db, '')
     const fails = await readFailedLogins(db)
     const recentFails = fails.filter((t) => Date.now() - t < 86400000).length
-    const strong = (auth.iterations || 0) >= PBKDF2_ITERATIONS
-    return { status: 'ok',
-      detail: `كلمة السر محفوظة مشفرة (PBKDF2 ×${auth.iterations || 0})` +
+    const kdfInfo = passwordKdfInfo(auth)
+    const strong = !kdfInfo.upgradePending
+    return { status: kdfInfo.malformed ? 'fail' : 'ok',
+      detail: kdfInfo.malformed
+        ? 'سجل كلمة سر الأدمن المخزن مش سليم (صيغة التشفير غير صالحة) وتسجيل الدخول هيترفض لحد ما يتصلح.'
+        : `كلمة السر محفوظة مشفرة (${kdfInfo.algorithm} v${kdfInfo.version} ×${kdfInfo.iterations})` +
         (strong ? ' — ده المعيار القوي الحالي.' :
-          ` — محمية، والترقية لـ×${PBKDF2_ITERATIONS} مجدولة تلقائيًا عند تسجيل الخروج والدخول من جديد، من غير ما تغيّر كلمة السر. الجلسة المفتوحة الحالية ما بتفعّلش الترقية، وده طبيعي ومش خطر.`) +
+          ` — محمية، والترقية للصيغة الحالية (${PBKDF2_KDF_ALGORITHM} v${PBKDF2_KDF_VERSION} ×${PBKDF2_ITERATIONS}) مجدولة تلقائيًا عند تسجيل الخروج والدخول من جديد، من غير ما تغيّر كلمة السر. الجلسة المفتوحة الحالية ما بتفعّلش الترقية، وده طبيعي ومش خطر.`) +
         ` جلسات مفتوحة: ${sessions.length} (راجعها واقفل أي جلسة مش بتاعتك من تبويب «أمان الحساب»)، ` +
         `محاولات دخول فاشلة آخر 24 ساعة: ${recentFails} (القفل المؤقت بيشتغل بعد ${LOGIN_LOCK_THRESHOLD} محاولات غلط من نفس الشبكة).` }
   })
@@ -5369,13 +5760,18 @@ function adminJson(request, status, obj, extraHeaders = {}) {
 async function handleAdmin(request, env, pathname, ctx) {
   const db = dbOf(env)
   const ip = clientIp(request)
-  // Preview/Production isolation guard (see environmentGuard): admin
-  // mutations refuse to run when the declared environment conflicts
-  // with the deployment. Logout is exempt — closing a session must
-  // always work. Public reads never reach this branch as POSTs.
-  if (request.method === 'POST' && pathname.startsWith('/api/admin/') &&
+  // Preview/Production isolation guard (see
+  // verifyEnvironmentAttestation): every admin mutation (any
+  // non-GET/HEAD/OPTIONS /api/admin/* request) refuses to run
+  // unless the bound database's deployment-time attestation proves
+  // it matches the declared role — env claims alone never pass.
+  // Logout is exempt — closing a session must always work. Public
+  // reads are unaffected; best-effort public writes are gated
+  // separately via d1WritesAllowed.
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
+      pathname.startsWith('/api/admin/') &&
       pathname !== '/api/admin/logout') {
-    assertEnvironmentGuard(env)
+    await assertEnvironmentGuard(env)
   }
 
   if (pathname === '/api/content') {
@@ -5515,6 +5911,9 @@ async function handleAdmin(request, env, pathname, ctx) {
     const report = validateCrashReport(await readJsonBody(request, 8192))
     if (!report) throw err(400, 'بيانات تقرير العطل مش سليمة.')
     if (!db) throw err(503, 'تخزين المحتوى مش مربوط لسه.', null, 'configuration_error', false)
+    // Public write, same isolation rule: no attestation proof, no
+    // write into the bound database (fail closed, 503).
+    await assertEnvironmentGuard(env)
     await storeCrashReport(db, report)
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
@@ -5548,14 +5947,11 @@ async function handleAdmin(request, env, pathname, ctx) {
     const password = typeof body?.password === 'string' ? body.password : ''
     const policyError = passwordPolicyError(password)
     if (policyError) throw err(400, policyError)
-    const salt = randomHex(16)
     const auth = {
-      salt,
-      hash: await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS),
-      iterations: PBKDF2_ITERATIONS,
       sessionSecret: randomHex(32),
       createdAt: new Date().toISOString(),
     }
+    await applyPasswordKdf(auth, password)
     await storePut(db, 'auth', JSON.stringify(auth))
     await recordAdminChange(db, 'أمان الحساب', 'setup',
       'اتعينت كلمة سر الأدمن لأول مرة.')
@@ -5580,35 +5976,33 @@ async function handleAdmin(request, env, pathname, ctx) {
     if (!auth) throw err(409, 'لسه ما اتعينتش كلمة سر. اعمل الإعداد الأول.')
     const body = await readJsonBody(request, 16 * 1024)
     const password = typeof body?.password === 'string' ? body.password : ''
-    const hash = await pbkdf2Hex(password, auth.salt, auth.iterations)
-    if (!timingSafeEqual(hash, auth.hash)) {
+    const verdict = await verifyPassword(password, auth)
+    if (verdict.malformed) throw malformedAuthError()
+    if (!verdict.ok) {
       await writeLoginFails(db, ip, fails + 1)
       await recordFailedLogin(db)
       throw err(401, 'كلمة السر غلط.')
     }
     await clearLoginFails(db, ip)
-    // Transparent work-factor upgrade: rehash at the current iteration
-    // count now that the password is proven. Best-effort — a failure here
-    // must never block a valid login.
+    // Transparent upgrade to the v2 record (legacy format or below
+    // the current total) now that the password is proven, persisted
+    // atomically with lastLoginAt in ONE auth storePut. Sessions and
+    // sessionSecret are untouched, so other open sessions stay valid.
+    // Best-effort — a failure here must never block a valid login;
+    // applyPasswordKdf leaves the old record intact if deriving fails.
     try {
-      if ((auth.iterations || 0) < PBKDF2_ITERATIONS) {
-        // Rotate the salt together with the work-factor upgrade.
-        const salt = randomHex(16)
-        auth.hash = await pbkdf2Hex(password, salt, PBKDF2_ITERATIONS)
-        auth.salt = salt
-        auth.iterations = PBKDF2_ITERATIONS
+      if (verdict.needsUpgrade) {
+        await applyPasswordKdf(auth, password)
         auth.hashUpgradedAt = Date.now()
       }
-    } catch (e) {
-      // Keep the old hash; retry on next login. Log the error name only
-      // (never the password/hash) so a silent repeat is diagnosable —
-      // the Workers 100k cap hid here until 2026-12-18.
-      console.error('pbkdf2 upgrade failed:', e && e.name)
-    }
-    try {
       auth.lastLoginAt = Date.now()
       await storePut(db, 'auth', JSON.stringify(auth))
-    } catch { /* login itself already succeeded */ }
+    } catch (e) {
+      // Retry on next login. Log the error name only (never the
+      // password/hash) so a silent repeat is diagnosable — the
+      // Workers 100k cap hid here until 2026-12-18.
+      console.error('pbkdf2 upgrade failed:', e && e.name)
+    }
     const { sid, cookie } = await createSession(db, auth)
     await pruneSessions(db, sid)
     return adminJson(request, 200,
@@ -5761,12 +6155,9 @@ async function handleAdmin(request, env, pathname, ctx) {
         locked: fails >= LOGIN_LOCK_THRESHOLD,
         lockSeconds: LOGIN_LOCK_SECONDS,
       },
-      passwordHash: {
-        algorithm: 'PBKDF2-SHA256',
-        iterations: session.auth.iterations || 0,
-        targetIterations: PBKDF2_ITERATIONS,
-        upgradePending: (session.auth.iterations || 0) < PBKDF2_ITERATIONS,
-      },
+      // Honest algorithm/version (chained v2 is not standard 600k
+      // PBKDF2); salt/hash are never reported.
+      passwordHash: passwordKdfInfo(session.auth),
       passwordChangedAt: session.auth.passwordChangedAt || null,
       lastLoginAt: session.auth.lastLoginAt || null,
       csrf: await csrfToken(session.auth, session.sid),
@@ -5786,16 +6177,14 @@ async function handleAdmin(request, env, pathname, ctx) {
       throw err(400, 'كلمة السر الجديدة هي نفس الحالية. اختر واحدة مختلفة.')
     }
     const auth = session.auth
-    const hash = await pbkdf2Hex(current, auth.salt, auth.iterations)
-    if (!timingSafeEqual(hash, auth.hash)) {
+    const verdict = await verifyPassword(current, auth)
+    if (verdict.malformed) throw malformedAuthError()
+    if (!verdict.ok) {
       await writeLoginFails(db, ip, (await readLoginFails(db, ip)) + 1)
       await recordFailedLogin(db)
       throw err(401, 'كلمة السر الحالية غلط. ما اتغيرش حاجة.')
     }
-    const salt = randomHex(16)
-    auth.salt = salt
-    auth.hash = await pbkdf2Hex(next, salt, PBKDF2_ITERATIONS)
-    auth.iterations = PBKDF2_ITERATIONS
+    await applyPasswordKdf(auth, next)
     auth.passwordChangedAt = Date.now()
     // Rotate sessionSecret too: a leaked auth row / old cookie can no
     // longer forge sessions or CSRF tokens after a password change.
@@ -6300,6 +6689,10 @@ export async function handleApi(request, env, ctx) {
       return new Response(null, { status: 204, headers })
     }
     const ip = clientIp(request)
+    // Identity proof (read-only, cached 60s) before any route can
+    // touch D1: marks the bound DB attested so schema DDL may write;
+    // unattested => zero D1 writes, public reads still serve.
+    if (dbOf(env)) await d1WritesAllowed(env)
     if (pathname === '/api/content' || pathname === '/api/app-announcement' ||
         pathname === '/api/app-stats' || pathname === '/api/crash-report' ||
         pathname === '/api/platform-status' || pathname === '/api/ads' || pathname === '/ads.txt' ||
@@ -6456,32 +6849,39 @@ export const __securityTest = {
 export const __alertsTest = {
   ALERT_SEVERITIES, platformAlertSeverity, crashAlertSeverity,
   validateAlertAction, readAlertCenter, applyAlertAction, ensureSchema,
-  resetSchemaCache() { schemaReady = null },
+  verifyEnvironmentAttestation,
+  resetSchemaCache() { schemaReadyByDb = new WeakMap(); rateSchemaReady = new WeakMap() },
 }
 
 // Local admin-security test hooks (fake D1 only; no secrets).
 export const __adminSecurityTest = {
-  PBKDF2_ITERATIONS, PBKDF2_MAX_PER_CALL, LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_SECONDS,
+  PBKDF2_ITERATIONS, PBKDF2_MAX_PER_CALL, PBKDF2_MAX_ITERATIONS,
+  PBKDF2_KDF_ALGORITHM, PBKDF2_STANDARD_ALGORITHM, PBKDF2_KDF_VERSION,
+  LOGIN_LOCK_THRESHOLD, LOGIN_LOCK_SECONDS,
   SESSION_IDLE_MS, MAX_ADMIN_SESSIONS, PASSWORD_MIN_LENGTH,
   ADMIN_COOKIE, LEGACY_ADMIN_COOKIE, passwordPolicyError, pruneSessions,
   createSession, requireSession, sessionCookie,
-  pbkdf2Hex, loginFailKey, readLoginFails, writeLoginFails,
+  pbkdf2Hex, parsePasswordKdf, verifyPassword, applyPasswordKdf,
+  passwordKdfInfo, environmentGuard, assertEnvironmentGuard,
+  verifyEnvironmentAttestation, d1WritesAllowed, D1_ATTESTATION_KEY,
+  loginFailKey, readLoginFails, writeLoginFails,
   clearLoginFails, recordFailedLogin, readFailedLogins,
   listSessions, revokeOtherSessions, storeGet, storePut, ensureSchema,
   clearTempCache, TEMP_CACHE_KEYS, validateAds, readAds, adSlotReady,
-  resetSchemaCache() { schemaReady = null },
+  resetSchemaCache() { schemaReadyByDb = new WeakMap(); rateSchemaReady = new WeakMap(); attestationCache = new WeakMap() },
 }
 
 export const __reliabilityTest = {
   DIAGNOSTICS, HEALTH_STATES, diagnoseError, deriveHealthState,
   EARLY_WARNING_THRESHOLDS, evaluateEarlyWarning, readEarlyWarnings,
-  SCHEMA_VERSION, environmentGuard, errorContractBody, httpErrorCode,
+  SCHEMA_VERSION, environmentGuard, verifyEnvironmentAttestation,
+  d1WritesAllowed, D1_ATTESTATION_KEY, errorContractBody, httpErrorCode,
   API_ALLOWED_METHODS,
   normaliseDiagCode, recordStat, readStats, readPublicPlatformStatus,
   healthStatusView, ensureSchema, PLATFORM_FETCH_HOSTS,
   ANALYSE_DEADLINE_MS,
   analyseInflightSize: () => analyseInflight.size,
-  resetSchemaCache() { schemaReady = null },
+  resetSchemaCache() { schemaReadyByDb = new WeakMap(); rateSchemaReady = new WeakMap(); attestationCache = new WeakMap() },
 }
 
 // Local FCM test hooks (fake keys only in tests; no secrets).

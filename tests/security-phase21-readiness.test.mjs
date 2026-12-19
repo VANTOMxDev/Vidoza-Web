@@ -14,7 +14,7 @@ const env = { DOWNLOAD_SIGNING_SECRET: SECRET,
   VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
   VIDOZA_PRODUCTION_D1_DATABASE_ID:
     '22222222-2222-4222-8222-222222222222',
-  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef' }
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef', VIDOZA_D1_ATTESTATION_KEY_ID: 'test-key-1' }
 const MEDIA = 'https://video.xx.fbcdn.net/v/test.mp4?oh=abc'
 
 function streamOf(chunks) {
@@ -84,7 +84,7 @@ function fakeDb(seed) {
               }
               return null
             },
-            async all() { return { results: [] } },
+            async all() { return { results: sql.includes('schema_meta') ? [{ v: JSON.stringify(makeAttestation('preview', '11111111-1111-4111-8111-111111111111')) }] : [] } },
           }
         },
         async run() { return {} },

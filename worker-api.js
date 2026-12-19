@@ -305,16 +305,16 @@ function clientIp(request) {
 // cheap first layer). Buckets are keyed by a truncated SHA-256 of the
 // IP — raw IPs are never stored. If D1 is absent or errors, limiting
 // degrades to the in-memory layer only (documented residual risk).
-let rateSchemaReady = null
+let rateSchemaReady = new WeakMap()
 function ensureRateSchema(db) {
-  if (!rateSchemaReady) {
-    rateSchemaReady = db.prepare(
+  if (!rateSchemaReady.has(db)) {
+    rateSchemaReady.set(db, db.prepare(
       'CREATE TABLE IF NOT EXISTS rate_limits (' +
       'bucket TEXT PRIMARY KEY, window_start INTEGER NOT NULL, ' +
       'count INTEGER NOT NULL DEFAULT 0)').run()
-      .catch((e) => { rateSchemaReady = null; throw e })
+      .catch((e) => { rateSchemaReady.delete(db); throw e }))
   }
-  return rateSchemaReady
+  return rateSchemaReady.get(db)
 }
 async function ipBucketKey(ip) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip))
@@ -2747,9 +2747,10 @@ function environmentGuard(env) {
 }
 
 function attestationMessage(a) {
-  return ['vidoza-d1-attestation-v2', a.environment,
-    String(a.databaseId).toLowerCase(), a.attestationId,
-    a.issuedAt, a.expiresAt].join('\n')
+  // Canonical serialization: fixed field order, newline-joined.
+  return ['vidoza-d1-attestation-v2', 'vidoza', a.environment,
+    String(a.databaseId).toLowerCase(), a.attestationId, a.nonce,
+    a.kid, a.issuedAt, a.expiresAt].join('\n')
 }
 
 /** Full guard: claims + attestation read from the actually-bound
@@ -2766,8 +2767,13 @@ async function verifyEnvironmentAttestation(env) {
   try {
     // Read-only probe on purpose: no ensureSchema (DDL writes)
     // before identity is proven.
-    row = await db.prepare('SELECT v FROM schema_meta WHERE k = ?')
-      .bind(D1_ATTESTATION_KEY).first()
+    const probe = await db.prepare('SELECT v FROM schema_meta WHERE k = ?')
+      .bind(D1_ATTESTATION_KEY).all()
+    const rows = (probe && probe.results) || []
+    if (rows.length > 1) {
+      return { ...claims, state: 'attestation-conflicting' }
+    }
+    row = rows[0] || null
   } catch (e) {
     const msg = String((e && e.message) || e)
     return { ...claims, state: /no such table/i.test(msg)
@@ -2786,10 +2792,18 @@ async function verifyEnvironmentAttestation(env) {
       !D1_UUID_RE.test(att.databaseId) ||
       typeof att.attestationId !== 'string' ||
       !D1_UUID_RE.test(att.attestationId) ||
+      typeof att.nonce !== 'string' || !D1_UUID_RE.test(att.nonce) ||
+      typeof att.kid !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(att.kid) ||
       !Number.isSafeInteger(att.issuedAt) ||
       !Number.isSafeInteger(att.expiresAt) ||
       typeof att.sig !== 'string' || !/^[0-9a-f]{64}$/.test(att.sig)) {
     return { ...claims, state: 'attestation-invalid' }
+  }
+  const expectedKid = env && env.VIDOZA_D1_ATTESTATION_KEY_ID
+  if (typeof expectedKid !== 'string' || !expectedKid ||
+      att.kid !== expectedKid) {
+    return { ...claims, state: 'attestation-key-unknown',
+      invalid: ['VIDOZA_D1_ATTESTATION_KEY_ID'] }
   }
   const secret = env && env.VIDOZA_D1_ATTESTATION_SECRET
   if (typeof secret !== 'string' || secret.length < 32) {
@@ -2851,7 +2865,8 @@ async function d1WritesAllowed(env) {
   // In-memory cache key only; never logged or returned.
   const fingerprint = [declared, branch, boundId.toLowerCase(),
     productionId.toLowerCase(),
-    typeof secret === 'string' ? secret : ''].join('|')
+    typeof secret === 'string' ? secret : '',
+    String((env && env.VIDOZA_D1_ATTESTATION_KEY_ID) || '')].join('|')
   const now = Date.now()
   const hit = attestationCache.get(db)
   if (hit && hit.fingerprint === fingerprint && hit.expiresAt > now) {
@@ -2863,7 +2878,7 @@ async function d1WritesAllowed(env) {
   return ok
 }
 
-let schemaReady = null
+let schemaReadyByDb = new WeakMap()
 
 /** One-time migration for databases created before the web/app split:
  *  recreate stats_daily/platform_status with `source` in the primary
@@ -2973,8 +2988,8 @@ async function migrateAlertCenterColumns(db) {
 }
 
 function ensureSchema(db) {
-  if (!schemaReady) {
-    schemaReady = (async () => {
+  if (!schemaReadyByDb.has(db)) {
+    schemaReadyByDb.set(db, (async () => {
       // Schema versioning + cold-isolate fast path: once migrations
       // have recorded the current version, one read replaces ~15 DDL
       // statements and PRAGMA probes on every cold isolate (fewer D1
@@ -3090,9 +3105,9 @@ function ensureSchema(db) {
         'ON CONFLICT(k) DO UPDATE SET v = excluded.v, ' +
         'updated_at = excluded.updated_at')
         .bind('schema_version', String(SCHEMA_VERSION), Date.now()).run()
-    })().catch((e) => { schemaReady = null; throw e })
+    })().catch((e) => { schemaReadyByDb.delete(db); throw e }))
   }
-  return schemaReady
+  return schemaReadyByDb.get(db)
 }
 async function storeGet(db, key) {
   await ensureSchema(db)
@@ -6835,7 +6850,7 @@ export const __alertsTest = {
   ALERT_SEVERITIES, platformAlertSeverity, crashAlertSeverity,
   validateAlertAction, readAlertCenter, applyAlertAction, ensureSchema,
   verifyEnvironmentAttestation,
-  resetSchemaCache() { schemaReady = null },
+  resetSchemaCache() { schemaReadyByDb = new WeakMap(); rateSchemaReady = new WeakMap() },
 }
 
 // Local admin-security test hooks (fake D1 only; no secrets).
@@ -6853,7 +6868,7 @@ export const __adminSecurityTest = {
   clearLoginFails, recordFailedLogin, readFailedLogins,
   listSessions, revokeOtherSessions, storeGet, storePut, ensureSchema,
   clearTempCache, TEMP_CACHE_KEYS, validateAds, readAds, adSlotReady,
-  resetSchemaCache() { schemaReady = null; attestationCache = new WeakMap() },
+  resetSchemaCache() { schemaReadyByDb = new WeakMap(); rateSchemaReady = new WeakMap(); attestationCache = new WeakMap() },
 }
 
 export const __reliabilityTest = {
@@ -6866,7 +6881,7 @@ export const __reliabilityTest = {
   healthStatusView, ensureSchema, PLATFORM_FETCH_HOSTS,
   ANALYSE_DEADLINE_MS,
   analyseInflightSize: () => analyseInflight.size,
-  resetSchemaCache() { schemaReady = null; attestationCache = new WeakMap() },
+  resetSchemaCache() { schemaReadyByDb = new WeakMap(); rateSchemaReady = new WeakMap(); attestationCache = new WeakMap() },
 }
 
 // Local FCM test hooks (fake keys only in tests; no secrets).

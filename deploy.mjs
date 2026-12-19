@@ -253,14 +253,23 @@ function verifyBindingsBeforeDeploy() {
     }
     if (declared('VIDOZA_ENVIRONMENT') !== envName)
       bindingFail(`Pages ${envName} VIDOZA_ENVIRONMENT does not declare '${envName}'`)
-    const declaredBranch = declared('CF_PAGES_BRANCH')
-    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(declaredBranch) ||
-        declaredBranch.includes('..') || declaredBranch.includes('//'))
-      bindingFail(`Pages ${envName} CF_PAGES_BRANCH is invalid`)
-    if (envName === 'production' && declaredBranch !== 'main')
-      bindingFail('Pages production CF_PAGES_BRANCH is not main')
-    if (envName === 'preview' && declaredBranch === 'main')
-      bindingFail('Pages preview CF_PAGES_BRANCH declares main (production)')
+    // CF_PAGES_BRANCH contract (Option B, unified with runtime):
+    // optional claim — direct-upload deployments may not carry it.
+    // Absent never proves or disproves identity (attestation does);
+    // when present it must be valid and consistent with the role.
+    const branchVar = vars['CF_PAGES_BRANCH']
+    const declaredBranch = branchVar && typeof branchVar === 'object' &&
+      typeof branchVar.value === 'string' ? branchVar.value.trim() : ''
+    if (declaredBranch) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(declaredBranch) ||
+          declaredBranch.includes('..') || declaredBranch.includes('//') ||
+          declaredBranch.endsWith('/') || declaredBranch.endsWith('.'))
+        bindingFail(`Pages ${envName} CF_PAGES_BRANCH is invalid`)
+      if (envName === 'production' && declaredBranch !== 'main')
+        bindingFail('Pages production CF_PAGES_BRANCH is not main')
+      if (envName === 'preview' && declaredBranch === 'main')
+        bindingFail('Pages preview CF_PAGES_BRANCH declares main (production)')
+    }
     const declaredBound = declared('VIDOZA_D1_DATABASE_ID')
     if (!D1_UUID_RE.test(declaredBound) || declaredBound.toLowerCase() !== bindingId)
       bindingFail(`Pages ${envName} VIDOZA_D1_DATABASE_ID does not match its CONTENT_DB binding ${maskId(bindingId)}`)

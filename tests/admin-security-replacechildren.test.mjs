@@ -21,7 +21,7 @@ const VALID_PREVIEW_ENV = {
   VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
   VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
   VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
-  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef', VIDOZA_D1_ATTESTATION_KEY_ID: 'test-key-1',
 }
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')

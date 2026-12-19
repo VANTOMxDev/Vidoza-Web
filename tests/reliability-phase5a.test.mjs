@@ -3,6 +3,7 @@
 // local node:sqlite database behind a D1-shaped adapter, upstream
 // fetch is mocked.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { handleApi, __reliabilityTest as R, __securityTest as S } from '../worker-api.js'
@@ -11,6 +12,13 @@ const SECRET = 'local-test-secret-local-test-secret-0123456789'
 
 function fakeD1() {
   const sqlite = new DatabaseSync(':memory:')
+  // Deployment-time attestation seeded inside the fake preview DB,
+  // as provisioning does out-of-band; env claims alone never pass.
+  sqlite.exec('CREATE TABLE IF NOT EXISTS schema_meta ' +
+    '(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
+  sqlite.prepare('INSERT INTO schema_meta (k, v, updated_at) ' +
+    "VALUES ('d1_identity_attestation', ?, 0)").run(JSON.stringify(
+    makeAttestation('preview', '11111111-1111-4111-8111-111111111111')))
   const wrap = (sql, args) => ({
     async run() { sqlite.prepare(sql).run(...args); return {} },
     async first() { return sqlite.prepare(sql).get(...args) ?? null },
@@ -27,7 +35,13 @@ function fakeD1() {
 function freshEnv() {
   R.resetSchemaCache()
   const db = fakeD1()
-  return { db, env: { CONTENT_DB: db, DOWNLOAD_SIGNING_SECRET: SECRET } }
+  return { db, env: { CONTENT_DB: db, DOWNLOAD_SIGNING_SECRET: SECRET,
+    // Preview claims matching the attestation seeded in fakeD1().
+    VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+    VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
+    VIDOZA_PRODUCTION_D1_DATABASE_ID:
+      '22222222-2222-4222-8222-222222222222',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef', VIDOZA_D1_ATTESTATION_KEY_ID: 'test-key-1' } }
 }
 
 const statusOf = async (db, platform, source = 'web') => {
@@ -171,6 +185,7 @@ test('recordStat: private/deleted links never degrade health or alert streak', a
   assert.equal(st.consecutiveFailures, 0)
   assert.equal(st.failureCount, 5)
   assert.ok(st.lastFailureAt > 0)
+  await R.verifyEnvironmentAttestation(env)
   const stats = await R.readStats(db, 7)
   assert.equal(stats.diagnosticLogs.length, 5)
   assert.ok(stats.diagnosticLogs.every((l) =>
@@ -198,6 +213,7 @@ test('recordStat: fault streak degrades then unavailables, success recovers, his
   const back = await statusOf(db, 'youtube')
   assert.equal(back.faultStreak, 0)
   assert.ok(['operational', 'degraded'].includes(back.healthState))
+  await R.verifyEnvironmentAttestation(env)
   const stats = await R.readStats(db, 7)
   const transitions = stats.healthHistory
     .filter((h) => h.platform === 'youtube').map((h) => h.toState)
@@ -280,6 +296,7 @@ test('migration: pre-5A platform_status rows keep working', async () => {
     INSERT INTO platform_status VALUES
       ('instagram', 'web', 1000, 2000, 'blocked_login', 2000, 4);
   `)
+  await R.verifyEnvironmentAttestation(env)
   const stats = await R.readStats(db, 7)
   const ig = stats.sources.web.status.find((s) => s.id === 'instagram')
   assert.equal(ig.healthState, 'unavailable') // legacy fallback mapping

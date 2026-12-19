@@ -4,16 +4,32 @@
 // WS10 /whats-new stable 404 + FAQ schema matching visible MP3 text.
 // Local only: fake D1 (node:sqlite), mocked upstream fetch.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { handleApi, handlePage, __reliabilityTest as R } from '../worker-api.js'
+
+// Phase 01: admin mutations need a valid isolated preview identity.
+const VALID_PREVIEW_ENV = {
+  VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+  VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
+  VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef', VIDOZA_D1_ATTESTATION_KEY_ID: 'test-key-1',
+}
 
 const SECRET = 'local-test-secret-local-test-secret-0123456789'
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
 function fakeD1() {
   const sqlite = new DatabaseSync(':memory:')
+  // Deployment-time attestation seeded inside the fake preview DB,
+  // as provisioning does out-of-band; env claims alone never pass.
+  sqlite.exec('CREATE TABLE IF NOT EXISTS schema_meta ' +
+    '(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
+  sqlite.prepare('INSERT INTO schema_meta (k, v, updated_at) ' +
+    "VALUES ('d1_identity_attestation', ?, 0)").run(JSON.stringify(
+    makeAttestation('preview', '11111111-1111-4111-8111-111111111111')))
   const wrap = (sql, args) => ({
     async run() { sqlite.prepare(sql).run(...args); return {} },
     async first() { return sqlite.prepare(sql).get(...args) ?? null },
@@ -25,7 +41,7 @@ function fakeD1() {
 function freshEnv(extra = {}) {
   R.resetSchemaCache()
   const db = fakeD1()
-  return { db, env: { CONTENT_DB: db, DOWNLOAD_SIGNING_SECRET: SECRET, ...extra } }
+  return { db, env: { CONTENT_DB: db, ...VALID_PREVIEW_ENV, DOWNLOAD_SIGNING_SECRET: SECRET, ...extra } }
 }
 async function withFetch(mock, fn) {
   const orig = globalThis.fetch
@@ -476,12 +492,12 @@ test('migration: auth_streak added to pre-existing platform_status', async () =>
     fault_streak INTEGER NOT NULL DEFAULT 0,
     unsupported_streak INTEGER NOT NULL DEFAULT 0,
     last_error_code TEXT, PRIMARY KEY (platform, source))`)
-  await R.ensureSchema(db)
+  await R.verifyEnvironmentAttestation({ CONTENT_DB: db, ...VALID_PREVIEW_ENV }); await R.ensureSchema(db)
   const cols = db.sqlite.prepare('PRAGMA table_info(platform_status)').all()
   assert.ok(cols.some((c) => c.name === 'auth_streak'))
   // Second isolate re-running the migration is a clean no-op.
   R.resetSchemaCache()
-  await R.ensureSchema(db)
+  await R.verifyEnvironmentAttestation({ CONTENT_DB: db, ...VALID_PREVIEW_ENV }); await R.ensureSchema(db)
   await R.recordStat(env, null, 'x', 'analyse', false,
     'authentication_required', 'web', {})
 })

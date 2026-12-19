@@ -5,6 +5,7 @@
 // 405 vs 404 on known paths, Allow header, and X-Request-Id on every
 // API success/error response including non-JSON ones.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,8 +13,23 @@ import { handleApi, __reliabilityTest as R } from '../worker-api.js'
 
 const read = (rel) => fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
+// Phase 01: admin mutations need a valid isolated preview identity.
+const VALID_PREVIEW_ENV = {
+  VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+  VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
+  VIDOZA_PRODUCTION_D1_DATABASE_ID: '22222222-2222-4222-8222-222222222222',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef', VIDOZA_D1_ATTESTATION_KEY_ID: 'test-key-1',
+}
+
 function fakeD1() {
   const sqlite = new DatabaseSync(':memory:')
+  // Deployment-time attestation seeded inside the fake preview DB,
+  // as provisioning does out-of-band; env claims alone never pass.
+  sqlite.exec('CREATE TABLE IF NOT EXISTS schema_meta ' +
+    '(k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at INTEGER)')
+  sqlite.prepare('INSERT INTO schema_meta (k, v, updated_at) ' +
+    "VALUES ('d1_identity_attestation', ?, 0)").run(JSON.stringify(
+    makeAttestation('preview', '11111111-1111-4111-8111-111111111111')))
   const wrap = (sql, args) => ({
     async run() { sqlite.prepare(sql).run(...args); return {} },
     async first() { return sqlite.prepare(sql).get(...args) ?? null },
@@ -28,7 +44,7 @@ const req = (path, method = 'GET', body) => new Request(
   { method, headers: { 'cf-connecting-ip': '10.30.0.' + (++ipSeq) }, body })
 async function dbEnv() {
   R.resetSchemaCache()
-  const env = { CONTENT_DB: fakeD1() }
+  const env = { CONTENT_DB: fakeD1(), ...VALID_PREVIEW_ENV }
   const warm = await handleApi(req('/api/ads'), env, {})
   assert.equal(warm.status, 200)
   return env
@@ -122,7 +138,7 @@ test('configuration_error keeps its code on non-media paths, retryable=false', a
     503, 'configuration_error', false)
   // Preview/Production environment-guard conflict on an admin write.
   R.resetSchemaCache()
-  const guardEnv = { CONTENT_DB: fakeD1(),
+  const guardEnv = { CONTENT_DB: fakeD1(), ...VALID_PREVIEW_ENV,
     VIDOZA_ENVIRONMENT: 'production', CF_PAGES_BRANCH: 'preview' }
   await assertContract(
     await handleApi(req('/api/admin/login', 'POST', '{}'), guardEnv, {}),

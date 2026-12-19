@@ -1,11 +1,19 @@
 // Phase 2.1 local security tests: SEC-W01/W02/W03. No network, no
 // production: upstream fetch and D1 are local fixtures/mocks.
 import { test } from 'node:test'
+import { makeAttestation } from './d1-attestation-fixture.mjs'
 import assert from 'node:assert/strict'
 import { handleApi, __securityTest as T } from '../worker-api.js'
 
 const SECRET = 'local-test-secret-local-test-secret-0123456789'
-const env = { DOWNLOAD_SIGNING_SECRET: SECRET }
+const env = { DOWNLOAD_SIGNING_SECRET: SECRET,
+  // Preview claims; fakeDb() below carries the matching
+  // deployment-time attestation row (claims alone never pass).
+  VIDOZA_ENVIRONMENT: 'preview', CF_PAGES_BRANCH: 'feature-x',
+  VIDOZA_D1_DATABASE_ID: '11111111-1111-4111-8111-111111111111',
+  VIDOZA_PRODUCTION_D1_DATABASE_ID:
+    '22222222-2222-4222-8222-222222222222',
+  VIDOZA_D1_ATTESTATION_SECRET: 'test-attestation-secret-0123456789abcdef', VIDOZA_D1_ATTESTATION_KEY_ID: 'test-key-1' }
 const MEDIA = 'https://video.xx.fbcdn.net/v/test.mp4?oh=abc'
 
 // ---- SEC-W01 signing
@@ -93,6 +101,9 @@ function fakeDb() {
           return {
             async run() { return {} },
             async first() {
+              if (sql.includes('schema_meta')) {
+                return { v: JSON.stringify(makeAttestation('preview', '11111111-1111-4111-8111-111111111111')) }
+              }
               if (sql.includes('rate_limits') && sql.includes('INSERT')) {
                 const [bucket, windowStart] = args
                 const cur = buckets.get(bucket)
@@ -103,7 +114,7 @@ function fakeDb() {
               }
               return null
             },
-            async all() { return { results: [] } },
+            async all() { return { results: sql.includes('schema_meta') ? [{ v: JSON.stringify(makeAttestation('preview', '11111111-1111-4111-8111-111111111111')) }] : [] } },
           }
         },
         async run() { return {} },

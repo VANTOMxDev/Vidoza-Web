@@ -1160,55 +1160,105 @@ async function pinterestPinInfo(pinId, ctx) {
   } catch { return null }
 }
 
+// Story/Idea pins carry no top-level `videos` (it is null and
+// is_video is false — proven 2026-12-20 on pin 966022188855082513,
+// pin.it/4YqfZNwKX, which analysed as a still image). Their mp4s live
+// under story_pin_data.pages[].blocks[] (video_data / video), and
+// video_data.video_list nests each rendition one level deeper
+// (V_720P: { V_720P: {url…}, V_HLSV4: {url…} }). Collect every
+// video_list in the payload and flatten nested renditions.
+function pinterestVideoLists(info) {
+  const lists = [info.videos?.video_list, info.video?.video_list]
+  for (const page of info.story_pin_data?.pages || []) {
+    lists.push(page?.video?.video_list)
+    for (const block of page?.blocks || []) {
+      lists.push(block?.video_data?.video_list, block?.video?.video_list,
+        block?.video_data_v2?.video_list)
+    }
+  }
+  return lists.filter((l) => l && typeof l === 'object')
+}
+
+function pinterestMp4s(info) {
+  const out = []
+  const walk = (key, v, depth) => {
+    if (!v || typeof v !== 'object' || depth > 3) return
+    if (typeof v.url === 'string' && v.url.includes('.mp4')) {
+      out.push({ key, url: v.url, width: Number(v.width) || 0,
+        height: Number(v.height) || 0, duration: Number(v.duration) || 0,
+        thumbnail: httpsOnly(v.thumbnail),
+        codec: codecName(v.codec || v.mimeType || v.mime_type) })
+      return
+    }
+    for (const [k, child] of Object.entries(v)) walk(k, child, depth + 1)
+  }
+  for (const list of pinterestVideoLists(info)) {
+    for (const [k, v] of Object.entries(list)) walk(k, v, 0)
+  }
+  return out
+}
+
 function pinterestResultFromInfo(info) {
   const title = unescapeHtml(String(info.description || '')).trim() || undefined
   const img564 = httpsOnly(info.images?.['564x']?.url)
   const cover = img564 ? img564.replace('/564x/', '/originals/') : undefined
   const thumb = img564 ? img564.replace('/564x/', '/736x/') : undefined
-  const videoList = info.videos?.video_list || {}
-  const mp4s = Object.entries(videoList)
-    .filter(([, v]) => typeof v?.url === 'string' && v.url.includes('.mp4'))
-    .map(([k, v]) => ({ key: k, url: v.url, width: Number(v.width) || 0,
-      height: Number(v.height) || 0,
-      codec: codecName(v.codec || v.mimeType || v.mime_type) }))
-  if (mp4s.length) {
-    const videoVariants = []
-    // expMp4 serves the standard width ladder up to the largest listed.
-    const exp = mp4s.map((v) => v.url.match(
-      /https:\/\/v1\.pinimg\.com\/videos\/iht\/expMp4\/((?:[0-9a-f]{2}\/){3}[0-9a-f]{32})_(\d+)w\.mp4/))
-      .find(Boolean)
-    if (exp) {
-      const maxW = Math.max(...mp4s.map((v) => v.width), Number(exp[2]))
-      for (const w of [720, 540, 360, 240].filter((x) => x <= maxW)) {
-        // expMp4 ladder is keyed by WIDTH (…_720w.mp4) and is the
-        // H.264+AAC progressive encode; the height is not stated by
-        // the URL, so it is left unknown instead of storing width
-        // in the height field.
-        videoVariants.push({ label: `${w}w`, width: w, codec: 'H.264',
-          url: `https://v1.pinimg.com/videos/iht/expMp4/${exp[1]}_${w}w.mp4` })
+  // Group renditions by video signature so a multi-page Idea pin
+  // yields one item per distinct video, not one per rendition.
+  const groups = new Map()
+  for (const v of pinterestMp4s(info)) {
+    const sig = v.url.match(/([0-9a-f]{32})/)?.[1] || v.url
+    if (!groups.has(sig)) groups.set(sig, [])
+    if (!groups.get(sig).some((x) => x.url === v.url)) groups.get(sig).push(v)
+  }
+  if (groups.size) {
+    const items = []
+    let totalDurMs = 0
+    for (const mp4s of groups.values()) {
+      const videoVariants = []
+      // expMp4 serves the standard width ladder up to the largest listed.
+      const exp = mp4s.map((v) => v.url.match(
+        /https:\/\/v1\.pinimg\.com\/videos\/iht\/expMp4\/((?:[0-9a-f]{2}\/){3}[0-9a-f]{32})_(\d+)w\.mp4/))
+        .find(Boolean)
+      if (exp) {
+        // Ladder is bounded by the expMp4 file width itself, not the
+        // source width in metadata (1080 source, 720w file): widths
+        // above the listed file may not exist on the CDN.
+        const expW = Number(exp[2])
+        const widths = [...new Set([expW, 720, 540, 360, 240]
+          .filter((x) => x <= expW))].sort((a, b) => b - a)
+        for (const w of widths) {
+          // expMp4 ladder is keyed by WIDTH (…_720w.mp4) and is the
+          // H.264+AAC progressive encode; the height is not stated by
+          // the URL, so it is left unknown instead of storing width
+          // in the height field.
+          videoVariants.push({ label: `${w}w`, width: w, codec: 'H.264',
+            url: `https://v1.pinimg.com/videos/iht/expMp4/${exp[1]}_${w}w.mp4` })
+        }
+      } else {
+        for (const v of mp4s) {
+          const keyP = Number(v.key.match(/V_(\d+)P/)?.[1]) || 0
+          const h = v.height || keyP
+          videoVariants.push({
+            label: h ? `${h}p` : (v.width ? `${v.width}w` : 'فيديو'),
+            width: v.width || undefined, height: h || undefined,
+            ...(v.codec ? { codec: v.codec } : {}), url: v.url })
+        }
       }
-    } else {
-      for (const v of mp4s) {
-        const keyP = Number(v.key.match(/V_(\d+)P/)?.[1]) || 0
-        const h = v.height || keyP
-        videoVariants.push({
-          label: h ? `${h}p` : (v.width ? `${v.width}w` : 'فيديو'),
-          width: v.width || undefined, height: h || undefined,
-          ...(v.codec ? { codec: v.codec } : {}), url: v.url })
-      }
-    }
-    const items = [
-      { id: '0', position: 0, isVideo: true, thumbnailUrl: thumb,
+      totalDurMs += Math.max(...mp4s.map((v) => v.duration))
+      items.push({ id: String(items.length), position: items.length,
+        isVideo: true,
+        thumbnailUrl: mp4s.find((v) => v.thumbnail)?.thumbnail || thumb,
         variants: dedupeVariants(videoVariants).sort((a, b) =>
-          (b.height || b.width || 0) - (a.height || a.width || 0)) }]
+          (b.height || b.width || 0) - (a.height || a.width || 0)) })
+    }
     if (cover) {
-      items.push({ id: '1', position: 1, isVideo: false, thumbnailUrl: thumb,
+      items.push({ id: String(items.length), position: items.length,
+        isVideo: false, thumbnailUrl: thumb,
         variants: [{ label: 'صورة الغلاف', url: cover }] })
     }
-    const durMs = Math.max(...Object.values(videoList)
-      .map((v) => Number(v?.duration) || 0))
     return { platform: 'pinterest', title, items,
-      durationSeconds: durMs ? Math.round(durMs / 1000) : undefined }
+      durationSeconds: totalDurMs ? Math.round(totalDurMs / 1000) : undefined }
   }
   if (cover) {
     return { platform: 'pinterest', title, items: [

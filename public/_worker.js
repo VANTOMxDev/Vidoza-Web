@@ -103,7 +103,7 @@ const PLATFORM_FETCH_HOSTS = {
   threads: ['threads.com', 'threads.net'],
   tiktok: ['tiktok.com'],
   youtube: ['youtube.com', 'youtu.be'],
-  snapchat: ['snapchat.com'],
+  snapchat: ['snapchat.com', 'sc-cdn.net'],
 }
 
 // Media CDN suffixes allowed through the download proxy. tiktok.com is
@@ -1039,7 +1039,67 @@ async function extractX(rawUrl, ctx) {
     }
     break // API answered but no media: page fallback below
   }
-  // 2) Public tweet page with desktop UA (proven in the Android app).
+  // 2) FxTwitter public API fallback. Proven 2026-12-20 on
+  // x.com/planetoftechs/status/2133780249460523459: syndication answers
+  // 403 {"error":"Forbidden."} to server IPs and the public page carries
+  // no twimg media, while api.fxtwitter.com returns the same public
+  // post's media with direct twimg URLs. Media URLs are accepted only
+  // on twimg.com hosts, so a compromised/mirrored response cannot point
+  // the download proxy anywhere else.
+  const fx = await safeFetch(`https://api.fxtwitter.com/status/${tweetId}`, {
+    headers: { 'User-Agent': UA_DESKTOP, Accept: 'application/json' },
+    suffixes: ['fxtwitter.com'], soft: true, ctx })
+  if (fx && fx.status < 400) {
+    let tweet = null
+    try { tweet = JSON.parse(fx.text)?.tweet } catch { /* fall through */ }
+    if (tweet && String(tweet.id) === tweetId && Array.isArray(tweet.media?.all)) {
+      const twimg = (u) => {
+        if (!httpsOnly(u)) return undefined
+        try {
+          const h = new URL(u).hostname
+          return h === 'twimg.com' || h.endsWith('.twimg.com') ? u : undefined
+        } catch { return undefined }
+      }
+      const items = []
+      tweet.media.all.forEach((md, i) => {
+        if (!md) return
+        if (md.type === 'video' || md.type === 'gif') {
+          const variants = dedupeVariants((md.variants || [])
+            .filter((v) => v && v.content_type === 'video/mp4' && twimg(v.url))
+            .map((v) => {
+              const wh = v.url.match(/\/(\d+)x(\d+)\//)
+              return { label: wh ? `${wh[2]}p` : 'فيديو',
+                width: wh ? Number(wh[1]) : undefined,
+                height: wh ? Number(wh[2]) : undefined, url: v.url }
+            })).sort((a, b) => (b.height || 0) - (a.height || 0))
+          if (!variants.length && twimg(md.url)) {
+            variants.push({ label: md.height ? `${md.height}p` : 'فيديو',
+              width: Number(md.width) || undefined,
+              height: Number(md.height) || undefined, url: md.url })
+          }
+          if (variants.length) {
+            items.push({ id: String(md.id || i), position: i, isVideo: true,
+              thumbnailUrl: twimg(md.thumbnail_url), variants })
+          }
+        } else if (md.type === 'photo' && twimg(md.url)) {
+          const orig = md.url.includes('?') ? md.url : md.url + '?name=orig'
+          items.push({ id: String(md.id || i), position: i, isVideo: false,
+            thumbnailUrl: md.url, variants: [{ label: 'أصلية', url: orig }] })
+        }
+      })
+      if (items.length) {
+        const dur = tweet.media.all.find((md) => md?.duration)?.duration
+        return {
+          platform: 'x',
+          title: typeof tweet.text === 'string' ? tweet.text.slice(0, 300) : undefined,
+          account: tweet.author?.screen_name ? '@' + tweet.author.screen_name : undefined,
+          durationSeconds: dur ? Math.round(dur) : undefined,
+          items,
+        }
+      }
+    }
+  }
+  // 3) Public tweet page with desktop UA (proven in the Android app).
   const page = pageFallback && pageFallback.text.includes('twimg')
     ? pageFallback
     : await safeFetch(url, { headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.x, ctx, soft: true })
@@ -1545,6 +1605,19 @@ async function tryYouTubeOnce(videoId, round = 0, ctx) {
 
 // ------------------------------------------------------------------ Snapchat
 
+// Proven 2026-12-20 on snapchat.com/t/fHFx3Gvc (story share landing on
+// a public profile): the page still lists Spotlight videos whose
+// SpotlightSharing rendition on cf-st.sc-cdn.net answers 404, so
+// analysis presented items whose download then failed 502. A HEAD
+// check drops only definitively dead (404/410) media; network errors
+// and other statuses keep the item (download stays the honest judge).
+async function snapchatMediaAlive(mediaUrl, ctx) {
+  const r = await safeFetch(mediaUrl, {
+    method: 'HEAD', headers: pageHeaders(UA_DESKTOP),
+    suffixes: PLATFORM_FETCH_HOSTS.snapchat, ctx, soft: true, timeoutMs: 4000 })
+  return !(r && (r.status === 404 || r.status === 410))
+}
+
 async function extractSnapchat(url, ctx) {
   const page = await safeFetch(url, {
     headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.snapchat, ctx, soft: true })
@@ -1569,6 +1642,9 @@ async function extractSnapchat(url, ctx) {
     if (!videoUrl) {
       throw err(422, 'فيديو Spotlight ده مش متاح علنًا من غير تسجيل دخول (سناب شات مخبي رابط الفيديو). جرّب رابط تاني أو استخدم التطبيق.', null, 'authentication_required')
     }
+    if (!(await snapchatMediaAlive(videoUrl, ctx))) {
+      throw err(422, 'فيديو Spotlight ده مش متاح علنًا — ممكن يكون اتحذف أو بقى خاص. جرّب رابط Spotlight عام تاني.', null, 'content_deleted')
+    }
     const username = field('postingUsername')
     // Snapchat emits the literal "$undefined" when there is no caption.
     const caption = field('caption')
@@ -1585,14 +1661,29 @@ async function extractSnapchat(url, ctx) {
   // merged in page order.
   const found = []
   for (const m of html.matchAll(/"videoUrl"\s*:\s*"(https:\/\/[^"]+)"/g)) {
-    found.push({ offset: m.index, url: m[1], isVideo: true })
+    found.push({ offset: m.index, url: m[1], isVideo: true, spotlight: true })
   }
   for (const m of html.matchAll(/"kind"\s*:\s*"(video|image)"[^}]*?"src"\s*:\s*"(https:\/\/[^"]+)"/g)) {
-    found.push({ offset: m.index, url: m[2], isVideo: m[1] !== 'image' })
+    found.push({ offset: m.index, url: m[2], isVideo: m[1] !== 'image', spotlight: false })
   }
+  // posterUrl belongs to the Spotlight video objects, in their order —
+  // assigning posters by overall item index shifted every thumbnail by
+  // one whenever a story item came first (proven on the same link).
   const posters = [...html.matchAll(/"posterUrl"\s*:\s*"(https:\/\/[^"]+)"/g)].map((m) => m[1])
-  const ordered = [...new Map(
-    found.sort((a, b) => a.offset - b.offset).map((f) => [f.url, f])).values()].slice(0, 50)
+  let posterIdx = 0
+  for (const f of found.filter((x) => x.spotlight).sort((a, b) => a.offset - b.offset)) {
+    f.thumbnailUrl = posters[posterIdx++]
+  }
+  const deduped = [...new Map(
+    found.sort((a, b) => a.offset - b.offset).map((f) => [f.url, f])).values()]
+  // Drop Spotlight items whose media is definitively dead (404/410)
+  // before the 50-item cap, so live story items fill their place.
+  // Bounded: at most 24 HEAD checks, in parallel; any beyond that are
+  // kept unvalidated rather than silently hidden.
+  const toCheck = deduped.filter((f) => f.spotlight).slice(0, 24)
+  const alive = await Promise.all(toCheck.map((f) => snapchatMediaAlive(f.url, ctx)))
+  const dead = new Set(toCheck.filter((_, i) => !alive[i]).map((f) => f.url))
+  const ordered = deduped.filter((f) => !dead.has(f.url)).slice(0, 50)
   if (!ordered.length) {
     throw err(422, page.status === 404
       ? 'رابط سناب شات ده مش متاح علنًا من غير تسجيل دخول (القصص خاصة بأصحابها). جرّب رابط Spotlight أو بروفايل عام.'
@@ -1607,7 +1698,8 @@ async function extractSnapchat(url, ctx) {
     account: username ? (username.startsWith('@') ? username : '@' + username) : undefined,
     items: ordered.map((f, i) => ({
       id: String(i), position: i, isVideo: f.isVideo,
-      thumbnailUrl: posters[i], variants: [{ label: f.isVideo ? 'فيديو' : 'صورة', url: f.url }],
+      thumbnailUrl: f.thumbnailUrl || (f.isVideo ? undefined : f.url),
+      variants: [{ label: f.isVideo ? 'فيديو' : 'صورة', url: f.url }],
     })),
   }
 }
@@ -1759,6 +1851,18 @@ async function handleDownload(request, env, ctx, countDownload) {
   // session on that page and also try its freshly issued candidate URLs
   // (the app's chain). Without src we still try a homepage session.
   const candidates = [url]
+  // Pinterest: some pins have no servable /originals/ image (Akamai
+  // 403, proven 2026-12-20 on pin.it/2cQTvzoc0) while the same image
+  // serves fine at /1200x/ and /736x/. Fall back down the size ladder
+  // for the exact signed image only.
+  if (platform === 'pinterest' && url.hostname === 'i.pinimg.com' &&
+      url.pathname.startsWith('/originals/')) {
+    for (const size of ['1200x', '736x']) {
+      const fallback = new URL(url)
+      fallback.pathname = url.pathname.replace('/originals/', `/${size}/`)
+      candidates.push(fallback)
+    }
+  }
   if (platform === 'tiktok') {
     const src = params.get('src')
     if (src) {

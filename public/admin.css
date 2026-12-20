@@ -240,3 +240,20 @@ input[type=number],input[type=file]{display:block;width:100%;margin-top:.45rem;b
 @media(prefers-reduced-motion:reduce){.alerts-cat{transition:none}}
 
 .early-warnings{margin:1rem 0}.early-warning{border-inline-start:4px solid #F59E0B}.early-warning.is-warning{border-inline-start-color:#E52A30}
+
+/* Neumorphic dashboard (2026-12-20): same design language as the
+   redesigned homepage. CSS only — no auth/session/API/data change. */
+:root{--neu-raise:10px 10px 24px rgba(0,0,0,.5),-8px -8px 20px rgba(255,255,255,.035),inset 1px 1px 0 rgba(255,255,255,.05);--neu-inset:inset 8px 8px 18px rgba(0,0,0,.6),inset -6px -6px 14px rgba(255,255,255,.03)}
+.page{background:radial-gradient(60rem 34rem at 50% -6rem,rgba(197,29,36,.10),transparent 60%),#191B1F}
+.panel{border-radius:32px;box-shadow:var(--neu-raise)}
+#setup-view,#login-view{box-shadow:var(--neu-inset),0 24px 60px rgba(0,0,0,.5),0 0 70px rgba(197,29,36,.12)}
+input[type=text],input[type=url],input[type=password],textarea,select{border-radius:18px;box-shadow:var(--neu-inset)}
+input[type=text]:focus,input[type=url]:focus,input[type=password]:focus,textarea:focus,select:focus{border-color:rgba(229,42,48,.6);outline:none}
+.btn-ghost,.tab,.tool-btn{box-shadow:6px 6px 14px rgba(0,0,0,.45),-5px -5px 12px rgba(255,255,255,.03);transition:transform .2s ease,border-color .2s ease,color .2s ease}
+.btn-ghost:hover,.tab:hover,.tool-btn:hover{transform:translateY(-1px)}
+.btn-ghost:active,.tab:active,.tool-btn:active{transform:translateY(1px);box-shadow:var(--neu-inset)}
+.item-card{border-radius:26px;box-shadow:var(--neu-raise)}
+.save-bar{box-shadow:var(--neu-raise),0 0 40px rgba(197,29,36,.10)}
+.kicker{box-shadow:var(--neu-inset)}
+.logo img{border-radius:1.1rem;box-shadow:var(--neu-raise)}
+@media (prefers-reduced-motion:reduce){.btn-ghost,.tab,.tool-btn{transition:none}.btn-ghost:hover,.tab:hover,.tool-btn:hover{transform:none}}

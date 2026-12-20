@@ -221,3 +221,31 @@ body {
   .notice-clear:hover,.notice-clear-all:hover{transform:none}
   .notice-countdown{display:none}
 }
+
+/* Neumorphic redesign (2026-12-20): design tokens + surfaces matching
+   the approved full-page reference. Presentation only; scoped classes
+   so admin/dashboard CSS is untouched. */
+:root{--neu-ink:#191B1F;--neu-surface:#202126;--neu-surface2:#1E1F23;--neu-deep:#151619;--neu-line:#373940;--neu-red:#C51D24;--neu-red-dark:#951519;--neu-red-bright:#E52A30;--neu-red-aa:#E1282E;--neu-text:#F2F2F2;--neu-muted:#A6A6A6;--neu-raise:10px 10px 24px rgba(0,0,0,.5),-8px -8px 20px rgba(255,255,255,.035),inset 1px 1px 0 rgba(255,255,255,.05);--neu-inset:inset 8px 8px 18px rgba(0,0,0,.6),inset -6px -6px 14px rgba(255,255,255,.03)}
+.neu-page{background:radial-gradient(60rem 34rem at 50% -6rem,rgba(197,29,36,.10),transparent 60%),var(--neu-ink)}
+.neu-glow{position:absolute;width:44rem;height:44rem;border-radius:9999px;background:radial-gradient(circle,rgba(197,29,36,.14),transparent 65%);pointer-events:none}
+.neu-glow-soft{opacity:.55}
+.neu-header nav a{position:relative;padding:.35rem .15rem;transition:color .2s ease}
+.neu-nav-active{color:#fff}
+.neu-nav-active::after{content:'';position:absolute;inset-inline:20%;bottom:-.15rem;height:3px;border-radius:9999px;background:linear-gradient(90deg,var(--neu-red-bright),var(--neu-red-dark));box-shadow:0 2px 10px rgba(229,42,48,.55)}
+.neu-download{box-shadow:var(--neu-inset),0 24px 60px rgba(0,0,0,.5),0 0 70px rgba(197,29,36,.12)}
+.neu-circle{background:linear-gradient(145deg,#23242a,#1b1c20);box-shadow:var(--neu-raise)}
+.neu-sep{width:3.5rem;height:3px;border-radius:9999px;background:linear-gradient(90deg,var(--neu-red-bright),var(--neu-red-dark));box-shadow:0 2px 12px rgba(229,42,48,.5)}
+.neu-dot{width:.5rem;height:.5rem;border-radius:9999px;background:var(--neu-red-bright);box-shadow:0 0 10px rgba(229,42,48,.65)}
+.neu-card{box-shadow:var(--neu-raise);transition:transform .2s ease,border-color .2s ease}
+.neu-card:hover{transform:translateY(-3px)}
+.neu-title{position:relative;padding-bottom:.9rem}
+.neu-title::after{content:'';position:absolute;bottom:0;inset-inline-start:50%;transform:translateX(50%);width:3.5rem;height:3px;border-radius:9999px;background:linear-gradient(90deg,var(--neu-red-bright),var(--neu-red-dark));box-shadow:0 2px 12px rgba(229,42,48,.5)}
+[dir="ltr"] .neu-title::after{transform:translateX(-50%)}
+.neu-app-banner{box-shadow:var(--neu-raise),0 0 60px rgba(197,29,36,.10)}
+.neu-faq{box-shadow:var(--neu-inset)}
+.neu-faq summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:2.75rem}
+.neu-faq summary::-webkit-details-marker{display:none}
+.neu-faq summary::after{content:'+';flex:none;display:flex;align-items:center;justify-content:center;width:2rem;height:2rem;border-radius:9999px;background:linear-gradient(145deg,#23242a,#1b1c20);box-shadow:var(--neu-raise);color:var(--neu-red-bright);font-weight:900}
+.neu-faq[open] summary::after{content:'−'}
+.neu-footer{background:linear-gradient(180deg,transparent,rgba(21,22,25,.65))}
+@media (prefers-reduced-motion:reduce){.neu-card,.neu-header nav a{transition:none}.neu-card:hover{transform:none}}

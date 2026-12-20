@@ -46,12 +46,15 @@ type Mode = 'video' | 'audio' | 'both'
 
 
 
-function Logo({ float = true, alt = 'أيقونة Vidoza' }: { float?: boolean; alt?: string }) {
+function Logo({ float = true, alt = 'أيقونة Vidoza', tagline }: { float?: boolean; alt?: string; tagline?: string }) {
   return (
     <span className="flex items-center gap-3">
       <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} fetchPriority="high" decoding="async" className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
-      <span dir="ltr" className="text-2xl font-black tracking-tight">
-        <span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span>
+      <span className="flex flex-col">
+        <span dir="ltr" className="text-2xl font-black tracking-tight">
+          <span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span>
+        </span>
+        {tagline && <span className="text-xs font-bold text-faint">{tagline}</span>}
       </span>
     </span>
   )
@@ -61,7 +64,7 @@ function PlatformMark({ p, active, t, lang, onShortcut }: { p: Platform; active:
   const name = lang === 'en' ? p.nameEn : p.nameAr
   return (
     <div
-      className={`chip flex h-full min-h-[176px] flex-col items-center gap-2 rounded-3xl border px-2 py-4 text-center transition hover:border-brand/60 ${
+      className={`chip neu-card flex h-full min-h-[176px] flex-col items-center gap-2 rounded-[28px] border px-2 py-5 text-center transition hover:border-brand/60 ${
         active ? 'border-brand bg-card shadow-glow' : 'border-line/60 bg-card/70 shadow-raise'
       }`}
     >
@@ -72,12 +75,12 @@ function PlatformMark({ p, active, t, lang, onShortcut }: { p: Platform; active:
         className="flex flex-col items-center gap-2"
       >
         <span
-          className={`flex h-12 w-12 items-center justify-center rounded-full ${
+          className={`neu-circle flex h-16 w-16 items-center justify-center rounded-full ${
             active ? 'btn-brand text-white' : 'bg-ink2 text-muted shadow-sink'
           }`}
           aria-hidden
         >
-          <PlatformIcon id={p.id} className="h-6 w-6" />
+          <PlatformIcon id={p.id} className="h-8 w-8" />
         </span>
         <span className="flex min-h-6 items-center text-sm font-bold leading-6">{name}</span>
         <span className="flex min-h-5 items-center text-xs leading-5 text-faint">{lang === 'en' ? PLATFORM_HINT_EN[p.id] : p.hint}</span>
@@ -321,7 +324,6 @@ export default function App() {
     } catch { return null }
   })
   const [shareNotice, setShareNotice] = useState<NoticeState | null>(null)
-  const [announcementCleared, setAnnouncementCleared] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
   // Last chosen quality, remembered on this device only (localStorage).
   const [rememberedQuality, setRememberedQuality] = useState<string | null>(() => {
@@ -335,6 +337,21 @@ export default function App() {
   // defaults). Starts as defaults so first paint is unchanged; overrides
   // swap in when /api/content answers. Any failure keeps the defaults.
   const [content, setContent] = useState<SiteContent>(DEFAULT_CONTENT)
+  // Announcement bar: no «مسح» button — it stays until the visitor
+  // clicks it (e.g. to download the app), then hides for that exact
+  // announcement text on this device. A new announcement shows again.
+  const [announcementClicked, setAnnouncementClicked] = useState(false)
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('vidoza-announcement-clicked') === content.announcement.text) {
+        setAnnouncementClicked(true)
+      }
+    } catch { /* ignore */ }
+  }, [content.announcement.text])
+  function hideAnnouncementAfterClick() {
+    setAnnouncementClicked(true)
+    try { localStorage.setItem('vidoza-announcement-clicked', content.announcement.text) } catch { /* ignore */ }
+  }
   useEffect(() => {
     // Defaults render immediately; dashboard overrides are fetched off
     // the critical path (idle, after load) so /api/content can never
@@ -619,25 +636,26 @@ export default function App() {
   }
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-ink font-tajawal">
+    <div className="neu-page relative min-h-screen overflow-hidden bg-ink font-tajawal">
       <div className="disc" style={{ width: '52vw', height: '52vw', top: '-22vw', insetInlineStart: '-18vw' }} />
       <div className="disc" style={{ width: '20vw', height: '20vw', top: '16%', insetInlineEnd: '-9vw' }} />
       <div className="disc" style={{ width: '42vw', height: '42vw', bottom: '-24vw', insetInlineStart: '-16vw' }} />
       <div className="disc" style={{ width: '62vw', height: '62vw', bottom: '-38vw', insetInlineEnd: '-24vw' }} />
+      <div className="neu-glow" aria-hidden style={{ top: '6%', insetInlineStart: '50%', transform: 'translateX(-50%)' }} />
+      <div className="neu-glow neu-glow-soft" aria-hidden style={{ bottom: '8%', insetInlineEnd: '-10%' }} />
 
-      {content.announcement.enabled && content.announcement.text.trim() && !announcementCleared && (
+      {content.announcement.enabled && content.announcement.text.trim() && !announcementClicked && (
         <Notice
           variant="bar"
           kind="info"
           autoDismissMs={null}
           dedupeKey={noticeDedupeKey('info', content.announcement.text)}
-          onClear={() => setAnnouncementCleared(true)}
           clearLabel={t.clearNotice}
           kindLabels={t.noticeKinds}
           className="announce-bar relative overflow-hidden bg-brand px-5 py-2.5 text-center text-sm font-bold text-white"
         >
           {content.announcement.url ? (
-            <a href={content.announcement.url} target="_blank" rel="noopener noreferrer" className="hover:underline">
+            <a href={content.announcement.url} target="_blank" rel="noopener noreferrer" className="hover:underline" onClick={hideAnnouncementAfterClick}>
               {content.announcement.text}
             </a>
           ) : (
@@ -650,10 +668,10 @@ export default function App() {
         {t.skipToContent}
       </a>
       <div className="relative mx-auto w-full max-w-6xl px-5">
-        <header className="flex flex-wrap items-center justify-between gap-y-3 py-6">
-          <Logo alt={t.logoAlt} />
+        <header className="neu-header flex flex-wrap items-center justify-between gap-y-3 py-6">
+          <Logo alt={t.logoAlt} tagline={lang === 'en' ? 'Download from anywhere' : 'حمّل من أي مكان'} />
           <nav className="order-3 flex w-full flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold text-muted md:order-none md:w-auto md:gap-7 md:font-medium" aria-label={t.navLabel}>
-            <a className="hover:text-white" href="/">{t.home}</a>
+            <a className="neu-nav-active hover:text-white" href="/" aria-current="page">{t.home}</a>
             <a className="hover:text-white" href="#tool">{t.tool}</a>
             <a className="hover:text-white" href="#platforms">{t.platforms}</a>
             <a className="hover:text-white" href="#features">{t.features}</a>
@@ -707,8 +725,16 @@ export default function App() {
               {home.heroDesc}
             </p>
 
-            <div className="mx-auto mt-10 max-w-3xl rounded-[28px] border border-line/70 bg-card/90 p-4 shadow-raise backdrop-blur md:p-6">
-              <label htmlFor="link" className="mb-3 block text-start text-sm font-bold text-muted">
+            <div className="neu-download mx-auto mt-10 max-w-3xl rounded-[32px] border border-line/70 bg-card/90 p-5 shadow-raise backdrop-blur md:p-8">
+              <div className="mb-6 flex flex-col items-center gap-2">
+                <span className="neu-circle flex h-16 w-16 items-center justify-center rounded-full text-brandtext" aria-hidden>
+                  <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>
+                </span>
+                <p className="text-2xl font-black">{lang === 'en' ? 'Paste your link here' : 'الصق الرابط هنا'}</p>
+                <p dir="ltr" className="text-xs font-black tracking-[.3em] text-faint">PASTE YOUR LINK</p>
+                <span className="neu-sep" aria-hidden />
+              </div>
+              <label htmlFor="link" className="sr-only">
                 {t.linkLabel}
               </label>
               <div className="flex flex-col gap-3 md:flex-row">
@@ -722,7 +748,7 @@ export default function App() {
                     autoComplete="off"
                     spellCheck={false}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder="https://…"
+                    placeholder={lang === 'en' ? 'Paste the link…' : 'الصق الرابط...'}
                     className="w-full resize-none rounded-2xl bg-field px-4 py-4 text-left text-base text-white shadow-sink placeholder:text-faint"
                   />
                   {input && (
@@ -775,6 +801,12 @@ export default function App() {
                 )}
                 {shareNotice && <Notice kind={shareNotice.kind} onClear={() => setShareNotice(null)} clearLabel={t.clearNotice} kindLabels={t.noticeKinds} className="w-full text-sm font-bold">{shareNotice.text}</Notice>}
               </div>
+
+              <ul className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-bold text-muted" aria-label={lang === 'en' ? 'Benefits' : 'المزايا'}>
+                {(lang === 'en' ? ['Fast and safe', 'No sign-up', 'Real qualities'] : ['سريع وآمن', 'بدون تسجيل', 'جودات حقيقية']).map((b) => (
+                  <li key={b} className="flex items-center gap-2"><span className="neu-dot" aria-hidden />{b}</li>
+                ))}
+              </ul>
 
               {urls.length > 1 && (
                 <Suspense fallback={null}>
@@ -1028,11 +1060,11 @@ export default function App() {
           <AdSpace id="below-tool" label={t.adLabel} testLabel={t.adTestLabel} />
 
           <section id="platforms" className="pb-16 md:min-h-[560px]">
-            <h2 className="flex min-h-12 items-center justify-center text-center text-3xl font-black leading-[1.4]">{home.platformsTitle}</h2>
+            <h2 className="neu-title flex min-h-12 items-center justify-center text-center text-3xl font-black leading-[1.4]">{home.platformsTitle}</h2>
             <p className="mx-auto mt-3 flex min-h-14 max-w-2xl items-start justify-center text-center leading-7 text-muted">
               {home.platformsDesc}
             </p>
-            <div className="mt-8 grid auto-rows-fr grid-cols-2 gap-3 md:grid-cols-4">
+            <div className="mt-8 grid auto-rows-fr grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
               {PLATFORMS.map((p) => (
                 <PlatformMark key={p.id} p={p} active={detected?.id === p.id || shortcut?.id === p.id} t={t} lang={lang} onShortcut={openShortcut} />
               ))}
@@ -1040,10 +1072,10 @@ export default function App() {
           </section>
 
           <section id="features" className="pb-16">
-            <h2 className="text-center text-3xl font-black">{home.featuresTitle}</h2>
-            <div className="mt-8 grid gap-4 md:grid-cols-3">
+            <h2 className="neu-title text-center text-3xl font-black">{home.featuresTitle}</h2>
+            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {home.features.map(({ title, body }) => (
-                <article key={title} className="chip rounded-[26px] border border-line/60 bg-card/85 p-6 shadow-raise">
+                <article key={title} className="chip neu-card rounded-[28px] border border-line/60 bg-card/85 p-6 shadow-raise">
                   <h3 className="text-lg font-black">{title}</h3>
                   <p className="mt-2 leading-relaxed text-muted">{body}</p>
                 </article>
@@ -1052,10 +1084,10 @@ export default function App() {
           </section>
 
           <section className="pb-16">
-            <h2 className="text-center text-3xl font-black">{home.howTitle}</h2>
+            <h2 className="neu-title text-center text-3xl font-black">{home.howTitle}</h2>
             <ol className="mx-auto mt-8 grid max-w-4xl gap-4 md:grid-cols-3">
               {home.steps.map(({ title, body }, i) => (
-                <li key={title} className="rounded-[26px] bg-card/85 p-6 shadow-raise">
+                <li key={title} className="neu-card rounded-[28px] bg-card/85 p-6 shadow-raise">
                   <span className="btn-brand flex h-10 w-10 items-center justify-center rounded-full font-black text-white">{i + 1}</span>
                   <h3 className="mt-4 font-black">{title}</h3>
                   <p className="mt-1 leading-relaxed text-muted">{body}</p>
@@ -1064,8 +1096,23 @@ export default function App() {
             </ol>
           </section>
 
+
+          <AdSpace id="between-sections" label={t.adLabel} testLabel={t.adTestLabel} />
+
+          <section id="faq" className="pb-20">
+            <h2 className="neu-title text-center text-3xl font-black">{home.faqTitle}</h2>
+            <div className="mx-auto mt-8 max-w-3xl space-y-3">
+              {home.faq.map(({ q, a }) => (
+                <details key={q} className="neu-faq rounded-3xl bg-card/85 p-5 shadow-raise">
+                  <summary className="cursor-pointer font-black">{q}</summary>
+                  <p className="mt-2 leading-relaxed text-muted">{a}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+
           <section id="app" className="pb-16">
-            <div className="flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
+            <div className="neu-app-banner flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
               <img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt={t.appIconAlt} width={224} height={224} loading="lazy" decoding="async" fetchPriority="low" className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
               <div className="flex-1">
                 <h2 className="text-3xl font-black">{home.appTitle}</h2>
@@ -1086,23 +1133,9 @@ export default function App() {
               </div>
             </div>
           </section>
-
-          <AdSpace id="between-sections" label={t.adLabel} testLabel={t.adTestLabel} />
-
-          <section id="faq" className="pb-20">
-            <h2 className="text-center text-3xl font-black">{home.faqTitle}</h2>
-            <div className="mx-auto mt-8 max-w-3xl space-y-3">
-              {home.faq.map(({ q, a }) => (
-                <details key={q} className="rounded-3xl bg-card/85 p-5 shadow-raise">
-                  <summary className="cursor-pointer font-black">{q}</summary>
-                  <p className="mt-2 leading-relaxed text-muted">{a}</p>
-                </details>
-              ))}
-            </div>
-          </section>
         </main>
 
-        <footer className="border-t border-line/60 py-10 text-center">
+        <footer className="neu-footer border-t border-line/60 py-12 text-center">
           <div className="flex justify-center"><Logo float alt={t.logoAlt} /></div>
           <p className="mt-4 text-sm text-faint">{home.footerTagline}</p>
           {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some(
@@ -1134,6 +1167,24 @@ export default function App() {
                 ))}
             </nav>
           )}
+          <nav aria-label={t.platforms} className="mx-auto mt-6 grid w-fit grid-cols-4 items-center justify-items-center gap-2 md:flex md:flex-nowrap md:justify-center">
+            {PLATFORMS.map((p) => {
+              const name = lang === 'en' ? p.nameEn : p.nameAr
+              return (
+                <a
+                  key={p.id}
+                  href={`/${p.id}`}
+                  aria-label={name}
+                  title={name}
+                  className="group flex h-11 w-11 items-center justify-center rounded-full transition duration-150 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191B1F] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+                >
+                  <span className="neu-circle flex h-10 w-10 items-center justify-center rounded-full bg-ink2 text-muted shadow-sink transition duration-150 group-hover:text-white motion-reduce:transition-none">
+                    <PlatformIcon id={p.id} className="h-5 w-5" />
+                  </span>
+                </a>
+              )
+            })}
+          </nav>
           <p className="mt-4 flex items-center justify-center gap-5 text-sm font-bold">
             <a href="/privacy" className="text-muted hover:text-white hover:underline">{t.privacy}</a>
             <a href="/terms" className="text-muted hover:text-white hover:underline">{t.terms}</a>

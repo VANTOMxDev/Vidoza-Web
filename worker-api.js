@@ -1292,7 +1292,8 @@ async function extractPinterest(url, ctx) {
     page = await safeFetch(url, {
       headers: pageHeaders(UA_DESKTOP), suffixes: PLATFORM_FETCH_HOSTS.pinterest, ctx, soft: true })
     if (page) {
-      const final = decodeURIComponent(page.finalUrl || '')
+      let final = page.finalUrl || ''
+      try { final = decodeURIComponent(final) } catch { /* malformed % escape: use raw URL */ }
       pinId = final.match(/\/pin\/(\d+)/)?.[1]
     }
   }
@@ -1886,16 +1887,19 @@ async function handleDownload(request, env, ctx, countDownload) {
     }
   }
 
-  const streamController = new AbortController()
   let response = null
+  let streamController = null
   for (const candidate of candidates) {
     url = candidate
-    response = await fetchCandidate()
+    // Fresh controller per candidate: a header timeout on one candidate
+    // must not abort the fallback candidates that follow it.
+    streamController = new AbortController()
+    response = await fetchCandidate(streamController)
     if (response && (response.status === 200 || response.status === 206)) break
     try { await response?.body?.cancel() } catch { /* ignore */ }
   }
 
-  async function fetchCandidate() {
+  async function fetchCandidate(streamController) {
   let response = null
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const controller = streamController

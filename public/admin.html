@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#191B1F" />
     <title>داشبورد أدمن Vidoza</title>
     <link href="/fonts.css" rel="stylesheet" />
-    <link rel="stylesheet" href="/admin.css?v=20261217b" />
+    <link rel="stylesheet" href="/admin.css?v=20261223fbmerge" />
   </head>
   <body>
     <div class="page">
@@ -86,6 +86,7 @@
               <button type="button" data-tab="preview" class="tab">معاينة</button>
               <button type="button" data-tab="backups" class="tab">النسخ الاحتياطية</button>
               <button type="button" data-tab="maintenance" class="tab">وضع الصيانة</button>
+              <button type="button" data-tab="winter" class="tab">التأثيرات الشتوية</button>
               <button type="button" data-tab="export-import" class="tab">تصدير واستيراد</button>
               <button type="button" data-tab="changelog" class="tab">سجل التغييرات</button>
               <button type="button" data-tab="diagnostics" class="tab">فحص سلامة النظام</button>
@@ -419,6 +420,24 @@
               </div>
             </div>
 
+            <div id="tab-winter" class="tab-panel panel" hidden>
+              <h2>التأثيرات الشتوية</h2>
+              <p class="muted">
+                زر واحد يشغّل أو يوقف كل التأثيرات الشتوية مع بعض في أي وقت:
+                نزول التلج، طاقية الكريسماس على اللوجو، أنوار الكريسماس على
+                الهيدر، والتلج المتراكم على الكروت. دي زينة بس، ومش بتأثر
+                على أي وظيفة في الموقع.
+              </p>
+              <p id="winter-state" class="ann-state" role="status">جاري تحميل حالة التأثيرات الشتوية…</p>
+              <label class="check">
+                <input type="checkbox" id="winter-enabled" />
+                تشغيل التأثيرات الشتوية
+              </label>
+              <div class="ann-actions">
+                <span id="winter-status" role="status"></span>
+              </div>
+            </div>
+
             <div id="tab-export-import" class="tab-panel panel" hidden>
               <h2>تصدير واستيراد المحتوى</h2>
               <p class="muted">
@@ -565,6 +584,6 @@
         </footer>
       </div>
     </div>
-    <script src="/admin.js?v=20261218fcm"></script>
+    <script src="/admin.js?v=20261223fbmerge"></script>
   </body>
 </html>

@@ -10,7 +10,7 @@ a{text-decoration:none}
 .disc{position:absolute;border-radius:9999px;background:radial-gradient(circle at 32% 28%,#23242a 0%,#1e1f23 62%,#1b1c20 100%);box-shadow:18px 22px 44px rgba(0,0,0,.5),inset 1px 1px 0 rgba(255,255,255,.05);pointer-events:none}
 .shell{position:relative;margin:0 auto;width:100%;max-width:72rem;padding:0 1.25rem}
 header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:1.5rem 0}
-.logo{display:flex;align-items:center;gap:.75rem;color:#fff}
+.logo{display:flex;align-items:center;gap:.75rem;color:#fff;width:fit-content}
 .logo img{height:2.75rem;width:auto;aspect-ratio:1;object-fit:cover;border-radius:1rem;box-shadow:8px 8px 20px rgba(0,0,0,.45),-6px -6px 16px rgba(255,255,255,.03)}
 @media (min-width:640px){}
 .logo .word{font-size:1.5rem;font-weight:900;letter-spacing:-.02em;line-height:1}
@@ -48,7 +48,7 @@ h1 .accent{color:#E52A30}
 .btn-ghost{border-radius:9999px;border:1px solid #373940;background:#1E1F23;padding:.75rem 1.5rem;font-weight:700;color:#fff;box-shadow:8px 8px 20px rgba(0,0,0,.45),-6px -6px 16px rgba(255,255,255,.03)}
 .btn-solid{border-radius:9999px;padding:.75rem 1.5rem;font-weight:900;color:#fff;box-shadow:0 10px 34px rgba(197,29,36,.38)}
 footer{border-top:1px solid rgba(55,57,64,.6);padding:2.5rem 0;text-align:center}
-footer .logo{justify-content:center}
+footer .logo{justify-content:center;margin-inline:auto}
 footer .tag{margin:1rem 0 0;font-size:.875rem;color:#92959D}
 footer .links{margin:1rem 0 0;display:flex;align-items:center;justify-content:center;gap:1.25rem;font-size:.875rem;font-weight:700}
 footer .links a{color:#A5A5AA}footer .links a:hover{color:#fff;text-decoration:underline}
@@ -84,3 +84,60 @@ footer .sig{font-size:1.25rem;font-weight:900;color:#E52A30}footer .sig:hover{te
 
 .logo .word .v-glitch{color:#fff}
 .logo .word .za{color:#E52A30}
+
+/* Winter effects (2026-12-21, improved same day): JS canvas snow
+   (/winter.js, injected by the Worker on every static page when on),
+   Santa hat worn on the logo's top-right corner, Christmas lights,
+   realistic snow caps with little drips on cards. One dashboard
+   switch («التأثيرات الشتوية») turns ALL on/off together. */
+.winter-snow{position:fixed;inset:0;z-index:65;pointer-events:none}
+html[data-winter="on"] .logo{position:relative}
+html[data-winter="on"] .logo::after{content:'';position:absolute;top:-25px;right:-14px;width:55px;height:42px;transform:rotate(16deg);transform-origin:38% 88%;pointer-events:none;z-index:2;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2084%2064%27%3E%3Cdefs%3E%20%3ClinearGradient%20id%3D%27r%27%20x1%3D%270%27%20y1%3D%270%27%20x2%3D%271%27%20y2%3D%271%27%3E%20%3Cstop%20offset%3D%270%27%20stop-color%3D%27%23F2544A%27%20%2F%3E%20%3Cstop%20offset%3D%27.45%27%20stop-color%3D%27%23C51D24%27%20%2F%3E%20%3Cstop%20offset%3D%27.8%27%20stop-color%3D%27%239C141B%27%20%2F%3E%20%3Cstop%20offset%3D%271%27%20stop-color%3D%27%237A0E14%27%20%2F%3E%20%3C%2FlinearGradient%3E%20%3CradialGradient%20id%3D%27f%27%20cx%3D%27.38%27%20cy%3D%27.28%27%20r%3D%27.9%27%3E%20%3Cstop%20offset%3D%270%27%20stop-color%3D%27%23ffffff%27%20%2F%3E%20%3Cstop%20offset%3D%27.65%27%20stop-color%3D%27%23eef3f8%27%20%2F%3E%20%3Cstop%20offset%3D%271%27%20stop-color%3D%27%23bccddd%27%20%2F%3E%20%3C%2FradialGradient%3E%20%3CradialGradient%20id%3D%27s%27%20cx%3D%27.5%27%20cy%3D%27.5%27%20r%3D%27.5%27%3E%20%3Cstop%20offset%3D%270%27%20stop-color%3D%27%23000000%27%20stop-opacity%3D%27.55%27%20%2F%3E%20%3Cstop%20offset%3D%27.7%27%20stop-color%3D%27%23000000%27%20stop-opacity%3D%27.28%27%20%2F%3E%20%3Cstop%20offset%3D%271%27%20stop-color%3D%27%23000000%27%20stop-opacity%3D%270%27%20%2F%3E%20%3C%2FradialGradient%3E%20%3C%2Fdefs%3E%20%3Cellipse%20cx%3D%2734%27%20cy%3D%2758%27%20rx%3D%2730%27%20ry%3D%275.5%27%20fill%3D%27url%28%23s%29%27%20%2F%3E%20%3Cpath%20d%3D%27M10%2050%20Q10%2024%2030%2012%20Q48%202%2062%208%20Q74%2013%2072%2024%20Q60%2020%2052%2030%20Q45%2039%2046%2050%20Z%27%20fill%3D%27url%28%23r%29%27%20%2F%3E%20%3Cpath%20d%3D%27M10%2050%20Q10%2024%2030%2012%20Q36%208.6%2043%207.4%20Q26%2018%2021%2050%20Z%27%20fill%3D%27%23ff7a68%27%20opacity%3D%27.5%27%20%2F%3E%20%3Cpath%20d%3D%27M46%2050%20Q45%2039%2052%2030%20Q60%2020%2072%2024%20Q62%2030%2057%2050%20Z%27%20fill%3D%27%236d0b11%27%20opacity%3D%27.55%27%20%2F%3E%20%3Cpath%20d%3D%27M28%2014%20Q24%2030%2025%2048%27%20stroke%3D%27%238E1218%27%20stroke-width%3D%272.4%27%20fill%3D%27none%27%20opacity%3D%27.45%27%20stroke-linecap%3D%27round%27%20%2F%3E%20%3Cpath%20d%3D%27M42%209%20Q38%2026%2039%2048%27%20stroke%3D%27%237d0e14%27%20stroke-width%3D%272%27%20fill%3D%27none%27%20opacity%3D%27.35%27%20stroke-linecap%3D%27round%27%20%2F%3E%20%3Ccircle%20cx%3D%2771%27%20cy%3D%2727%27%20r%3D%279%27%20fill%3D%27url%28%23f%29%27%20%2F%3E%20%3Ccircle%20cx%3D%2765%27%20cy%3D%2721%27%20r%3D%275%27%20fill%3D%27url%28%23f%29%27%20%2F%3E%20%3Ccircle%20cx%3D%2777%27%20cy%3D%2732%27%20r%3D%274.6%27%20fill%3D%27url%28%23f%29%27%20%2F%3E%20%3Ccircle%20cx%3D%2768%27%20cy%3D%2733%27%20r%3D%274.4%27%20fill%3D%27%23dfe9f2%27%20%2F%3E%20%3Cg%20fill%3D%27url%28%23f%29%27%3E%20%3Cpath%20d%3D%27M4%2047%20Q28%2040%2054%2045%20Q58%2046%2057%2051%20Q56%2057%2050%2057.6%20Q26%2054%208%2056.4%20Q2%2056%202.6%2051.4%20Q3%2048%204%2047%20Z%27%20%2F%3E%20%3Ccircle%20cx%3D%279%27%20cy%3D%2751%27%20r%3D%275.6%27%20%2F%3E%3Ccircle%20cx%3D%2719%27%20cy%3D%2749.4%27%20r%3D%276%27%20%2F%3E%20%3Ccircle%20cx%3D%2730%27%20cy%3D%2748.6%27%20r%3D%276.1%27%20%2F%3E%3Ccircle%20cx%3D%2741%27%20cy%3D%2749%27%20r%3D%275.8%27%20%2F%3E%20%3Ccircle%20cx%3D%2751%27%20cy%3D%2750.4%27%20r%3D%275.2%27%20%2F%3E%20%3C%2Fg%3E%20%3Cpath%20d%3D%27M6%2055%20Q28%2051%2054%2054%27%20stroke%3D%27%23b9cbdd%27%20stroke-width%3D%271.6%27%20fill%3D%27none%27%20opacity%3D%27.7%27%20stroke-linecap%3D%27round%27%20%2F%3E%3C%2Fsvg%3E") center/contain no-repeat;filter:drop-shadow(0 3px 4px rgba(0,0,0,.45))}
+/* No floating hat in the footer (owner 2026-12-22): footer logo
+   has no hat on any static page; header hat stays worn on the icon. */
+html[data-winter="on"] footer .logo::after{content:none}
+html[dir="ltr"][data-winter="on"] .logo::after{right:auto;left:-14px;transform:scaleX(-1) rotate(16deg)}
+html[data-winter="on"] header{position:relative}
+html[data-winter="on"] header::before{content:'';position:absolute;top:-6px;left:0;right:0;height:20px;pointer-events:none;z-index:2;background-image:radial-gradient(circle at 7px 12px,#FFD166 3.6px,rgba(255,209,102,.35) 6.5px,transparent 8.5px),radial-gradient(circle at 21px 12px,#E52A30 3.6px,rgba(229,42,48,.35) 6.5px,transparent 8.5px),radial-gradient(circle at 35px 12px,#2FBF71 3.6px,rgba(47,191,113,.35) 6.5px,transparent 8.5px),radial-gradient(circle at 49px 12px,#4EA8DE 3.6px,rgba(78,168,222,.35) 6.5px,transparent 8.5px);background-size:56px 20px;background-repeat:repeat-x;animation:winter-wave 3.4s ease-in-out infinite}
+html[data-winter="on"] header::after{content:'';position:absolute;top:-2px;left:0;right:0;height:2px;background:rgba(255,255,255,.14);border-radius:9999px;pointer-events:none}
+@keyframes winter-twinkle{from{opacity:.55}to{opacity:1}}
+/* String lights lighting up in waves (lamp/decoration effect only). */
+@keyframes winter-wave{0%,100%{opacity:.55;filter:brightness(.8)}35%{opacity:1;filter:brightness(1.5)}65%{opacity:.8;filter:brightness(1.1)}}
+html[data-winter="on"] .card,html[data-winter="on"] .summary,html[data-winter="on"] .cross,html[data-winter="on"] .status-card{position:relative}
+html[data-winter="on"] .card::before,html[data-winter="on"] .summary::before,html[data-winter="on"] .cross::before,html[data-winter="on"] .status-card::before{content:'';position:absolute;top:-9px;left:14px;right:14px;height:19px;pointer-events:none;z-index:1;background:
+ radial-gradient(circle at 12% 30%,rgba(255,255,255,.95) 1.3px,transparent 2.4px),
+ radial-gradient(circle at 38% 18%,rgba(255,255,255,.9) 1.1px,transparent 2.1px),
+ radial-gradient(circle at 67% 26%,rgba(255,255,255,.95) 1.4px,transparent 2.5px),
+ radial-gradient(circle at 88% 34%,rgba(255,255,255,.85) 1px,transparent 2px),
+ radial-gradient(ellipse 34% 17px at 14% 100%,#fff 58%,rgba(255,255,255,0) 74%),
+ radial-gradient(ellipse 42% 20px at 46% 100%,#fff 60%,rgba(255,255,255,0) 76%),
+ radial-gradient(ellipse 36% 16px at 78% 100%,#fff 58%,rgba(255,255,255,0) 74%),
+ radial-gradient(ellipse 22% 13px at 96% 100%,#f4f9fd 58%,rgba(255,255,255,0) 74%),
+ linear-gradient(180deg,#fff 0%,#f2f7fc 62%,#dfeaf4 100%);
+ border-radius:18px 22px 14px 16px/16px 18px 10px 12px;
+ box-shadow:0 3px 7px rgba(190,215,240,.28),inset 0 -3px 5px rgba(168,196,224,.45),inset 0 2px 3px #fff}
+html[data-winter="on"] .card::after,html[data-winter="on"] .summary::after,html[data-winter="on"] .cross::after,html[data-winter="on"] .status-card::after{content:'';position:absolute;top:7px;left:18px;right:18px;height:20px;pointer-events:none;z-index:1;background:
+ radial-gradient(ellipse 5px 15px at 9% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,.0) 72%),
+ radial-gradient(ellipse 4px 10px at 23% 0,rgba(255,255,255,.9) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 6px 19px at 41% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 4px 11px at 58% 0,rgba(255,255,255,.88) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 5px 16px at 74% 0,rgba(255,255,255,.94) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 4px 9px at 89% 0,rgba(255,255,255,.88) 55%,rgba(220,238,252,0) 72%)}
+
+/* No snow on big headings / footer (owner 2026-12-22); FAQ cards keep it. */
+html[data-winter="on"] .faq details{position:relative;margin-top:1.35rem}
+html[data-winter="on"] .faq details::before{content:'';position:absolute;top:-9px;left:14px;right:14px;height:19px;pointer-events:none;z-index:1;background:
+ radial-gradient(circle at 12% 30%,rgba(255,255,255,.95) 1.3px,transparent 2.4px),
+ radial-gradient(circle at 52% 20%,rgba(255,255,255,.9) 1.1px,transparent 2.1px),
+ radial-gradient(circle at 88% 34%,rgba(255,255,255,.9) 1.2px,transparent 2.3px),
+ radial-gradient(ellipse 34% 17px at 14% 100%,#fff 58%,rgba(255,255,255,0) 74%),
+ radial-gradient(ellipse 42% 20px at 48% 100%,#fff 60%,rgba(255,255,255,0) 76%),
+ radial-gradient(ellipse 34% 16px at 82% 100%,#f4f9fd 58%,rgba(255,255,255,0) 74%),
+ linear-gradient(180deg,#fff 0%,#f2f7fc 62%,#dfeaf4 100%);
+ border-radius:18px 22px 14px 16px/16px 18px 10px 12px;
+ box-shadow:0 3px 7px rgba(190,215,240,.28),inset 0 -3px 5px rgba(168,196,224,.45),inset 0 2px 3px #fff}
+html[data-winter="on"] .faq details::after{content:'';position:absolute;top:7px;left:18px;right:18px;height:18px;pointer-events:none;z-index:1;background:
+ radial-gradient(ellipse 5px 14px at 11% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 6px 17px at 44% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 4.5px 12px at 79% 0,rgba(255,255,255,.9) 55%,rgba(220,238,252,0) 72%)}
+@media (prefers-reduced-motion:reduce){.winter-snow{display:none}html[data-winter="on"] header::before{animation:none}}

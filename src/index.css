@@ -249,3 +249,61 @@ body {
 .neu-faq[open] summary::after{content:'−'}
 .neu-footer{background:linear-gradient(180deg,transparent,rgba(21,22,25,.65))}
 @media (prefers-reduced-motion:reduce){.neu-card,.neu-header nav a{transition:none}.neu-card:hover{transform:none}}
+
+/* Winter effects (2026-12-21, owner order, improved same day):
+   JS canvas snow (/winter.js), Santa hat worn on the logo's top-right
+   corner, Christmas lights, realistic snow caps with little drips on
+   cards. One dashboard switch turns ALL on/off together. */
+.winter-snow{position:fixed;inset:0;z-index:65;pointer-events:none}
+.santa-hat{position:absolute;top:-25px;right:-14px;width:55px;height:42px;transform:rotate(16deg);transform-origin:38% 88%;pointer-events:none;filter:drop-shadow(0 3px 4px rgba(0,0,0,.45));z-index:2}
+.winter-lights{position:absolute;top:-4px;left:0;right:0;display:flex;justify-content:space-between;pointer-events:none;z-index:2}
+.winter-lights::before{content:'';position:absolute;top:3px;left:0;right:0;height:2px;background:rgba(255,255,255,.14);border-radius:9999px}
+.winter-bulb{position:relative;width:9px;height:13px;border-radius:50% 50% 50% 50%/62% 62% 38% 38%;margin-top:5px;animation:winter-wave 3.4s ease-in-out infinite}
+.winter-bulb::before{content:'';position:absolute;top:-5px;left:50%;transform:translateX(-50%);width:4px;height:5px;border-radius:1px;background:#3a3d45}
+@keyframes winter-twinkle{from{opacity:.45;filter:brightness(.75)}to{opacity:1;filter:brightness(1.25)}}
+/* String lights lighting up in waves (owner reference: animorio
+   string-lights; lamp/decoration effect only): a bright peak travels
+   bulb to bulb via per-bulb animation-delay. */
+@keyframes winter-wave{0%,100%{opacity:.4;filter:brightness(.7);transform:scale(.92)}14%{opacity:1;filter:brightness(1.55);transform:scale(1.22)}30%{opacity:.75;filter:brightness(1.05);transform:scale(1)}}
+.winter-on .neu-card,.winter-on .neu-download,.winter-on .neu-app-banner{position:relative}
+.winter-on .neu-card::before,.winter-on .neu-download::before,.winter-on .neu-app-banner::before{content:'';position:absolute;top:-9px;left:14px;right:14px;height:19px;pointer-events:none;z-index:1;background:
+ radial-gradient(circle at 12% 30%,rgba(255,255,255,.95) 1.3px,transparent 2.4px),
+ radial-gradient(circle at 38% 18%,rgba(255,255,255,.9) 1.1px,transparent 2.1px),
+ radial-gradient(circle at 67% 26%,rgba(255,255,255,.95) 1.4px,transparent 2.5px),
+ radial-gradient(circle at 88% 34%,rgba(255,255,255,.85) 1px,transparent 2px),
+ radial-gradient(ellipse 34% 17px at 14% 100%,#fff 58%,rgba(255,255,255,0) 74%),
+ radial-gradient(ellipse 42% 20px at 46% 100%,#fff 60%,rgba(255,255,255,0) 76%),
+ radial-gradient(ellipse 36% 16px at 78% 100%,#fff 58%,rgba(255,255,255,0) 74%),
+ radial-gradient(ellipse 22% 13px at 96% 100%,#f4f9fd 58%,rgba(255,255,255,0) 74%),
+ linear-gradient(180deg,#fff 0%,#f2f7fc 62%,#dfeaf4 100%);
+ border-radius:18px 22px 14px 16px/16px 18px 10px 12px;
+ box-shadow:0 3px 7px rgba(190,215,240,.28),inset 0 -3px 5px rgba(168,196,224,.45),inset 0 2px 3px #fff}
+.winter-on .neu-card::after,.winter-on .neu-download::after,.winter-on .neu-app-banner::after{content:'';position:absolute;top:7px;left:18px;right:18px;height:20px;pointer-events:none;z-index:1;background:
+ radial-gradient(ellipse 5px 15px at 9% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,.0) 72%),
+ radial-gradient(ellipse 4px 10px at 23% 0,rgba(255,255,255,.9) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 6px 19px at 41% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 4px 11px at 58% 0,rgba(255,255,255,.88) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 5px 16px at 74% 0,rgba(255,255,255,.94) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 4px 9px at 89% 0,rgba(255,255,255,.88) 55%,rgba(220,238,252,0) 72%)}
+.winter-on .winter-btn-snow{position:relative}
+.winter-on .winter-btn-snow::before{content:'';position:absolute;top:-7px;left:12px;right:12px;height:13px;pointer-events:none;z-index:1;background:radial-gradient(ellipse 34% 12px at 18% 100%,#fff 58%,rgba(255,255,255,0) 76%),radial-gradient(ellipse 40% 13px at 52% 100%,#fff 60%,rgba(255,255,255,0) 78%),radial-gradient(ellipse 30% 11px at 84% 100%,#f4f9fd 58%,rgba(255,255,255,0) 76%),linear-gradient(180deg,#fff,#e6f0f8);border-radius:12px 14px 9px 10px/11px 12px 7px 8px;box-shadow:0 2px 5px rgba(190,215,240,.3),inset 0 -2px 4px rgba(168,196,224,.45),inset 0 2px 3px #fff}
+.winter-on .winter-btn-snow::after{content:'';position:absolute;top:4px;left:16px;right:16px;height:12px;pointer-events:none;z-index:1;background:radial-gradient(ellipse 4px 11px at 14% 0,rgba(255,255,255,.95) 55%,rgba(220,238,252,0) 72%),radial-gradient(ellipse 3.5px 8px at 46% 0,rgba(255,255,255,.9) 55%,rgba(220,238,252,0) 72%),radial-gradient(ellipse 4px 10px at 78% 0,rgba(255,255,255,.94) 55%,rgba(220,238,252,0) 72%)}
+
+/* Snow stays on cards + buttons only (owner 2026-12-22): no snow
+   on big headings, no footer snow layer. FAQ cards keep theirs. */
+.winter-on .neu-faq{position:relative;margin-top:1.1rem}
+.winter-on .neu-faq::before{content:'';position:absolute;top:-9px;left:14px;right:14px;height:19px;pointer-events:none;z-index:1;background:
+ radial-gradient(circle at 12% 30%,rgba(255,255,255,.95) 1.3px,transparent 2.4px),
+ radial-gradient(circle at 52% 20%,rgba(255,255,255,.9) 1.1px,transparent 2.1px),
+ radial-gradient(circle at 88% 34%,rgba(255,255,255,.9) 1.2px,transparent 2.3px),
+ radial-gradient(ellipse 34% 17px at 14% 100%,#fff 58%,rgba(255,255,255,0) 74%),
+ radial-gradient(ellipse 42% 20px at 48% 100%,#fff 60%,rgba(255,255,255,0) 76%),
+ radial-gradient(ellipse 34% 16px at 82% 100%,#f4f9fd 58%,rgba(255,255,255,0) 74%),
+ linear-gradient(180deg,#fff 0%,#f2f7fc 62%,#dfeaf4 100%);
+ border-radius:18px 22px 14px 16px/16px 18px 10px 12px;
+ box-shadow:0 3px 7px rgba(190,215,240,.28),inset 0 -3px 5px rgba(168,196,224,.45),inset 0 2px 3px #fff}
+.winter-on .neu-faq::after{content:'';position:absolute;top:7px;left:18px;right:18px;height:18px;pointer-events:none;z-index:1;background:
+ radial-gradient(ellipse 5px 14px at 11% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 6px 17px at 44% 0,rgba(255,255,255,.96) 55%,rgba(220,238,252,0) 72%),
+ radial-gradient(ellipse 4.5px 12px at 79% 0,rgba(255,255,255,.9) 55%,rgba(220,238,252,0) 72%)}
+@media (prefers-reduced-motion:reduce){.winter-snow{display:none}.winter-bulb{animation:none}}

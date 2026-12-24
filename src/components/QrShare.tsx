@@ -174,8 +174,9 @@ export default function QrShare({ url, t, onClose }: {
           </button>
           <button
             type="button"
+            data-winter-burst="copy-link"
             onClick={() => void copyLink()}
-            className="rounded-full border border-line bg-ink2 px-5 py-2.5 text-sm font-bold text-white shadow-raise"
+            className="winter-btn-snow rounded-full border border-line bg-ink2 px-5 py-2.5 text-sm font-bold text-white shadow-raise"
           >
             {t.qrCopy}
           </button>

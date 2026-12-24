@@ -220,6 +220,7 @@ const API_ALLOWED_METHODS = {
   '/api/admin/ads': ['GET', 'POST'],
   '/api/admin/seo': ['GET', 'POST'],
   '/api/admin/maintenance': ['GET', 'POST'],
+  '/api/admin/winter': ['GET', 'POST'],
   '/api/admin/alerts': ['GET'],
   '/api/admin/alerts/action': ['POST'],
   '/api/admin/crash-reports': ['GET'],
@@ -821,7 +822,11 @@ function facebookDashVariants(html) {
   for (const r of manifest.matchAll(
       /<Representation\b([^>]*)>[\s\S]*?<BaseURL>(https:\/\/[^<]+)<\/BaseURL>/g)) {
     const attrs = r[1]
-    const attr = (name) => attrs.match(new RegExp(name + '="([^"]*)"'))?.[1]
+    // Word-boundary: plain width="…" also matches inside bandwidth="…",
+    // which shipped width=3640877 and collapsed the preview picture
+    // (aspect-ratio ~5000:1) on share/v/1bzjgrUHLR, 2026-12-23.
+    const attr = (name) =>
+      attrs.match(new RegExp('(?:^|\\s)' + name + '="([^"]*)"'))?.[1]
     reps.push({ url: unescapeHtml(r[2]), label: attr('FBQualityLabel'),
       width: Number(attr('width')) || undefined,
       height: Number(attr('height')) || undefined,
@@ -839,7 +844,33 @@ function facebookDashVariants(html) {
       // Representation is the AAC audio track.
       ...(audio ? { audioUrl: audio.url } : {}),
     }))
-  return dedupeVariants(variants).sort((a, b) => (b.height || 0) - (a.height || 0))
+  // One variant per quality label, most compatible codec first: the
+  // same manifest can carry VP9 and H.264 renditions, and VP9-in-MP4
+  // does not play everywhere the merged download lands.
+  const rank = (c) => ({ 'H.264': 0, VP9: 1, AV1: 2, HEVC: 3 })[c] ?? 4
+  const byLabel = new Map()
+  for (const v of dedupeVariants(variants)) {
+    const prev = byLabel.get(v.label)
+    if (!prev || rank(v.codec) < rank(prev.codec)) byLabel.set(v.label, v)
+  }
+  return [...byLabel.values()].sort((a, b) => (b.height || 0) - (a.height || 0))
+}
+
+/** Video thumbnail embedded in the page JSON when og:image is absent
+ *  (some egress regions get the DASH manifest with no og tags at all,
+ *  which left a black numbered box instead of the cover). */
+function facebookThumbnail(html) {
+  const clean = unescapeHtml(html)
+  const pref = clean.match(
+    /"preferred_thumbnail"\s*:\s*\{"image"\s*:\s*\{"uri"\s*:\s*"(https:\/\/[^"]+)"/)?.[1]
+  if (pref && /scontent|fbcdn/.test(pref)) return pref
+  const thumb = clean.match(
+    /"video_thumbnail"\s*:\s*\{"uri"\s*:\s*"(https:\/\/[^"]+)"/)?.[1]
+  if (thumb && /scontent|fbcdn/.test(thumb)) return thumb
+  // Last resort: the video cover frame itself (t15.5256-10) anywhere
+  // in the page/embed JSON; avatars are t39.30808-1, never this.
+  return clean.match(
+    /(https:\/\/scontent[^"'\\\s]*t15\.5256-10[^"'\\\s]*\.jpg[^"'\\\s]*)/)?.[1]
 }
 
 function facebookPhotoItems(html, ogImage) {
@@ -885,44 +916,104 @@ async function extractFacebook(url, ctx) {
   try {
     const u = new URL(url)
     if (u.hostname === 'www.facebook.com' || u.hostname === 'facebook.com') {
+      // Share links (share/v/…) redirect www/web to a login wall whose
+      // `next` story URL carries no video id, but mbasic resolves the
+      // same share link straight to the reel page with the DASH
+      // manifest (proven 2026-12-23 on share/v/1bzjgrUHLR).
+      for (const host of ['business.facebook.com', 'touch.facebook.com',
+          'mbasic.facebook.com']) {
+        const v = new URL(url)
+        v.hostname = host
+        urlVariants.push(v.toString())
+      }
       u.hostname = 'web.facebook.com'
       urlVariants.push(u.toString())
     }
   } catch { /* keep original only */ }
+  const storyUrls = new Set()
+  const canonicalUrls = new Set()
+  // og tags can be missing from the richest (DASH) page while another
+  // UA/variant carries them; keep the first cover/title seen anywhere.
+  let anyOgImage
+  let anyTitle
   for (const ua of [UA_GOOGLEBOT, UA_FB_CRAWLER, UA_DESKTOP]) {
    for (const variantUrl of urlVariants) {
     const candidate = await safeFetch(variantUrl, {
       headers: pageHeaders(ua), suffixes: PLATFORM_FETCH_HOSTS.facebook, ctx, soft: true })
-    if (!candidate || candidate.status >= 400) continue
+    if (!candidate) continue
+    // Share links login-wall server IPs, but the redirect's `next`
+    // parameter still carries the canonical story URL (story_fbid+id).
+    try {
+      if (/facebook\.com\/(reel\/|watch|.*\/videos\/)/.test(candidate.finalUrl)) {
+        canonicalUrls.add(candidate.finalUrl.split('?')[0])
+      }
+      const next = new URL(candidate.finalUrl).searchParams.get('next')
+      if (next && /facebook\.com\/(story\.php|.*\/posts\/|reel\/|watch)/.test(next)) {
+        storyUrls.add(next)
+      }
+    } catch { /* no next */ }
+    if (candidate.status >= 400) continue
     const t = candidate.text
+    anyOgImage ??= httpsOnly(meta(t, 'og:image')) || facebookThumbnail(t)
+    anyTitle ??= meta(t, 'og:title')
     const score =
       (t.includes('FBQualityLabel') || t.includes('hd_src') ? 4 : 0) +
       (t.includes('"photo_image"') ? 3 : 0) +
       (t.includes('og:video') ? 2 : 0) +
       (t.includes('og:image') ? 1 : 0)
     if (score > bestScore) { page = candidate; bestScore = score }
-    if (bestScore >= 4) break
+    // Stop early only once media AND a cover are in hand; a DASH page
+    // without og:image must not end the search (black thumbnail box).
+    if (bestScore >= 4 && anyOgImage) break
    }
-   if (bestScore >= 4) break
+   if (bestScore >= 4 && anyOgImage) break
   }
   if (!page) throw networkErr(ctx, 'فيسبوك') ||
     err(502, 'تعذر فتح رابط فيسبوك. ممكن يكون المحتوى خاص أو اتحذف.', null, 'content_private')
   const html = page.text
-  const title = meta(html, 'og:title')
-  const ogImage = httpsOnly(meta(html, 'og:image'))
+  const title = meta(html, 'og:title') || anyTitle
+  const ogImage = httpsOnly(meta(html, 'og:image')) ||
+    facebookThumbnail(html) || anyOgImage
   const dash = facebookDashVariants(html)
   const account = title?.match(/\|\s*(.+?)\s+on Facebook\s*$/)?.[1]
   if (dash.length) {
+    let cover = ogImage
+    if (!cover) {
+      // Some egress regions get the manifest with no og tags and no
+      // preferred_thumbnail; the official embed of the canonical
+      // reel/story URL still carries the t15.5256-10 cover frame.
+      const mediaId = html.match(/media_id=(\d{5,})/)?.[1] ||
+        html.match(/"video_id"\s*:\s*(\d{5,})/)?.[1]
+      if (mediaId) canonicalUrls.add(`https://www.facebook.com/reel/${mediaId}/`)
+      for (const target of [...canonicalUrls, ...storyUrls]) {
+        const embed = await safeFetch(
+          'https://www.facebook.com/plugins/video.php?href=' +
+            encodeURIComponent(target) + '&show_text=false&width=500',
+          { headers: pageHeaders(UA_DESKTOP),
+            suffixes: PLATFORM_FETCH_HOSTS.facebook, ctx, soft: true })
+        if (!embed || embed.status >= 400) continue
+        cover = httpsOnly(meta(embed.text, 'og:image')) ||
+          facebookThumbnail(embed.text) ||
+          unescapeHtml(embed.text).match(
+            /(https:\/\/scontent[^"'\\\s]*t15\.5256-10[^"'\\\s]*)/)?.[1]
+        if (cover) break
+      }
+    }
     return { platform: 'facebook', title, account, items: [
-      { id: '0', position: 0, isVideo: true, thumbnailUrl: ogImage, variants: dash }] }
+      { id: '0', position: 0, isVideo: true, thumbnailUrl: cover, variants: dash }] }
   }
   const clean = unescapeHtml(html)
   const hd = clean.match(/"hd_src"\s*:\s*"(https:\/\/[^"]+)"/)?.[1]
   const sd = clean.match(/"sd_src"\s*:\s*"(https:\/\/[^"]+)"/)?.[1]
   const ogVideo = httpsOnly(meta(html, 'og:video') || meta(html, 'og:video:secure_url'))
+  // hd_src/sd_src are not always progressive: on reels hd_src is the
+  // video-only DASH track (/m366/) and sd_src the audio track
+  // (/m412/) — pairing them keeps download/preview honest about the
+  // separate sound instead of labelling the audio file "SD video".
+  const hdAudio = sd && sd.includes('/m412/') ? sd : undefined
   const variants = dedupeVariants([
-    hd && { label: 'HD', url: hd },
-    sd && { label: 'SD', url: sd },
+    hd && { label: 'HD', url: hd, ...(hdAudio ? { audioUrl: hdAudio } : {}) },
+    sd && !hdAudio && { label: 'SD', url: sd },
     ogVideo && { label: 'فيديو', url: ogVideo },
   ].filter(Boolean))
   if (variants.length) {
@@ -932,6 +1023,41 @@ async function extractFacebook(url, ctx) {
   const photos = facebookPhotoItems(html, ogImage)
   if (photos.length) {
     return { platform: 'facebook', title, account, items: photos }
+  }
+  // Story-embed fallback: the official video embed renders a public
+  // story's DASH manifest even when every page variant login-walled
+  // (proven 2026-12-23: plugins/video.php?href=story.php?story_fbid=…
+  // returned FBQualityLabel + hd_src for share/v/1bzjgrUHLR).
+  for (const storyUrl of storyUrls) {
+    const embedVideo = await safeFetch(
+      'https://www.facebook.com/plugins/video.php?href=' +
+        encodeURIComponent(storyUrl) + '&show_text=false&width=500',
+      { headers: pageHeaders(UA_DESKTOP),
+        suffixes: PLATFORM_FETCH_HOSTS.facebook, ctx, soft: true })
+    if (!embedVideo || embedVideo.status >= 400) continue
+    const eHtml = embedVideo.text
+    const eTitle = meta(eHtml, 'og:title') || title
+    const eImage = httpsOnly(meta(eHtml, 'og:image')) ||
+      facebookThumbnail(eHtml) || ogImage
+    const eDash = facebookDashVariants(eHtml)
+    if (eDash.length) {
+      return { platform: 'facebook', title: eTitle, account, items: [
+        { id: '0', position: 0, isVideo: true, thumbnailUrl: eImage,
+          variants: eDash }] }
+    }
+    const eClean = unescapeHtml(eHtml)
+    const eHd = eClean.match(/"hd_src"\s*:\s*"(https:\/\/[^"]+)"/)?.[1]
+    const eSd = eClean.match(/"sd_src"\s*:\s*"(https:\/\/[^"]+)"/)?.[1]
+    const eAudio = eSd && eSd.includes('/m412/') ? eSd : undefined
+    const eVariants = dedupeVariants([
+      eHd && { label: 'HD', url: eHd, ...(eAudio ? { audioUrl: eAudio } : {}) },
+      eSd && !eAudio && { label: 'SD', url: eSd },
+    ].filter(Boolean))
+    if (eVariants.length) {
+      return { platform: 'facebook', title: eTitle, account, items: [
+        { id: '0', position: 0, isVideo: true, thumbnailUrl: eImage,
+          variants: eVariants }] }
+    }
   }
   // Embed fallback: datacenter egress often gets a login wall on the post
   // page itself, but the official embed page still renders public photos.
@@ -5189,6 +5315,33 @@ function maintenanceResponse(request, maint) {
   })
 }
 
+// ------------------------------------------------- winter effects
+// «التأثيرات الشتوية»: one dashboard switch for ALL winter decoration
+// together (falling snow, Santa hat on the logo, Christmas header
+// lights, snow accumulated on cards). ON by default (owner order
+// 2026-12-21); the owner can turn everything off/on anytime from
+// /admin. Decoration only — no function depends on this setting.
+const WINTER_KEY = 'winter'
+
+async function readWinter(db) {
+  const on = { enabled: true, updatedAt: null }
+  if (!db) return on
+  try {
+    const raw = await storeGet(db, WINTER_KEY)
+    if (!raw) return on
+    const w = JSON.parse(raw)
+    if (!w || typeof w !== 'object' || Array.isArray(w)) return on
+    return { enabled: w.enabled !== false, updatedAt: Number(w.updatedAt) || null }
+  } catch { return on }
+}
+
+function validateWinter(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw err(400, 'بيانات التأثيرات الشتوية مش سليمة.')
+  }
+  return { enabled: input.enabled === true }
+}
+
 // ------------------------------------------------- failure alerts
 // «التنبيهات»: in-dashboard alert center fed by platform_status, per
 // source ('web' website / 'app' Android app, labelled in the UI). When
@@ -6489,6 +6642,26 @@ if (pathname === '/api/admin/maintenance' && request.method === 'GET') {
     return adminJson(request, 200, { ok: true, maintenance: maint })
   }
 
+  if (pathname === '/api/admin/winter' && request.method === 'GET') {
+    const session = await requireSession(request, db)
+    if (!session) throw err(401, 'لازم تسجل دخول الأول.')
+    return adminJson(request, 200, {
+      winter: await readWinter(db),
+      csrf: await csrfToken(session.auth, session.sid),
+    })
+  }
+
+  if (pathname === '/api/admin/winter' && request.method === 'POST') {
+    await requireAdmin(request, db)
+    const body = await readJsonBody(request, 16 * 1024)
+    const winter = { ...validateWinter(body), updatedAt: Date.now() }
+    await storePut(db, WINTER_KEY, JSON.stringify(winter))
+    await recordAdminChange(db, 'التأثيرات الشتوية', winter.enabled ? 'enable' : 'disable',
+      winter.enabled ? 'اتشغّلت التأثيرات الشتوية (تلج وطاقية وأنوار وتلج الكروت).'
+        : 'اتوقفت التأثيرات الشتوية كلها.')
+    return adminJson(request, 200, { ok: true, winter })
+  }
+
   if (pathname === '/api/admin/alerts' && request.method === 'GET') {
     const session = await requireSession(request, db)
     if (!session) throw err(401, 'لازم تسجل دخول الأول.')
@@ -6677,8 +6850,11 @@ export async function handlePage(request, env) {
       const pub = Object.fromEntries(Object.entries(ads)
         .filter(([, slot]) => adSlotReady(slot)))
       const json = JSON.stringify(pub).replace(/</g, '\\u003c')
+      const winter = await readWinter(dbOf(env))
       const html = (await res.text()).replace('</head>',
         '<script type="application/json" id="vidoza-ads">' + json +
+        '</script><script type="application/json" id="vidoza-winter">' +
+        JSON.stringify({ enabled: winter.enabled }) +
         '</script></head>')
       const headers = new Headers(res.headers)
       headers.delete('content-length')
@@ -6688,25 +6864,40 @@ export async function handlePage(request, env) {
     }
     return res
   }
-  // SEO overrides: only pages with a stored override are rewritten;
-  // everything else falls through to the untouched static asset.
+  // Static public pages (guides/privacy/terms/status/install): the
+  // winter-effects state is stamped on <html data-winter> so legal.css
+  // shows/hides snow+hat+lights+card-snow together with the dashboard
+  // switch, and any stored SEO override is applied in the same pass.
   const seoPageId = SEO_PATHS[pathname]
-  if (seoPageId && request.method === 'GET') {
+  const winterPage = seoPageId || pathname === '/install' ||
+    pathname === '/install.html' || pathname === '/status' ||
+    pathname === '/status.html'
+  if (winterPage && request.method === 'GET' && env && env.ASSETS) {
     const db = dbOf(env)
-    const override = db ? (await readSeo(db))[seoPageId] : null
-    if (override && (override.title || override.description)) {
-      const res = await env.ASSETS.fetch(request)
-      if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
-        const html = applySeoToHtml(await res.text(), override)
-        const headers = new Headers(res.headers)
-        headers.delete('content-length')
-        headers.delete('etag')
-        // Short cache so an edit (or a reset) shows up quickly.
-        headers.set('Cache-Control', 'public, max-age=60, s-maxage=60')
-        return new Response(html, { status: res.status, headers })
+    const override = seoPageId && db ? (await readSeo(db))[seoPageId] : null
+    const res = await env.ASSETS.fetch(request)
+    if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) {
+      let html = await res.text()
+      if (override && (override.title || override.description)) {
+        html = applySeoToHtml(html, override)
       }
-      return res
+      const winter = await readWinter(db)
+      html = html.replace(/<html(?=[\s>])/,
+        '<html data-winter="' + (winter.enabled ? 'on' : 'off') + '"')
+      // JS canvas snow on every static page too (guides/privacy/terms/
+      // status/install), only while the dashboard switch is on.
+      if (winter.enabled && !html.includes('/winter.js')) {
+        html = html.replace('</body>',
+          '<script src="/winter.js?v=20261222calm" defer></script></body>')
+      }
+      const headers = new Headers(res.headers)
+      headers.delete('content-length')
+      headers.delete('etag')
+      // Short cache so a dashboard toggle (or SEO edit) shows up quickly.
+      headers.set('Cache-Control', 'public, max-age=60, s-maxage=60')
+      return new Response(html, { status: res.status, headers })
     }
+    return res
   }
   if (pathname === '/admin' || pathname === '/admin/') {
     // Fetch /admin as-is: the asset server resolves it to admin.html.
@@ -7026,6 +7217,7 @@ export const __adminSecurityTest = {
   clearLoginFails, recordFailedLogin, readFailedLogins,
   listSessions, revokeOtherSessions, storeGet, storePut, ensureSchema,
   clearTempCache, TEMP_CACHE_KEYS, validateAds, readAds, adSlotReady,
+  readWinter, validateWinter, WINTER_KEY,
   resetSchemaCache() { schemaReadyByDb = new WeakMap(); rateSchemaReady = new WeakMap(); attestationCache = new WeakMap() },
 }
 

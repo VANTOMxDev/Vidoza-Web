@@ -46,10 +46,59 @@ type Mode = 'video' | 'audio' | 'both'
 
 
 
-function Logo({ float = true, alt = 'أيقونة Vidoza', tagline }: { float?: boolean; alt?: string; tagline?: string }) {
+function SantaHat() {
+  // Worn on the logo like a real hat (owner refinement 2026-12-22):
+  // bigger, brim sits low across the logo's top edge at a tilt,
+  // floppy folded velvet body, fluffy fur brim + hanging pompom,
+  // contact shadow under the brim so it merges with the logo.
+  return (
+    <svg aria-hidden viewBox="0 0 84 64" className="santa-hat">
+      <defs>
+        <linearGradient id="hat-red" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#F2544A" />
+          <stop offset=".45" stopColor="#C51D24" />
+          <stop offset=".8" stopColor="#9C141B" />
+          <stop offset="1" stopColor="#7A0E14" />
+        </linearGradient>
+        <radialGradient id="hat-fur" cx=".38" cy=".28" r=".9">
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset=".65" stopColor="#eef3f8" />
+          <stop offset="1" stopColor="#bccddd" />
+        </radialGradient>
+        <radialGradient id="hat-shadow" cx=".5" cy=".5" r=".5">
+          <stop offset="0" stopColor="#000000" stopOpacity=".55" />
+          <stop offset=".7" stopColor="#000000" stopOpacity=".28" />
+          <stop offset="1" stopColor="#000000" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="34" cy="58" rx="30" ry="5.5" fill="url(#hat-shadow)" />
+      <path d="M10 50 Q10 24 30 12 Q48 2 62 8 Q74 13 72 24 Q60 20 52 30 Q45 39 46 50 Z" fill="url(#hat-red)" />
+      <path d="M10 50 Q10 24 30 12 Q36 8.6 43 7.4 Q26 18 21 50 Z" fill="#ff7a68" opacity=".5" />
+      <path d="M46 50 Q45 39 52 30 Q60 20 72 24 Q62 30 57 50 Z" fill="#6d0b11" opacity=".55" />
+      <path d="M28 14 Q24 30 25 48" stroke="#8E1218" strokeWidth="2.4" fill="none" opacity=".45" strokeLinecap="round" />
+      <path d="M42 9 Q38 26 39 48" stroke="#7d0e14" strokeWidth="2" fill="none" opacity=".35" strokeLinecap="round" />
+      <circle cx="71" cy="27" r="9" fill="url(#hat-fur)" />
+      <circle cx="65" cy="21" r="5" fill="url(#hat-fur)" />
+      <circle cx="77" cy="32" r="4.6" fill="url(#hat-fur)" />
+      <circle cx="68" cy="33" r="4.4" fill="#dfe9f2" />
+      <g fill="url(#hat-fur)">
+        <path d="M4 47 Q28 40 54 45 Q58 46 57 51 Q56 57 50 57.6 Q26 54 8 56.4 Q2 56 2.6 51.4 Q3 48 4 47 Z" />
+        <circle cx="9" cy="51" r="5.6" /><circle cx="19" cy="49.4" r="6" />
+        <circle cx="30" cy="48.6" r="6.1" /><circle cx="41" cy="49" r="5.8" />
+        <circle cx="51" cy="50.4" r="5.2" />
+      </g>
+      <path d="M6 55 Q28 51 54 54" stroke="#b9cbdd" strokeWidth="1.6" fill="none" opacity=".7" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function Logo({ float = true, alt = 'أيقونة Vidoza', tagline, winter = false }: { float?: boolean; alt?: string; tagline?: string; winter?: boolean }) {
   return (
     <span className="flex items-center gap-3">
-      <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} fetchPriority="high" decoding="async" className={`aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise${float ? ' btn-float float-delay' : ''}`} />
+      <span className={`relative inline-block${float ? ' btn-float float-delay' : ''}`}>
+        <img src="/icon-88.webp" srcSet="/icon-88.webp 88w, /icon-224.webp 224w" sizes="44px" alt={alt} width={88} height={88} fetchPriority="high" decoding="async" className="block aspect-square h-11 w-auto rounded-2xl object-cover shadow-raise" />
+        {winter && <SantaHat />}
+      </span>
       <span className="flex flex-col">
         <span dir="ltr" className="text-2xl font-black tracking-tight">
           <span className="v-glitch" data-text="V">V</span>ido<span className="text-brandlight">za</span>
@@ -154,6 +203,18 @@ function ScrollArrows({ t }: { t: Strings }) {
  *  muted with an honest note plus a separate audio preview. */
 function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; platform: string; sourceUrl?: string; t: Strings }) {
   const [failed, setFailed] = useState(false)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const audioRef = useRef<HTMLAudioElement>(null)
+  // Separate-audio qualities (Facebook DASH) preview picture + sound
+  // together: the audio element follows the video's play/pause/seek.
+  const syncAudio = (action: 'play' | 'pause' | 'seek') => {
+    const v = videoRef.current; const a = audioRef.current
+    if (!v || !a) return
+    if (action === 'seek') { a.currentTime = v.currentTime; return }
+    if (action === 'pause') { a.pause(); return }
+    if (Math.abs(a.currentTime - v.currentTime) > 0.35) a.currentTime = v.currentTime
+    void a.play().catch(() => { /* audio preview stays manual */ })
+  }
   const combined = item.variants.find((v) => !v.audioUrl)
   const variant = combined ?? item.variants[0]
   if (!variant) return null
@@ -167,8 +228,12 @@ function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; plat
         </div>
       ) : (
         <video
+          ref={videoRef}
           controls
           playsInline
+          onPlay={() => syncAudio('play')}
+          onPause={() => syncAudio('pause')}
+          onSeeked={() => syncAudio('seek')}
           preload="metadata"
           poster={item.thumbnailUrl}
           src={previewProxyUrl(variant.url, platform, sourceUrl, variant.sig)}
@@ -184,6 +249,7 @@ function PreviewPlayer({ item, platform, sourceUrl, t }: { item: MediaItem; plat
         </p>
         {variant.audioUrl && (
           <audio
+            ref={audioRef}
             controls
             preload="none"
             src={previewProxyUrl(variant.audioUrl, platform, sourceUrl, variant.audioSig)}
@@ -224,6 +290,32 @@ function initialAds(): Record<string, AdSlot> | null {
     return parsed && typeof parsed === 'object' ? parsed : null
   } catch { return null }
 }
+/** Winter effects (snow, Santa hat, header lights, snow on cards):
+ *  one dashboard switch, injected by the Worker like the ad state.
+ *  Default ON when there is no injection (dev/static serving). */
+function initialWinter(): boolean {
+  try {
+    const el = document.getElementById('vidoza-winter')
+    if (!el?.textContent) return true
+    const parsed = JSON.parse(el.textContent)
+    return parsed?.enabled !== false
+  } catch { return true }
+}
+
+const LIGHT_COLORS = ['#FFD166', '#E52A30', '#2FBF71', '#4EA8DE', '#FF8FAB']
+function WinterLights() {
+  return (
+    <div aria-hidden className="winter-lights">
+      {Array.from({ length: 28 }, (_, i) => (
+        <span key={i} className="winter-bulb"
+          style={{ background: LIGHT_COLORS[i % LIGHT_COLORS.length],
+            boxShadow: `0 0 10px 2px ${LIGHT_COLORS[i % LIGHT_COLORS.length]}66`,
+            animationDelay: `${i * 0.12}s` }} />
+      ))}
+    </div>
+  )
+}
+
 function AdSpace({ id, label, testLabel }: { id: string; label: string; testLabel: string }) {
   // The Worker injects the public ad state into the homepage HTML, so
   // an off slot is known on first render and never reserves-then-
@@ -304,6 +396,7 @@ export default function App() {
       return ''
     }
   })
+  const [winter] = useState<boolean>(() => initialWinter())
   const [stage, setStage] = useState(-1)
   const [notice, setNotice] = useState<NoticeState | null>(null)
   // Phase 04: optional app handoff for confirmed server-side limits
@@ -545,6 +638,7 @@ export default function App() {
   const [zipState, setZipState] = useState<NoticeState | null>(null)
   const [mp3State, setMp3State] = useState<NoticeState | null>(null)
   const [mp3Busy, setMp3Busy] = useState(false)
+  const [mergeBusy, setMergeBusy] = useState(false)
 
   /** Audio downloads are MP3 by default: convert in the browser with
    *  progress; on any failure save the original M4A with a clear note. */
@@ -570,6 +664,38 @@ export default function App() {
       setMp3State(makeNotice('warning', t.mp3Fallback))
     } finally {
       setMp3Busy(false)
+    }
+  }
+  /** Facebook DASH qualities are video-only with a separate audio
+   *  track; merge both in the browser so the download has sound in
+   *  one file. Any failure falls back to the plain video link. */
+  async function downloadMerged(v: { url: string; sig?: string; audioUrl?: string; audioSig?: string }, base: string) {
+    if (!result || mergeBusy || !v.audioUrl) return
+    setMergeBusy(true)
+    setMp3State(makeNotice('info', t.mergeBusy))
+    try {
+      const fetchTrack = async (href: string) => {
+        const res = await fetch(href)
+        if (!res.ok) throw new Error(String(res.status))
+        return new Uint8Array(await res.arrayBuffer())
+      }
+      const [video, audio] = await Promise.all([
+        fetchTrack(downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0], v.sig)),
+        fetchTrack(downloadProxyUrl(v.audioUrl, result.platform, `${base}.m4a`, urls[0], v.audioSig)),
+      ])
+      const { mergeFragmentedMp4 } = await import('./lib/mp4merge')
+      const merged = mergeFragmentedMp4(video, audio)
+      const { saveBlob } = await import('./lib/mp3')
+      saveBlob(new Blob([merged.buffer as ArrayBuffer], { type: 'video/mp4' }), `${base}.mp4`)
+      setMp3State(makeNotice('success', t.mergeDone))
+    } catch {
+      const a = document.createElement('a')
+      a.href = downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0], v.sig)
+      a.download = `${base}.mp4`
+      a.click()
+      setMp3State(makeNotice('warning', t.mergeFallback))
+    } finally {
+      setMergeBusy(false)
     }
   }
   const zipAbort = useRef<AbortController | null>(null)
@@ -636,7 +762,8 @@ export default function App() {
   }
 
   return (
-    <div className="neu-page relative min-h-screen overflow-hidden bg-ink font-tajawal">
+    <div className={`neu-page relative min-h-screen overflow-hidden bg-ink font-tajawal${winter ? ' winter-on' : ''}`}>
+      {/* Falling snow is the JS canvas engine in /winter.js */}
       <div className="disc" style={{ width: '52vw', height: '52vw', top: '-22vw', insetInlineStart: '-18vw' }} />
       <div className="disc" style={{ width: '20vw', height: '20vw', top: '16%', insetInlineEnd: '-9vw' }} />
       <div className="disc" style={{ width: '42vw', height: '42vw', bottom: '-24vw', insetInlineStart: '-16vw' }} />
@@ -668,8 +795,9 @@ export default function App() {
         {t.skipToContent}
       </a>
       <div className="relative mx-auto w-full max-w-6xl px-5">
-        <header className="neu-header flex flex-wrap items-center justify-between gap-y-3 py-6">
-          <Logo alt={t.logoAlt} tagline={lang === 'en' ? 'Download from anywhere' : 'حمّل من أي مكان'} />
+        <header className="neu-header relative flex flex-wrap items-center justify-between gap-y-3 py-6">
+          {winter && <WinterLights />}
+          <Logo winter={winter} alt={t.logoAlt} tagline={lang === 'en' ? 'Download from anywhere' : 'حمّل من أي مكان'} />
           <nav className="order-3 flex w-full flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold text-muted md:order-none md:w-auto md:gap-7 md:font-medium" aria-label={t.navLabel}>
             <a className="neu-nav-active hover:text-white" href="/" aria-current="page">{t.home}</a>
             <a className="hover:text-white" href="#tool">{t.tool}</a>
@@ -706,7 +834,7 @@ export default function App() {
                 </button>
               </span>
             )}
-            <a href="/api/latest-app" className="btn-brand btn-float rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
+            <a href="/api/latest-app" className="btn-brand btn-float winter-btn-snow rounded-full px-5 py-2.5 text-sm font-bold text-white shadow-glow">
               {t.downloadApp}
             </a>
           </div>
@@ -765,7 +893,7 @@ export default function App() {
                 <button type="button" onClick={pasteFromClipboard} className="rounded-2xl border border-line bg-ink2 px-6 py-4 font-bold text-white shadow-raise">
                   {t.paste}
                 </button>
-                <button type="button" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} disabled={busy} className="btn-brand rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">
+                <button type="button" data-winter-burst="analyse" onClick={() => { lastAutoUrl.current = null; void onAnalyse() }} disabled={busy} className="btn-brand winter-btn-snow rounded-2xl px-8 py-4 text-lg font-black text-white shadow-glow disabled:opacity-60">
                   {busy ? t.analysing : t.analyse}
                 </button>
               </div>
@@ -986,18 +1114,34 @@ export default function App() {
                               {item.variants.map((v, vi) => {
                                 const ext = item.isVideo ? 'mp4' : 'jpg'
                                 const base = `vidoza-${result.platform}-${item.position + 1}-${v.label.replace(/[^\w]+/g, '-')}`
-                                const links: { label: string; href?: string; audioUrl?: string; audioSig?: string; base?: string }[] = []
+                                const links: { label: string; href?: string; audioUrl?: string; audioSig?: string; base?: string; merge?: typeof v }[] = []
                                 if (!item.isVideo) {
                                   links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.${ext}`, urls[0], v.sig) })
                                 } else if (mode === 'audio') {
                                   if (v.audioUrl) links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, audioSig: v.audioSig, base })
+                                } else if (result.platform === 'facebook' && v.audioUrl) {
+                                  // Merged with sound in one file (see downloadMerged).
+                                  links.push({ label: v.label, merge: v, base })
+                                  if (mode === 'both')
+                                    links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, audioSig: v.audioSig, base })
                                 } else {
                                   links.push({ label: v.label, href: downloadProxyUrl(v.url, result.platform, `${base}.mp4`, urls[0], v.sig) })
                                   if (mode === 'both' && v.audioUrl)
                                     links.push({ label: t.audioMp3(v.label), audioUrl: v.audioUrl, audioSig: v.audioSig, base })
                                 }
                                 return links.map((l) =>
-                                  l.audioUrl ? (
+                                  l.merge ? (
+                                    <button
+                                      key={`${vi}-${l.label}-merge`}
+                                      type="button"
+                                      disabled={mergeBusy}
+                                      onClick={() => { rememberQuality(v.label); void downloadMerged(l.merge!, l.base!) }}
+                                      className="btn-brand rounded-2xl px-4 py-2.5 text-sm font-black text-white shadow-glow disabled:opacity-60"
+                                    >
+                                      {t.downloadBtn(l.label)}{rememberedQuality === v.label ? ` · ${t.lastQualityBadge}` : ''}
+                                      {v.sizeBytes ? ` (${(v.sizeBytes / 1048576).toFixed(1)} MB${v.sizeEstimated ? t.approx : ''})` : ''}
+                                    </button>
+                                  ) : l.audioUrl ? (
                                     <button
                                       key={`${vi}-${l.label}`}
                                       type="button"
@@ -1113,7 +1257,7 @@ export default function App() {
 
           <section id="app" className="pb-16">
             <div className="neu-app-banner flex flex-col items-center gap-6 rounded-[32px] border border-line/70 bg-card/90 p-8 text-center shadow-raise md:flex-row md:text-start">
-              <img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt={t.appIconAlt} width={224} height={224} loading="lazy" decoding="async" fetchPriority="low" className="btn-float float-delay aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" />
+              <span className="btn-float float-delay relative inline-block shrink-0"><img src="/icon-224.webp" srcSet="/icon-112.webp 112w, /icon-224.webp 224w" sizes="112px" alt={t.appIconAlt} width={224} height={224} loading="lazy" decoding="async" fetchPriority="low" className="block aspect-square h-28 w-auto rounded-[28px] object-cover shadow-raise" /></span>
               <div className="flex-1">
                 <h2 className="text-3xl font-black">{home.appTitle}</h2>
                 <p className="mt-2 leading-relaxed text-muted">
@@ -1136,7 +1280,7 @@ export default function App() {
         </main>
 
         <footer className="neu-footer border-t border-line/60 py-12 text-center">
-          <div className="flex justify-center"><Logo float alt={t.logoAlt} /></div>
+          <div className="flex justify-center"><Logo winter={winter} float alt={t.logoAlt} /></div>
           <p className="mt-4 text-sm text-faint">{home.footerTagline}</p>
           {(['facebook', 'instagram', 'x', 'youtube', 'tiktok', 'telegram', 'whatsapp'] as const).some(
             (k) =>

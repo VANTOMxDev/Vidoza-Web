@@ -33,15 +33,26 @@ async function api(path, options = {}) {
   const headers = { Accept: 'application/json' }
   if (options.body) headers['Content-Type'] = 'application/json'
   if (csrf && options.method && options.method !== 'GET') headers['X-CSRF-Token'] = csrf
-  const res = await fetch(path, {
-    method: options.method || 'GET',
-    headers,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  })
+  let res
+  try {
+    res = await fetch(path, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    })
+  } catch {
+    const e = new Error('تعذر الاتصال بالخادم. تأكد من الإنترنت وجرّب تاني.')
+    e.status = 0
+    throw e
+  }
   let data = {}
   try { data = await res.json() } catch { /* keep empty */ }
   if (!res.ok) {
-    const e = new Error(data.errorAr || 'حصلت مشكلة. جرّب تاني.')
+    // A non-JSON error (gateway/deploy window) must say so with its
+    // status instead of the bare generic message, so a transient
+    // 502/503 is distinguishable from a wrong password (401 JSON).
+    const e = new Error(data.errorAr ||
+      `الخادم رد بخطأ مؤقت (${res.status}). استنى ثواني وجرّب تاني.`)
     e.status = res.status
     throw e
   }
@@ -1609,6 +1620,58 @@ function initMaintenance() {
   }
 }
 
+/* ---------------------------------------------------------- winter effects */
+
+let winterLoaded = false
+
+function renderWinterState(winter) {
+  const enabled = winter?.enabled !== false
+  const state = $('#winter-state')
+  state.textContent = enabled
+    ? 'التأثيرات الشتوية شغالة دلوقتي: التلج والطاقية والأنوار وتلج الكروت ظاهرين في الموقع.'
+    : 'التأثيرات الشتوية مقفولة: الموقع من غير أي زينة شتوية.'
+  state.className = 'ann-state' + (enabled ? ' maint-on' : '')
+  $('#winter-enabled').checked = enabled
+}
+
+async function loadWinter() {
+  try {
+    const data = await api('/api/admin/winter')
+    if (data.csrf) csrf = data.csrf
+    renderWinterState(data.winter)
+    winterLoaded = true
+  } catch (e) {
+    if (e.status === 401) { show('login-view'); return }
+    $('#winter-state').textContent = 'تعذر تحميل حالة التأثيرات الشتوية. حدّث الصفحة وجرّب تاني.'
+  }
+}
+
+function initWinter() {
+  $('#winter-enabled').onchange = async () => {
+    const enabled = $('#winter-enabled').checked
+    const box = $('#winter-enabled')
+    box.disabled = true
+    const st = $('#winter-status')
+    st.textContent = 'جاري الحفظ…'; st.className = ''
+    try {
+      const data = await api('/api/admin/winter', {
+        method: 'POST', body: { enabled },
+      })
+      renderWinterState(data.winter)
+      st.textContent = enabled
+        ? 'اتشغّلت التأثيرات الشتوية كلها.'
+        : 'اتوقفت التأثيرات الشتوية كلها.'
+      st.className = 'ok'
+    } catch (e) {
+      if (e.status === 401) { show('login-view'); return }
+      box.checked = !enabled
+      st.textContent = e.message; st.className = 'err'
+    } finally {
+      box.disabled = false
+    }
+  }
+}
+
 /* ---------------------------------------------------------- export / import */
 
 let importData = null
@@ -1942,7 +2005,7 @@ function currentTab() {
 function tabLoader(tab) {
   return {
     stats: loadStats, 'platform-status': loadStats, security: loadSecurity,
-    seo: loadSeo, alerts: loadAlerts, maintenance: loadMaintenance,
+    seo: loadSeo, alerts: loadAlerts, maintenance: loadMaintenance, winter: loadWinter,
     changelog: loadChangeLog, diagnostics: loadDiagnostics, ads: loadAds,
     preview: async () => renderPreview(),
   }[tab] || (async () => { await loadDashboard(); editorDirty = false })
@@ -2003,6 +2066,7 @@ function initTabs() {
       if (tab.getAttribute('data-tab') === 'seo' && !seoLoaded) loadSeo()
       if (tab.getAttribute('data-tab') === 'alerts' && !alertsLoaded) loadAlerts()
       if (tab.getAttribute('data-tab') === 'maintenance' && !maintenanceLoaded) loadMaintenance()
+      if (tab.getAttribute('data-tab') === 'winter' && !winterLoaded) loadWinter()
       if (tab.getAttribute('data-tab') === 'changelog' && !changelogLoaded) loadChangeLog()
       if (tab.getAttribute('data-tab') === 'diagnostics' && !diagnosticsLoaded) loadDiagnostics()
       if (tab.getAttribute('data-tab') === 'ads' && !adsLoaded) loadAds()
@@ -2076,9 +2140,18 @@ function initAuth() {
       })
       csrf = data.csrf || ''
       $('#login-pass').value = ''
-      await loadDashboard()
     } catch (err) {
       error.textContent = err.message
+      return
+    }
+    // Login succeeded; a dashboard-load failure is not a login
+    // failure and must not be reported on the login form.
+    try {
+      await loadDashboard()
+    } catch (err) {
+      error.textContent =
+        'تسجيل الدخول نجح، لكن تحميل الداشبورد فشل: ' + err.message +
+        ' حدّث الصفحة.'
     }
   }
 }
@@ -2093,7 +2166,8 @@ async function init() {
     ['stats', initStats], ['security', initSecurity],
     ['announcement-schedule', initAnnouncementSchedule], ['seo', initSeo],
     ['link-eyes', initLinkEyes], ['alerts', initAlerts],
-    ['maintenance', initMaintenance], ['export-import', initExportImport],
+    ['maintenance', initMaintenance], ['winter', initWinter],
+    ['export-import', initExportImport],
     ['changelog', initChangeLog], ['diagnostics', initDiagnostics],
     ['ads', initAds], ['refresh', initRefresh],
   ]) {
